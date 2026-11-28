@@ -35,6 +35,17 @@ assert.ok(/focusFirstInCluster/.test(roomJs), "TV spatial nav focuses SI/chat cl
 assert.ok(/ArrowLeft/.test(roomJs) && /ArrowRight/.test(roomJs), "TV arrow key handler");
 assert.ok(/tvMoveSpatial/.test(roomJs), "TV uses spatial focus move");
 assert.ok(/pickSpatialFocusTarget/.test(roomJs), "spatial picker exported");
+{
+  const focusSi = roomJs.slice(roomJs.indexOf("function focusSi()"), roomJs.indexOf("function releaseComposerHold()"));
+  assert.ok(
+    /aiPanel\.contains\(aeSi\)/.test(focusSi),
+    "TV focusSi keeps focus already inside the SI (Select on ct-affirm must not jump to the menu)"
+  );
+}
+assert.ok(
+  /\[tabindex\]:not\(\[tabindex="-1"\]\):not\(\[data-role="history"\]\)/.test(roomJs),
+  "TV D-pad skips the focusable chat log"
+);
 
 assert.ok(
   /ArrowLeft/.test(builtins) && /ct-car-card/.test(builtins),

@@ -2305,7 +2305,10 @@
       }
       if (tvMode) {
         try {
-          focusFirstInCluster("si");
+          var aeSi = document.activeElement;
+          if (!(aeSi && aiPanel && aeSi !== aiPanel && aiPanel.contains(aeSi))) {
+            focusFirstInCluster("si");
+          }
         } catch (eFs) {}
       }
     }
