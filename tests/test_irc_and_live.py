@@ -25,7 +25,12 @@ class IrcMappingTests(unittest.TestCase):
         self.assertEqual(topic_for_channel("pt", "#pt"), "general")
         self.assertEqual(topic_for_channel("pt", "#pt-general"), "general")
         self.assertEqual(topic_for_channel("pt", "#pt-geoengineering"), "general")
-        self.assertIsNone(topic_for_channel("pt", "#flashback"))
+        self.assertIsNone(topic_for_channel("pt", "#other-repo"))
+
+    def test_flashback_channel(self):
+        self.assertEqual(channel_for_topic("pt", "flashback"), "#flashback")
+        self.assertEqual(channel_for_topic("ct", "flashback"), "#flashback")
+        self.assertEqual(topic_for_channel("pt", "#flashback"), "flashback")
 
     def test_channel_legacy_unconsolidated(self):
         import os

@@ -26,10 +26,8 @@ class PolicyTitleTests(unittest.TestCase):
         self.assertEqual(policy_title_for_channel("#pt"), "Paradigm Threat")
 
     def test_flashback_seed(self) -> None:
-        self.assertTrue(
-            policy_title_for_channel("#flashback").startswith(
-                "Welcome to the Flashback Repository."
-            )
+        self.assertEqual(
+            policy_title_for_channel("#flashback"), "Flashback Repository"
         )
 
 

@@ -462,6 +462,7 @@ CRAFT_CHANNELS: dict[str, str] = {
     "web": "#web",
     "songwalker": "#songwalker",
     "snesology": "#snesology",
+    "flashback": "#flashback",
 }
 
 PUBLIC_WEB_CHANNEL = "#web"
