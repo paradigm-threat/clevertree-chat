@@ -20,6 +20,8 @@ jobs:
           node-version: "20"
           cache: npm
       - run: npm ci
+      # Browser-backed room unit tests (ct-affirm, menu advanced) need Chromium.
+      - run: npx playwright install --with-deps chromium
       - run: npm run test:unit
 
   e2e-a11y:
