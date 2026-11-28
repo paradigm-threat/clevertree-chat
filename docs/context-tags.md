@@ -48,3 +48,13 @@ See [`fronts/room/channel-policy.json`](../fronts/room/channel-policy.json):
 - **Paradigm Threat:** `#pt`; topics via `[[t:N]]`.
 - **Public web (extension default):** `#web`; domain via `[[d:host]]`.
 - **MyProblem collections:** typically one channel per collection.
+
+
+## History filter (chat-edge)
+
+Durable web history is indexed in pub1 `history.sqlite` (not Ergo). Tags are parsed on append into
+`topic_id` / `domain` / `collection` / `nd_*` columns. Query via:
+
+`GET /chat/api/history?channel=pt&topic_id=3&q=hello`
+
+Room UI: log search box + attribution filter; default hydrate uses the active product topic/domain.

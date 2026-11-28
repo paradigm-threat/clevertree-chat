@@ -982,6 +982,10 @@
       ICON_CARET +
       "</button>" +
       '<div class="channel-menu" data-role="channel-menu" role="listbox" aria-label="IRC channels" hidden></div>' +
+      "</div>" +
+      '<div class="log-tools" data-role="log-tools">' +
+      '<input type="search" class="log-search" data-role="log-search" placeholder="Search log…" aria-label="Search chat history" autocomplete="off" />' +
+      '<select class="log-attr" data-role="log-attr" aria-label="Filter by attribution"></select>' +
       "</div></header>" +
       '<div class="history" data-role="history" role="log" tabindex="0" aria-label="Public IRC channel messages">' +
       '<div class="stream" data-role="stream"></div></div></main>' +
@@ -1584,6 +1588,17 @@
       panelResize: null,
       topicText: "",
       ircChannel: opts.channel || "#web",
+      /** Log search query (REST / WS history filter). */
+      logQ: "",
+      /**
+       * Attribution filter:
+       * "active" = room context topic/domain (default),
+       * "all" = whole channel,
+       * "untagged",
+       * "t:<id>", "d:<host>", "c:<id>"
+       */
+      logAttr: "active",
+      logSearchTimer: null,
       pin: null,
       /* Flashback: live "N movies now showing" from index.json (not IRC pin names). */
       catalogSubtitle: "",
@@ -1859,6 +1874,8 @@
     var chatLogTitle = $(el, '[data-role="chat-log-title"]');
     var chatLogSub = $(el, '[data-role="chat-log-sub"]');
     var chatLogPin = $(el, '[data-role="chat-log-pin"]');
+    var logSearchInput = $(el, '[data-role="log-search"]');
+    var logAttrSelect = $(el, '[data-role="log-attr"]');
     var extOpenBtn = $(el, '[data-role="ext-open"]');
     /* Menu button lives in the SI rail header (not floating). */
     var FLASHBACK_PLACEHOLDER =
@@ -4154,6 +4171,28 @@
       }
     );
 
+    populateLogAttrSelect();
+    if (logSearchInput) {
+      logSearchInput.value = state.logQ || "";
+      logSearchInput.addEventListener("input", function () {
+        state.logQ = logSearchInput.value || "";
+        scheduleLogSearch();
+      });
+    }
+    if (logAttrSelect) {
+      logAttrSelect.addEventListener("change", function () {
+        state.logAttr = logAttrSelect.value || "active";
+        void fetchFilteredHistory();
+        sendIrcJoinFilters();
+      });
+    }
+    /* Default hydrate: active topic/domain on shared channels. */
+    if (activeTopicId() != null || activeDomain()) {
+      setTimeout(function () {
+        void fetchFilteredHistory();
+      }, 0);
+    }
+
     /* ---- SI tab strip: Browse + detail tabs (Flashback chat-first browsing) ----
      * Enabled when the channel is #flashback or channel-policy sets
      * si_markdown_path for the repo. Browse = <siteOrigin>/<si_markdown_path>
@@ -5296,6 +5335,11 @@
             pinned: !!row.pinned,
           };
           if (typeof tsRaw === "number" && isFinite(tsRaw)) out.sentAt = tsRaw;
+          if (row.topic_id != null) out.topic_id = row.topic_id;
+          if (row.domain) out.domain = row.domain;
+          if (row.collection) out.collection = row.collection;
+          if (row.nd_group) out.nd_group = row.nd_group;
+          if (row.nd_post) out.nd_post = row.nd_post;
           return out;
         })
         .filter(function (m) {
@@ -5369,8 +5413,199 @@
     }
 
     /** Display rows = immutable server log + pending outbox (visual only). */
+    function activeTopicId() {
+      var ctx = opts.context || {};
+      if (ctx.topicId != null && ctx.topicId !== "") return Number(ctx.topicId);
+      if (opts.topicId != null && opts.topicId !== "") return Number(opts.topicId);
+      return null;
+    }
+
+    function activeDomain() {
+      var ctx = opts.context || {};
+      if (ctx.domain) return String(ctx.domain);
+      if (opts.domain) return String(opts.domain);
+      return "";
+    }
+
+    function historyApiBases() {
+      var out = [];
+      var mirrors = state.mirrors || opts.mirrors || [];
+      for (var i = 0; i < mirrors.length; i++) {
+        try {
+          var u = new URL(String(mirrors[i]));
+          if (u.protocol === "wss:") u.protocol = "https:";
+          else if (u.protocol === "ws:") u.protocol = "http:";
+          else continue;
+          u.pathname = "/chat/api/history";
+          u.search = "";
+          u.hash = "";
+          out.push(u.toString());
+        } catch (e) {}
+      }
+      var base = apiBase();
+      if (base) out.push(base.replace(/\/$/, "") + "/chat/api/history");
+      return out;
+    }
+
+    function currentHistoryFilters() {
+      var filters = {};
+      if (state.logQ) filters.q = state.logQ;
+      var mode = state.logAttr || "active";
+      if (mode === "all") {
+        /* no attribution constraint */
+      } else if (mode === "untagged") {
+        filters.untagged = "1";
+      } else if (mode.indexOf("t:") === 0) {
+        filters.topic_id = mode.slice(2);
+      } else if (mode.indexOf("d:") === 0) {
+        filters.domain = mode.slice(2);
+      } else if (mode.indexOf("c:") === 0) {
+        filters.collection = mode.slice(2);
+      } else if (mode === "active") {
+        var tid = activeTopicId();
+        var dom = activeDomain();
+        var ch = normalizeChannelName(opts.channel);
+        if (tid != null && !Number.isNaN(tid) && ch === "#pt") {
+          filters.topic_id = tid;
+        } else if (dom && (ch === "#web" || !ch)) {
+          filters.domain = dom;
+        } else if (tid != null && !Number.isNaN(tid)) {
+          filters.topic_id = tid;
+        } else if (dom) {
+          filters.domain = dom;
+        }
+      }
+      return filters;
+    }
+
+    function messageMatchesLogFilter(msg) {
+      if (!msg || !msg.text) return false;
+      var filters = currentHistoryFilters();
+      var q = String(filters.q || "")
+        .trim()
+        .toLowerCase();
+      if (q) {
+        var hay = (String(msg.text) + " " + String(msg.nick || "")).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      var tags = Tags.parseTags ? Tags.parseTags(msg.text) : [];
+      var topicId = msg.topic_id;
+      var domain = msg.domain;
+      var collection = msg.collection;
+      if (topicId == null || domain == null || collection == null) {
+        for (var i = 0; i < tags.length; i++) {
+          if (tags[i].kind === "t" && topicId == null && tags[i].topicId != null) {
+            topicId = tags[i].topicId;
+          }
+          if (tags[i].kind === "d" && !domain) domain = tags[i].domain;
+          if (tags[i].kind === "c" && !collection) collection = tags[i].collection;
+        }
+      }
+      if (filters.untagged) {
+        return topicId == null && !domain && !collection;
+      }
+      if (filters.topic_id != null && filters.topic_id !== "") {
+        return Number(topicId) === Number(filters.topic_id);
+      }
+      if (filters.domain) {
+        return String(domain || "").toLowerCase() === String(filters.domain).toLowerCase();
+      }
+      if (filters.collection) {
+        return String(collection || "") === String(filters.collection);
+      }
+      return true;
+    }
+
+    function populateLogAttrSelect() {
+      if (!logAttrSelect) return;
+      var cur = state.logAttr || "active";
+      var optsHtml =
+        '<option value="active">This topic / page</option>' +
+        '<option value="all">All on channel</option>' +
+        '<option value="untagged">Untagged only</option>';
+      var topics = (tagCfg && tagCfg.topics) || opts.topics || [];
+      for (var i = 0; i < topics.length; i++) {
+        var t = topics[i] || {};
+        var id = t.id;
+        if (id == null) continue;
+        var label = t.title || t.slug || "topic " + id;
+        optsHtml +=
+          '<option value="t:' +
+          esc(String(id)) +
+          '">Topic: ' +
+          esc(String(label)) +
+          "</option>";
+      }
+      var dom = activeDomain();
+      if (dom) {
+        optsHtml +=
+          '<option value="d:' + esc(dom) + '">Domain: ' + esc(dom) + "</option>";
+      }
+      logAttrSelect.innerHTML = optsHtml;
+      logAttrSelect.value = cur;
+      if (logAttrSelect.value !== cur) logAttrSelect.value = "active";
+    }
+
+    async function fetchFilteredHistory() {
+      var filters = currentHistoryFilters();
+      var channel = channelSlug();
+      var bases = historyApiBases();
+      var params = new URLSearchParams();
+      params.set("channel", channel);
+      params.set("limit", "100");
+      Object.keys(filters).forEach(function (k) {
+        if (filters[k] != null && filters[k] !== "") params.set(k, String(filters[k]));
+      });
+      for (var i = 0; i < bases.length; i++) {
+        try {
+          var url = bases[i] + (bases[i].indexOf("?") >= 0 ? "&" : "?") + params.toString();
+          var res = await fetch(url, { credentials: "omit", cache: "no-store" });
+          if (!res.ok) continue;
+          var data = await res.json();
+          var messages = data.messages || data.lines || [];
+          if (Array.isArray(messages)) {
+            hydrateHistory(messages, true);
+            return true;
+          }
+        } catch (e) {}
+      }
+      /* Fall back to client-side filter of whatever is already loaded. */
+      renderStream();
+      return false;
+    }
+
+    function scheduleLogSearch() {
+      if (state.logSearchTimer) clearTimeout(state.logSearchTimer);
+      state.logSearchTimer = setTimeout(function () {
+        state.logSearchTimer = null;
+        void fetchFilteredHistory();
+        sendIrcJoinFilters();
+      }, 280);
+    }
+
+    function sendIrcJoinFilters() {
+      if (!state.ws || state.ws.readyState !== 1) return;
+      var filters = currentHistoryFilters();
+      var payload = {
+        type: "join",
+        channel: opts.channel,
+        limit: 100,
+      };
+      Object.keys(filters).forEach(function (k) {
+        payload[k] = filters[k];
+      });
+      try {
+        state.ws.send(JSON.stringify(payload));
+      } catch (e) {}
+    }
+
     function displayRows() {
-      return (state.messages || []).concat(state.pendingOutbox || []);
+      var rows = (state.messages || []).concat(state.pendingOutbox || []);
+      var filtering =
+        !!(state.logQ && String(state.logQ).trim()) ||
+        (state.logAttr && state.logAttr !== "all");
+      if (!filtering) return rows;
+      return rows.filter(messageMatchesLogFilter);
     }
 
     function paintGroup(group, prefs) {
@@ -6156,6 +6391,7 @@
         ws.onopen = function () {
           state.connected = true;
           setConnUi("IRC connected", "Mirror current");
+          sendIrcJoinFilters();
           if (typeof opts.onOpen === "function") opts.onOpen(ws);
         };
         ws.onclose = function () {
@@ -6224,6 +6460,10 @@
             hydrateHistory(data.lines || data.chat_history || data, true);
             return;
           }
+          if (typ === "history_done") {
+            /* chat-edge filtered backlog finished; stream already has history:true lines */
+            return;
+          }
           if (typ === "media.review") {
             applyMediaReviewEvent(data);
             return;
@@ -6274,9 +6514,15 @@
                 line.body ||
                 comment.body ||
                 "",
-              time: data.time || line.ts || "",
+              time: data.time || line.ts || data.ts || "",
               sentAt: Date.now(),
             };
+            if (data.topic_id != null) msg.topic_id = data.topic_id;
+            if (data.domain) msg.domain = data.domain;
+            if (data.collection) msg.collection = data.collection;
+            if (data.nd_group) msg.nd_group = data.nd_group;
+            if (data.nd_post) msg.nd_post = data.nd_post;
+            if (data.history) msg.history = true;
             if (!msg.text) return;
             var clientId =
               data.client_id ||
