@@ -1821,29 +1821,37 @@
     /* Menu button lives in the SI rail header (not floating). */
     var FLASHBACK_PLACEHOLDER =
       "Where can I find a movie… · What do you recommend to watch… · I'd like to request a fan edit of a movie… · I'd like to submit a fan edit I made… · Please change the SI panel to show…";
-    var isFlashbackChannel =
-      String((opts && opts.channel) || "")
-        .trim()
-        .toLowerCase() === "#flashback";
-    var PLACEHOLDER_EXPANDED =
-      (opts && opts.placeholder) ||
-      (isFlashbackChannel
-        ? FLASHBACK_PLACEHOLDER
-        : "Help me with a problem… · Help me find something… · What's the latest news on something… · What's going on in town…");
-    var PLACEHOLDER_COLLAPSED =
-      (opts && opts.placeholderCollapsed) ||
-      (isFlashbackChannel
-        ? "Ask for a film…"
-        : opts && opts.placeholder
-          ? String(opts.placeholder).replace(/…$/, "…")
-          : "Ask something…");
-    if (draft) {
-      var startExpanded =
-        !composerEl || composerEl.classList.contains("composer-expanded");
-      draft.placeholder = startExpanded
-        ? PLACEHOLDER_EXPANDED
-        : PLACEHOLDER_COLLAPSED;
+    var GENERIC_PLACEHOLDER =
+      "Help me with a problem… · Help me find something… · What's the latest news on something… · What's going on in town…";
+    /* Explicit opts.placeholder* only applies to the channel the room mounted on;
+     * switching channels (e.g. #flashback → #web) must show that channel's prompt. */
+    var MOUNT_CHANNEL = normalizeChannelName(opts && opts.channel);
+    var PLACEHOLDER_EXPANDED = GENERIC_PLACEHOLDER;
+    var PLACEHOLDER_COLLAPSED = "Ask something…";
+    function applyChannelPlaceholders() {
+      var ch = normalizeChannelName(opts && opts.channel);
+      var onMount = ch === MOUNT_CHANNEL;
+      var isFlashback = ch.toLowerCase() === "#flashback";
+      var explicit = onMount && opts && opts.placeholder;
+      var explicitCollapsed = onMount && opts && opts.placeholderCollapsed;
+      PLACEHOLDER_EXPANDED =
+        explicit || (isFlashback ? FLASHBACK_PLACEHOLDER : GENERIC_PLACEHOLDER);
+      PLACEHOLDER_COLLAPSED =
+        explicitCollapsed ||
+        (isFlashback
+          ? "Ask for a film…"
+          : explicit
+            ? String(opts.placeholder).replace(/…$/, "…")
+            : "Ask something…");
+      if (draft) {
+        var startExpanded =
+          !composerEl || composerEl.classList.contains("composer-expanded");
+        draft.placeholder = startExpanded
+          ? PLACEHOLDER_EXPANDED
+          : PLACEHOLDER_COLLAPSED;
+      }
     }
+    applyChannelPlaceholders();
 
     var CHROME_MS = 340;
     var CHROME_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
@@ -3412,6 +3420,7 @@
       state.mediaReviews = {};
       state.connected = false;
       restoreChannelDraft(ch);
+      applyChannelPlaceholders();
       clearSiPanel();
       siInitForChannel();
       renderStream();

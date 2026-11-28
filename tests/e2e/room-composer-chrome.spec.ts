@@ -576,3 +576,31 @@ test.describe("room composer chrome", () => {
   }
 });
 
+
+test.describe("channel switch placeholder", () => {
+  test("switching #flashback → #web swaps the composer prompt", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 640 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const livePath = path.resolve("fronts/room/live.html");
+    const api = process.env.PLAYWRIGHT_TEST_BASE_URL || "http://127.0.0.1:8790";
+    await page.goto(
+      `file://${livePath}?channel=${encodeURIComponent("#flashback")}` +
+        `&api=${encodeURIComponent(api)}&title=${encodeURIComponent("Flashback")}`
+    );
+    const room = page.locator(".room, .ct-room").first();
+    await expect(room).toBeVisible({ timeout: 15_000 });
+    const draft = page.locator('[data-role="draft"]');
+    await expect(draft).toHaveAttribute("placeholder", /Please change the SI panel to show/);
+
+    await page.locator('[data-role="channel-switch"]').click();
+    await page.locator('[data-role="channel-menu"] [data-channel="#web"]').click();
+    await expect(page.locator('[data-role="channel-tag"]')).toHaveText("#web");
+    await expect(draft).toHaveAttribute("placeholder", /Help me with a problem/);
+    await expect(draft).not.toHaveAttribute("placeholder", /Please change the SI panel/);
+
+    /* And back: #web → #flashback restores the Flashback prompt. */
+    await page.locator('[data-role="channel-switch"]').click();
+    await page.locator('[data-role="channel-menu"] [data-channel="#flashback"]').click();
+    await expect(draft).toHaveAttribute("placeholder", /Please change the SI panel to show/);
+  });
+});
