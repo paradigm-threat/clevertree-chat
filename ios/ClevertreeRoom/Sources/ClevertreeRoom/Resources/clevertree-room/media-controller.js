@@ -168,6 +168,7 @@
       cur.el.onpause = null;
       cur.el.onplay = null;
       cur.el.onerror = null;
+      cur.el.onloadedmetadata = null;
       cur.el.pause();
     } catch (e) {}
     try {
@@ -262,8 +263,20 @@
     var el = cur.el;
     el.onplay = function () {
       if (active !== cur) return;
-      setState({ playing: true, needsPlay: false, error: "" });
+      setState({
+        playing: true,
+        needsPlay: false,
+        error: state.error === "no-video" ? "no-video" : "",
+      });
       emit("play");
+    };
+    /* Container decodes (audio plays) but the video codec is unsupported (e.g. HEVC). */
+    el.onloadedmetadata = function () {
+      if (active !== cur || cur.kind !== "video") return;
+      if (el.videoWidth === 0 && el.videoHeight === 0) {
+        setState({ error: "no-video" });
+        emit("error", { message: "no-video" });
+      }
     };
     el.onpause = function () {
       if (active !== cur) return;
@@ -304,7 +317,11 @@
     return Promise.resolve(p).then(
       function () {
         if (active !== cur) return { ok: false, superseded: true };
-        setState({ playing: true, needsPlay: false, error: "" });
+        setState({
+          playing: true,
+          needsPlay: false,
+          error: state.error === "no-video" ? "no-video" : "",
+        });
         emit("play");
         return { ok: true, needsPlay: false };
       },

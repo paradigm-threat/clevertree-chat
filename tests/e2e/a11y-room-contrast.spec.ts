@@ -46,9 +46,13 @@ async function openRoom(page: Page, theme: "light" | "dark") {
   return room;
 }
 
-async function expectRoomContrastOk(page: Page, label: string) {
+async function expectRoomContrastOk(
+  page: Page,
+  label: string,
+  scope = ".room, .ct-room"
+) {
   const results = await new AxeBuilder({ page })
-    .include(".room, .ct-room")
+    .include(scope)
     .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
     .analyze();
 
@@ -124,4 +128,19 @@ test.describe("room a11y contrast", () => {
     await expectSendDarkOnLight(page, "dark send");
     await expectRoomContrastOk(page, "dark room");
   });
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`menu drawer + Advanced meets WCAG AA (${theme})`, async ({ page }) => {
+      await openRoom(page, theme);
+      await page.locator('[data-role="menu-fab"]').click();
+      await expect(page.locator('[data-role="menu-drawer"]')).toBeVisible();
+      const toggle = page.locator('[data-role="advanced-toggle"]');
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expectRoomContrastOk(page, `${theme} drawer (Advanced collapsed)`, ".menu-drawer");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(page.locator('[data-role="affirm-disabled-switch"]')).toBeVisible();
+      await expectRoomContrastOk(page, `${theme} drawer (Advanced expanded)`, ".menu-drawer");
+    });
+  }
 });

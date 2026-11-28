@@ -14,8 +14,12 @@
       "theme_path": "hooks/client/chat-theme/",
       "lobby_playlist_path": "hooks/client/lobby/lobby.m3u",
       "si_markdown_path": "hooks/client/si/panel.md",
+      "si_detail": {
+        "url_template": "/FanMixes/{id}/README.md",
+        "showing_json": "/hooks/client/si/showing.json"
+      },
       "seed_topic": "Flashback Repository",
-      "placeholder": "Where can I find a movie\u2026 \u00b7 What do you recommend to watch\u2026 \u00b7 I'd like to request a fan edit of a movie\u2026",
+      "placeholder": "Where can I find a movie\u2026 \u00b7 What do you recommend to watch\u2026 \u00b7 I'd like to request a fan edit of a movie\u2026 \u00b7 I'd like to submit a fan edit I made\u2026 \u00b7 Please change the SI panel to show\u2026",
       "placeholder_collapsed": "Ask for a film\u2026",
       "starters": [],
       "notes": "Flashback lobby \u2014 catalog default in relay-master; House Lights theme from tip. Examples live in placeholder only (no starter chips)."

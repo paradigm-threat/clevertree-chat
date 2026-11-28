@@ -36,11 +36,10 @@ The APK declares optional Leanback + `LEANBACK_LAUNCHER`. On television / leanba
 | Control | Action |
 |---|---|
 | D-pad Left / Right | Move between SI panel and chat/composer; within a cluster, step focusables |
-| D-pad Up / Down | Move among focusables in the active cluster (carousel cards, playlist ▶, Dictate, Send, …) |
+| D-pad Up / Down | Move among focusables in the active cluster (carousel cards, playlist ▶, Send, …) |
 | Select / Center | Activate focused control |
 | Back / Esc | Close menu or leave draft → return focus to SI |
 | Media play/pause / next / prev | Drive `ClevertreeMediaController` / playlist transport |
-| Search / Voice Assist (when delivered) or **Dictate** tool | On-device `SpeechRecognizer` → inject text into the composer (edit, then Send) |
 | Record audio tool | Existing clip upload → host Whisper (queue / inbox; no intake bypass) |
 
 Phone / touch builds omit `tv=1` and keep the previous composer autofocus behavior.

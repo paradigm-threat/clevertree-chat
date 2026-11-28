@@ -94,6 +94,8 @@ test.describe("durable chat room", () => {
       );
     });
     await room.locator('[data-role="menu-fab"]').click();
+    // Posts coalescing lives inside the collapsed Advanced disclosure.
+    await room.locator('[data-role="advanced-toggle"]').click();
     await room.locator('[data-role="coalesce-mode"]').selectOption("normal");
     await expect(stream.getByText(line1, { exact: false })).toBeVisible();
     await expect(stream.getByText(line2, { exact: false })).toBeVisible();

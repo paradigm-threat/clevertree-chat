@@ -71,25 +71,49 @@
     (function () {
       var root = document.getElementById("room-root");
       if (!root || !window.CleverTreeRoom) return;
+      var q = new URLSearchParams(location.search);
+      /* Canonical share: /chat?c=flashback&si=slug */
+      var channelRaw = q.get("c") || q.get("channel") || "web";
+      var channel = String(channelRaw).trim();
+      if (channel.charAt(0) !== "#") channel = "#" + channel;
+      var siOpenId = q.get("si") || "";
+      var title = q.get("title") || (channel === "#web" ? "Clevertree Chat" : "Clevertree");
       // Marketing host needs the API origin; api host + local e2e stay same-origin.
       var h = location.hostname;
       var sameOrigin =
         h === "api.clevertree.chat" || h === "127.0.0.1" || h === "localhost";
       var API = sameOrigin ? location.origin : "https://api.clevertree.chat";
+      var topic = channel.replace(/^#/, "");
       var wsProto = location.protocol === "https:" ? "wss:" : "ws:";
-      var localWs = wsProto + "//" + location.host + "/api/chat/ws?topic=web";
-      var prodWs = "wss://api.clevertree.chat/api/chat/ws?topic=web";
+      var localWs =
+        wsProto +
+        "//" +
+        location.host +
+        "/api/chat/ws?topic=" +
+        encodeURIComponent(topic);
+      var prodWs =
+        "wss://api.clevertree.chat/api/chat/ws?topic=" +
+        encodeURIComponent(topic);
+      var notice = document.querySelector(".chat-notice span");
+      if (notice) {
+        notice.innerHTML =
+          "Public IRC room <code class=\"mono\">" +
+          channel.replace(/</g, "&lt;") +
+          "</code>";
+      }
       CleverTreeRoom.mount(root, {
         mode: "page",
-        channel: "#web",
-        title: "Clevertree Chat",
+        channel: channel,
+        title: title,
         context: {},
         showNetworker: false,
         apiBase: API,
+        aiOpen: !!siOpenId || channel.toLowerCase() === "#flashback",
+        siOpenId: siOpenId,
         wsUrl: sameOrigin ? localWs : prodWs,
         mirrors: sameOrigin
           ? [localWs]
-          : [prodWs, "wss://pub1.relaygateway.net/chat/ws?topic=web"]
+          : [prodWs, "wss://pub1.relaygateway.net/chat/ws?topic=" + encodeURIComponent(topic)]
       });
     })();
   </script>

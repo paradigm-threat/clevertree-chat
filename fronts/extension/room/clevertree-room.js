@@ -418,6 +418,12 @@
     '<svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
   var ICON_CLOSE =
     '<svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+  /* Box with an arrow — share the current tab link. No wordmark. */
+  var ICON_SHARE =
+    '<svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8.2 7.2 12 3.4l3.8 3.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 10.5H6.2A1.8 1.8 0 0 0 4.4 12.3v6.2A1.8 1.8 0 0 0 6.2 20.3h11.6a1.8 1.8 0 0 0 1.8-1.8v-6.2a1.8 1.8 0 0 0-1.8-1.8H17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  /* Two stacked tabs and a bar — clear the whole strip, not one tab. */
+  var ICON_CLOSE_ALL =
+    '<svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.4" stroke="currentColor" stroke-width="1.7"/><rect x="3" y="10.2" width="18" height="6" rx="1.4" stroke="currentColor" stroke-width="1.7"/><path d="M6 20.2h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
   function $(root, sel) {
     return root.querySelector(sel);
@@ -828,6 +834,47 @@
       '<label class="menu-label">Theme</label>' +
       '<button type="button" class="theme-toggle menu-theme" data-role="theme-toggle" aria-label="Toggle room theme"></button>' +
       "</div>" +
+      /* Simple: nick display + editable name (bound to the composer nick input). */
+      '<div class="menu-section" data-role="nick-section">' +
+      '<label class="menu-label" for="ct-room-menu-nick">Name</label>' +
+      '<p class="menu-identity-nick">Nick: <strong data-role="identity-nick">—</strong> ' +
+      '<span class="menu-lock-badge" data-role="identity-locked" hidden aria-hidden="true">Locked</span></p>' +
+      '<label class="menu-field"><span>Change name</span>' +
+      '<input type="text" id="ct-room-menu-nick" class="menu-input" data-role="menu-nick-input" maxlength="32" spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done" placeholder="Your name" />' +
+      "</label>" +
+      '<p class="menu-hint" data-role="identity-status" hidden></p>' +
+      "</div>" +
+      /* Advanced: collapsed every time the drawer opens; not persisted. */
+      '<div class="menu-section menu-advanced" data-role="advanced-section">' +
+      '<button type="button" class="menu-disclosure" data-role="advanced-toggle" id="ct-room-advanced-btn" aria-expanded="false" aria-controls="ct-room-advanced">' +
+      "<span>Advanced</span>" +
+      ICON_CARET +
+      "</button>" +
+      '<div class="menu-advanced-panel" data-role="advanced-panel" id="ct-room-advanced" role="group" aria-labelledby="ct-room-advanced-btn" hidden>' +
+      '<div class="menu-section" data-role="affirm-section">' +
+      '<label class="menu-label" id="ct-room-affirm-label">Confirmations</label>' +
+      '<div class="menu-switch-row">' +
+      '<button type="button" class="menu-switch" role="switch" data-role="affirm-disabled-switch" aria-checked="false" aria-labelledby="ct-room-affirm-text">' +
+      '<span class="menu-switch-knob" aria-hidden="true"></span></button>' +
+      '<span class="menu-switch-text" id="ct-room-affirm-text">Skip ownership / content confirmations (this device)</span>' +
+      "</div>" +
+      '<p class="menu-hint">Turning this off restores the confirmations before movies and other covered content play.</p>' +
+      "</div>" +
+      '<div class="menu-section" data-role="identity-section">' +
+      '<label class="menu-label">Identity security</label>' +
+      '<p class="menu-hint">Free to chat under any name. A passkey protects your nick across browsers. IRC account (SASL) comes later.</p>' +
+      '<div class="menu-identity-actions">' +
+      '<button type="button" class="menu-action" data-role="passkey-register">Register passkey</button>' +
+      '<button type="button" class="menu-action" data-role="passkey-login">Sign in with passkey</button>' +
+      "</div>" +
+      '<label class="menu-gap">Nick passphrase (optional)' +
+      '<input type="password" class="menu-input" data-role="nick-passphrase" autocomplete="new-password" placeholder="Set or reclaim" />' +
+      "</label>" +
+      '<div class="menu-identity-actions">' +
+      '<button type="button" class="menu-action" data-role="nick-passphrase-set">Lock with passphrase</button>' +
+      '<button type="button" class="menu-action" data-role="nick-passphrase-reclaim">Reclaim nick</button>' +
+      "</div>" +
+      "</div>" +
       '<div class="menu-section" data-role="coalesce-section">' +
       '<label class="menu-label">Posts</label>' +
       '<select class="menu-select" data-role="coalesce-mode" aria-label="How successive posts appear">' +
@@ -849,24 +896,13 @@
       "</div>" +
       '<p class="menu-hint">Menu + SI share a side; chat log and draft stack on the opposite side.</p>' +
       "</div>" +
-      '<div class="menu-section" data-role="identity-section">' +
-      '<label class="menu-label">Identity</label>' +
-      '<p class="menu-identity-nick">Nick: <strong data-role="identity-nick">—</strong> ' +
-      '<span class="menu-lock-badge" data-role="identity-locked" hidden aria-hidden="true">Locked</span></p>' +
-      '<p class="menu-hint">Free to chat under any name. A passkey protects your nick across browsers. IRC account (SASL) comes later.</p>' +
-      '<div class="menu-identity-actions">' +
-      '<button type="button" class="menu-action" data-role="passkey-register">Register passkey</button>' +
-      '<button type="button" class="menu-action" data-role="passkey-login">Sign in with passkey</button>' +
+      '<div class="menu-section" data-role="ext-pref-section" hidden>' +
+      '<label class="menu-label">External player</label>' +
+      '<button type="button" class="menu-action" data-role="ext-pref-reset">Reset external player choice</button>' +
+      '<p class="menu-hint">Asks again which player to use for videos the browser cannot play.</p>' +
       "</div>" +
-      '<label class="menu-gap">Nick passphrase (optional)' +
-      '<input type="password" class="menu-input" data-role="nick-passphrase" autocomplete="new-password" placeholder="Set or reclaim" />' +
-      "</label>" +
-      '<div class="menu-identity-actions">' +
-      '<button type="button" class="menu-action" data-role="nick-passphrase-set">Lock with passphrase</button>' +
-      '<button type="button" class="menu-action" data-role="nick-passphrase-reclaim">Reclaim nick</button>' +
-      "</div>" +
-      '<p class="menu-hint" data-role="identity-status" hidden></p>' +
-      "</div></nav>" +
+      '<p class="menu-hint" data-role="ext-id-diag" hidden></p>' +
+      "</div></div></nav>" +
       '<div class="body" data-role="body" aria-label="' +
       title +
       '">' +
@@ -875,13 +911,25 @@
       '<button type="button" class="menu-fab" data-role="menu-fab" aria-label="Open menu" aria-expanded="false" aria-controls="ct-room-drawer">' +
       ICON_MENU +
       "</button>" +
-      '<div class="si-tabs" data-role="si-tabs" role="tablist" aria-label="SI tabs" hidden></div>' +
+      '<div class="si-tabs" data-role="si-tabs" role="tablist" aria-label="SI tabs" hidden>' +
+      /* Last item in the tab scroller so it travels with the tabs. */
+      '<button type="button" class="si-close-tabs" data-role="si-close-tabs" hidden aria-label="Close all tabs">' +
+      ICON_CLOSE_ALL +
+      "</button>" +
+      "</div>" +
       (nw
         ? '<p class="networker-mode-label" data-role="networker-mode-label">Networker</p>'
         : "") +
-      '<button type="button" class="si-ext-open" data-role="ext-open" hidden aria-label="Open chat in Clevertree extension">' +
-      "Open Chat" +
+      '<div class="si-rail-actions" data-role="si-rail-actions">' +
+      /* Always visible: "Open Chat" when the extension is present, else
+       * "Hide chat" / "Show chat" toggles the chat stack. */
+      '<button type="button" class="si-ext-open" data-role="ext-open" data-mode="hide" aria-label="Hide chat" aria-expanded="true">' +
+      "Hide chat" +
       "</button>" +
+      '<button type="button" class="si-share" data-role="si-share" hidden aria-label="Share link">' +
+      ICON_SHARE +
+      "</button>" +
+      "</div>" +
       "</header>" +
       '<div class="si-strip-body si-tab-panes" data-role="si-panes" hidden></div>' +
       '<div class="si-strip-body" data-role="ai-body"></div>' +
@@ -908,7 +956,7 @@
       "</button>" +
       '<div class="channel-menu" data-role="channel-menu" role="listbox" aria-label="IRC channels" hidden></div>' +
       "</div></header>" +
-      '<div class="history" data-role="history" role="log" aria-label="Public IRC channel messages">' +
+      '<div class="history" data-role="history" role="log" tabindex="0" aria-label="Public IRC channel messages">' +
       '<div class="stream" data-role="stream"></div></div></main>' +
       '<footer class="composer" data-role="composer">' +
       '<div class="compose-inner">' +
@@ -924,9 +972,6 @@
       '<button type="button" class="tool" data-role="record-audio" title="Record audio" aria-label="Record audio">' +
       ICON_MIC +
       "</button>" +
-      '<button type="button" class="tool tv-dictate" data-role="dictate" title="Dictate with remote mic" aria-label="Dictate message" hidden>' +
-      ICON_MIC +
-      "<span>Dictate</span></button>" +
       '<button type="button" class="tool" data-role="record-video" title="Record video" aria-label="Record video">' +
       ICON_VIDEO +
       "</button>" +
@@ -1502,6 +1547,7 @@
       layoutMode: "chat",
       orient: "left",
       menuOpen: false,
+      advancedOpen: false,
       menuCloseTimer: null,
       chromeAnimTimer: null,
       composerExpanded: null,
@@ -1516,6 +1562,10 @@
       catalogSubtitle: "",
       /* Extension owns chat: SI stays; in-page WS skipped. */
       extHandoff: false,
+      chatHidden: false,
+      chatAnimTimer: null,
+      chatAnimCancel: null,
+      chatAnimSeq: 0,
     };
     applyRoomTheme(el, state.theme, state.themePref);
 
@@ -1528,13 +1578,18 @@
     var draft = $(el, '[data-role="draft"]');
     var nickInput = $(el, '[data-role="nick-input"]');
     var sendBtn = $(el, '[data-role="send"]');
-    var dictateBtn = $(el, '[data-role="dictate"]');
     var composerEl = $(el, '[data-role="composer"]');
     var composeBox = $(el, '[data-role="composebox"]');
-    if (tvMode && dictateBtn) dictateBtn.hidden = false;
     var identityNickEl = $(el, '[data-role="identity-nick"]');
     var identityLockedEl = $(el, '[data-role="identity-locked"]');
     var identityStatusEl = $(el, '[data-role="identity-status"]');
+    var menuNickInput = $(el, '[data-role="menu-nick-input"]');
+    var advancedToggle = $(el, '[data-role="advanced-toggle"]');
+    var advancedPanel = $(el, '[data-role="advanced-panel"]');
+    var affirmSwitch = $(el, '[data-role="affirm-disabled-switch"]');
+    var extPrefSection = $(el, '[data-role="ext-pref-section"]');
+    var extPrefResetBtn = $(el, '[data-role="ext-pref-reset"]');
+    var extIdDiag = $(el, '[data-role="ext-id-diag"]');
     var passkeyRegisterBtn = $(el, '[data-role="passkey-register"]');
     var passkeyLoginBtn = $(el, '[data-role="passkey-login"]');
     var nickPassphraseInput = $(el, '[data-role="nick-passphrase"]');
@@ -1589,9 +1644,14 @@
         identityLockedEl.hidden = !isLocked;
         identityLockedEl.setAttribute("aria-hidden", isLocked ? "false" : "true");
       }
+      var shown = sanitizeNickLocal(readStoredNick() || (opts.nick || ""));
       if (nickInput && document.activeElement !== nickInput) {
-        var shown = sanitizeNickLocal(readStoredNick() || (opts.nick || ""));
         if (shown && nickInput.value !== shown) nickInput.value = shown;
+      }
+      // Drawer "Change name" mirrors the composer nick (single source of truth).
+      if (menuNickInput && document.activeElement !== menuNickInput) {
+        var menuShown = shown || (nickInput ? sanitizeNickLocal(nickInput.value) : "");
+        if (menuNickInput.value !== menuShown) menuNickInput.value = menuShown;
       }
     }
 
@@ -1714,6 +1774,32 @@
         void persistNickToServer(v);
       });
     }
+    /* Drawer "Change name" → composer nick input (same handlers / persistence). */
+    if (menuNickInput) {
+      menuNickInput.addEventListener("input", function () {
+        var v = sanitizeNickLocal(menuNickInput.value);
+        if (!v) return;
+        if (nickInput) nickInput.value = v;
+        opts.nick = v;
+        writeStoredNick(v);
+        refreshIdentityUi(false);
+      });
+      var commitMenuNick = function () {
+        var v = sanitizeNickLocal(menuNickInput.value);
+        if (!v) return;
+        menuNickInput.value = v;
+        if (nickInput) nickInput.value = v;
+        void persistNickToServer(v);
+      };
+      menuNickInput.addEventListener("change", commitMenuNick);
+      menuNickInput.addEventListener("blur", commitMenuNick);
+      menuNickInput.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          menuNickInput.blur();
+        }
+      });
+    }
     var investigateBtn = $(el, '[data-role="investigate"]');
     var channelTag = $(el, '[data-role="channel-tag"]');
     var channelSwitchBtn = $(el, '[data-role="channel-switch"]');
@@ -1734,7 +1820,7 @@
     var extOpenBtn = $(el, '[data-role="ext-open"]');
     /* Menu button lives in the SI rail header (not floating). */
     var FLASHBACK_PLACEHOLDER =
-      "Where can I find a movie… · What do you recommend to watch… · I'd like to request a fan edit of a movie…";
+      "Where can I find a movie… · What do you recommend to watch… · I'd like to request a fan edit of a movie… · I'd like to submit a fan edit I made… · Please change the SI panel to show…";
     var isFlashbackChannel =
       String((opts && opts.channel) || "")
         .trim()
@@ -1997,7 +2083,7 @@
         'input:not([type="hidden"]):not([disabled]):not([hidden])',
         "textarea:not([disabled]):not([hidden])",
         "select:not([disabled])",
-        '[tabindex]:not([tabindex="-1"])',
+        '[tabindex]:not([tabindex="-1"]):not([data-role="history"])',
       ].join(",");
     }
 
@@ -2184,7 +2270,6 @@
       try {
         if (draft && document.activeElement === draft) draft.blur();
       } catch (e) {}
-      if (dictateBtn) dictateBtn.hidden = false;
       if (opts.aiOpen || isLandscapeChrome()) {
         focusSi();
       } else {
@@ -2500,6 +2585,98 @@
       return String(o || "").toLowerCase() === "right" ? "right" : "left";
     }
 
+    /* ---- Menu drawer: Advanced disclosure + affirm opt-out ---- */
+    var AFFIRM_DISABLED_LS = "clevertree.affirm.disabled.v1";
+    var EXT_PREF_LS = "clevertree.media.externalPref";
+
+    function builtinsApi() {
+      return typeof window !== "undefined" ? window.ClevertreeBuiltins : null;
+    }
+
+    function readAffirmDisabled() {
+      var b = builtinsApi();
+      if (b && typeof b.ctAffirmDisabled === "function") return !!b.ctAffirmDisabled();
+      try {
+        return localStorage.getItem(AFFIRM_DISABLED_LS) === "1";
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function writeAffirmDisabled(on) {
+      var b = builtinsApi();
+      if (b && typeof b.setCtAffirmDisabled === "function") {
+        b.setCtAffirmDisabled(!!on);
+        return;
+      }
+      try {
+        if (on) localStorage.setItem(AFFIRM_DISABLED_LS, "1");
+        else localStorage.removeItem(AFFIRM_DISABLED_LS);
+        // ct-builtins (lazy-loaded SI) may attach later; same-window change event.
+        window.dispatchEvent(new CustomEvent("ct-affirm-change"));
+      } catch (e) {}
+    }
+
+    function refreshAdvancedUi() {
+      if (affirmSwitch) {
+        affirmSwitch.setAttribute("aria-checked", readAffirmDisabled() ? "true" : "false");
+      }
+      var hasPref = false;
+      try {
+        hasPref = !!localStorage.getItem(EXT_PREF_LS);
+      } catch (e) {}
+      if (extPrefSection) extPrefSection.hidden = !hasPref;
+      if (extIdDiag) {
+        var id = "";
+        try {
+          id = localStorage.getItem("clevertree.extension.id") || "";
+        } catch (e2) {}
+        extIdDiag.hidden = !id;
+        extIdDiag.textContent = id ? "Extension handoff id: " + id : "";
+      }
+    }
+
+    function setAdvancedOpen(open) {
+      open = !!open;
+      state.advancedOpen = open;
+      if (advancedToggle) {
+        advancedToggle.setAttribute("aria-expanded", open ? "true" : "false");
+        advancedToggle.classList.toggle("open", open);
+      }
+      if (advancedPanel) advancedPanel.hidden = !open;
+      if (open) refreshAdvancedUi();
+    }
+
+    if (advancedToggle) {
+      advancedToggle.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        setAdvancedOpen(!state.advancedOpen);
+      });
+    }
+    if (affirmSwitch) {
+      affirmSwitch.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        writeAffirmDisabled(!readAffirmDisabled());
+        refreshAdvancedUi();
+      });
+    }
+    if (extPrefResetBtn) {
+      extPrefResetBtn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        try {
+          localStorage.removeItem(EXT_PREF_LS);
+        } catch (e) {}
+        refreshAdvancedUi();
+      });
+    }
+    var onAffirmStorage = function (ev) {
+      if (ev && ev.type === "storage" && ev.key != null && ev.key !== AFFIRM_DISABLED_LS) return;
+      refreshAdvancedUi();
+    };
+    window.addEventListener("storage", onAffirmStorage);
+    window.addEventListener("ct-affirm-change", onAffirmStorage);
+    setAdvancedOpen(false);
+
     function setMenuOpen(open) {
       open = !!open;
       if (state.menuCloseTimer) {
@@ -2507,6 +2684,8 @@
         state.menuCloseTimer = null;
       }
       state.menuOpen = open;
+      // Advanced always starts collapsed (opening and closing); never persisted.
+      setAdvancedOpen(false);
       if (menuFab) {
         menuFab.setAttribute("aria-expanded", open ? "true" : "false");
         menuFab.setAttribute("aria-label", open ? "Close menu" : "Open menu");
@@ -3266,10 +3445,206 @@
       connect();
     }
 
+    /* Rail button is always visible, left of Share:
+     *   extension present → "Open Chat" (hand off to the extension panel)
+     *   no extension      → "Hide chat" / "Show chat" (animated collapse). */
     function syncExtOpenBtn() {
       if (!extOpenBtn) return;
-      /* Shown whenever the extension is installed (panel open/close is unreliable). */
-      extOpenBtn.hidden = !state.extHandoff;
+      extOpenBtn.hidden = false;
+      if (state.extHandoff) {
+        extOpenBtn.textContent = "Open Chat";
+        extOpenBtn.setAttribute("aria-label", "Open chat in Clevertree extension");
+        extOpenBtn.removeAttribute("aria-expanded");
+        extOpenBtn.setAttribute("data-mode", "open");
+        return;
+      }
+      var hidden = !!state.chatHidden;
+      extOpenBtn.textContent = hidden ? "Show chat" : "Hide chat";
+      extOpenBtn.setAttribute("aria-label", hidden ? "Show chat" : "Hide chat");
+      extOpenBtn.setAttribute("aria-expanded", hidden ? "false" : "true");
+      extOpenBtn.setAttribute("data-mode", hidden ? "show" : "hide");
+    }
+
+    var chatStackEl = $(el, '[data-role="chat-stack"]');
+    var chatGutterEl = $(el, '[data-role="gutter-si"]');
+
+    function chatRect(node) {
+      if (!node) return { width: 0, height: 0 };
+      var r = node.getBoundingClientRect();
+      return { width: r.width, height: r.height };
+    }
+
+    function chatBodyIsRow() {
+      try {
+        return (
+          window.getComputedStyle(bodyEl).flexDirection.indexOf("row") === 0
+        );
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function clearChatAnimInline() {
+      var nodes = [aiPanel, chatStackEl, chatGutterEl];
+      for (var i = 0; i < nodes.length; i++) {
+        var n = nodes[i];
+        if (!n) continue;
+        n.style.transition = "";
+        n.style.flex = "";
+        n.style.width = "";
+        n.style.height = "";
+        n.style.maxWidth = "";
+        n.style.maxHeight = "";
+        n.style.minWidth = "";
+        n.style.minHeight = "";
+        n.style.opacity = "";
+      }
+      el.style.removeProperty("--ct-chat-w");
+      el.classList.remove("chat-animating");
+    }
+
+    function afterChatToggle(hide) {
+      if (hide) {
+        try {
+          if (draft && document.activeElement === draft) draft.blur();
+        } catch (e) {}
+      } else {
+        suppressHistoryCollapse(240);
+        scrollHistoryToBottom();
+      }
+      if (typeof scheduleKeyboardViewport === "function") {
+        scheduleKeyboardViewport();
+      }
+    }
+
+    /**
+     * Collapse / restore the chat stack (log + draft). SI fills the row (or
+     * column) while hidden. Same CSS-transition tween on web and Android
+     * WebView: measure start + end layout, pin px sizes, then transition.
+     */
+    function setChatHidden(hide, o) {
+      hide = !!hide;
+      o = o || {};
+      if (state.chatHidden === hide && !o.force) {
+        syncExtOpenBtn();
+        return;
+      }
+      state.chatHidden = hide;
+      syncExtOpenBtn();
+      if (state.chatAnimCancel) state.chatAnimCancel();
+      if (!chatStackEl || !aiPanel || !bodyEl) {
+        el.setAttribute("data-chat", hide ? "hidden" : "shown");
+        return;
+      }
+      if (hide) {
+        try {
+          if (draft && document.activeElement === draft) draft.blur();
+        } catch (eb) {}
+      }
+      var row = chatBodyIsRow();
+      var prop = row ? "width" : "height";
+      /* Start = what is on screen right now (also covers an in-flight tween). */
+      var chatStart = chatRect(chatStackEl);
+      var siStart = chatRect(aiPanel);
+      var gutStart = chatRect(chatGutterEl);
+      clearChatAnimInline();
+      el.setAttribute("data-chat", hide ? "hidden" : "shown");
+      if (prefersReducedMotion() || o.instant || state.destroyed) {
+        afterChatToggle(hide);
+        return;
+      }
+      /* End = final layout for the target state. */
+      var chatEnd = chatRect(chatStackEl);
+      var siEnd = chatRect(aiPanel);
+      var gutEnd = chatRect(chatGutterEl);
+
+      suppressHistoryCollapse(CHROME_MS + 280);
+      el.style.setProperty(
+        "--ct-chat-w",
+        Math.round(Math.max(chatStart.width, chatEnd.width)) + "px"
+      );
+      el.classList.add("chat-animating");
+
+      function pin(node, px, extra) {
+        if (!node) return;
+        node.style.transition = "none";
+        node.style.flex = "none";
+        node.style[prop] = Math.max(0, px) + "px";
+        node.style[row ? "maxWidth" : "maxHeight"] = "none";
+        node.style[row ? "minWidth" : "minHeight"] = "0px";
+        if (extra) extra(node);
+      }
+      pin(aiPanel, siStart[prop]);
+      pin(chatStackEl, chatStart[prop], function (n) {
+        n.style.opacity = hide ? "1" : "0";
+      });
+      var tweenGutter =
+        chatGutterEl && (gutStart[prop] > 0 || gutEnd[prop] > 0);
+      if (tweenGutter) pin(chatGutterEl, gutStart[prop]);
+      void el.offsetWidth;
+
+      var seq = (state.chatAnimSeq = (state.chatAnimSeq || 0) + 1);
+      var finished = false;
+      function finish() {
+        if (finished) return;
+        finished = true;
+        state.chatAnimCancel = null;
+        if (state.chatAnimTimer) {
+          clearTimeout(state.chatAnimTimer);
+          state.chatAnimTimer = null;
+        }
+        chatStackEl.removeEventListener("transitionend", onEnd);
+        if (state.destroyed || seq !== state.chatAnimSeq) return;
+        clearChatAnimInline();
+        afterChatToggle(hide);
+      }
+      function onEnd(ev) {
+        if (ev.target !== chatStackEl || ev.propertyName !== prop) return;
+        finish();
+      }
+      state.chatAnimCancel = function () {
+        finished = true;
+        state.chatAnimCancel = null;
+        if (state.chatAnimTimer) {
+          clearTimeout(state.chatAnimTimer);
+          state.chatAnimTimer = null;
+        }
+        chatStackEl.removeEventListener("transitionend", onEnd);
+      };
+
+      function run() {
+        if (finished || seq !== state.chatAnimSeq || state.destroyed) return;
+        var ease = prop + " " + CHROME_MS + "ms " + CHROME_EASE;
+        var fade = Math.round(CHROME_MS * 0.7);
+        var lag = Math.round(CHROME_MS * 0.3);
+        chatStackEl.addEventListener("transitionend", onEnd);
+        aiPanel.style.transition = ease;
+        aiPanel.style[prop] = Math.max(0, siEnd[prop]) + "px";
+        chatStackEl.style.transition =
+          ease +
+          ", opacity " +
+          fade +
+          "ms ease" +
+          (hide ? "" : " " + lag + "ms");
+        chatStackEl.style[prop] = Math.max(0, chatEnd[prop]) + "px";
+        chatStackEl.style.opacity = hide ? "0" : "1";
+        if (tweenGutter) {
+          chatGutterEl.style.transition = ease;
+          chatGutterEl.style[prop] = Math.max(0, gutEnd[prop]) + "px";
+        }
+        /* transitionend is the normal exit; timer only guards a stuck tween. */
+        state.chatAnimTimer = setTimeout(finish, CHROME_MS + 900);
+      }
+
+      run();
+    }
+
+    function onExtOpenBtnClick() {
+      if (state.extHandoff) {
+        openExtensionChat();
+        return;
+      }
+      setChatHidden(!state.chatHidden);
     }
 
     function setExtHandoff(on) {
@@ -3396,12 +3771,16 @@
     }
 
     function wireExtPresence() {
-      if (mode === "sidepanel") return;
       if (extOpenBtn) {
-        extOpenBtn.onclick = function () {
-          openExtensionChat();
+        extOpenBtn.onclick = function (ev) {
+          /* Do not bubble to the SI shell click (focusSi → chrome tween). */
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          onExtOpenBtnClick();
         };
       }
+      el.setAttribute("data-chat", state.chatHidden ? "hidden" : "shown");
+      syncExtOpenBtn();
+      if (mode === "sidepanel") return;
       function onExtMsg(ev) {
         var d = ev && ev.data;
         if (!d || d.source !== "clevertree-chat-extension") return;
@@ -3534,8 +3913,22 @@
      * rendered with ClevertreeSiMarkdown; ct-carousel-open spawns a detail tab. */
     var siTabsEl = $(el, '[data-role="si-tabs"]');
     var siPanesEl = $(el, '[data-role="si-panes"]');
-    var si = { on: false, token: 0, origin: "", tabs: [], active: "", unsubMedia: null };
+    var siShareBtn = $(el, '[data-role="si-share"]');
+    var siCloseTabsBtn = $(el, '[data-role="si-close-tabs"]');
+    var siShareCopiedTimer = 0;
+    var si = {
+      on: false,
+      token: 0,
+      origin: "",
+      repo: null,
+      tabs: [],
+      active: "",
+      unsubMedia: null,
+      restoring: false,
+    };
     var siPolicyPromise = null;
+    var SI_TABS_KEY_PREFIX = "clevertree.si.tabs.v1:";
+    var SI_TABS_CAP = 12;
 
     function siLoadPolicy() {
       if (!siPolicyPromise) {
@@ -3637,9 +4030,216 @@
       si.tabs = [];
       si.active = "";
       si.on = false;
+      si.repo = null;
       siIndexCache = null;
       state.catalogSubtitle = "";
       if (aiBody) aiBody.hidden = false;
+      syncSiShareBtn();
+      syncSiCloseTabsBtn();
+    }
+
+    function siChannelKey() {
+      return String(normalizeChannelName(opts.channel) || "#web")
+        .replace(/^#/, "")
+        .toLowerCase();
+    }
+
+    function siTabsStorageKey() {
+      return SI_TABS_KEY_PREFIX + siChannelKey();
+    }
+
+    function siReadStoredTabs() {
+      try {
+        var raw = localStorage.getItem(siTabsStorageKey());
+        if (!raw) return null;
+        var data = JSON.parse(raw);
+        if (!data || !Array.isArray(data.tabs)) return null;
+        return data;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function siPersistTabs() {
+      if (si.restoring) return;
+      var tabs = [];
+      for (var i = 0; i < si.tabs.length; i++) {
+        var t = si.tabs[i];
+        if (!t || t.id === "browse" || !t.detail) continue;
+        tabs.push({
+          id: t.id,
+          title: t.title || t.detail.title || "Details",
+          slug: t.detail.slug || t.topic || "",
+          readme: t.detail.readme || "",
+          year: t.detail.year || "",
+          poster: t.detail.poster || "",
+        });
+      }
+      if (tabs.length > SI_TABS_CAP) {
+        tabs = tabs.slice(tabs.length - SI_TABS_CAP);
+      }
+      try {
+        if (!tabs.length) {
+          localStorage.removeItem(siTabsStorageKey());
+          return;
+        }
+        localStorage.setItem(
+          siTabsStorageKey(),
+          JSON.stringify({
+            active: si.active && si.active !== "browse" ? si.active : "browse",
+            tabs: tabs,
+          })
+        );
+      } catch (e) {}
+    }
+
+    function syncSiShareBtn() {
+      if (!siShareBtn) return;
+      siShareBtn.hidden = !si.on;
+    }
+
+    function syncSiCloseTabsBtn() {
+      if (!siCloseTabsBtn) return;
+      var hasDetail = false;
+      for (var i = 0; i < si.tabs.length; i++) {
+        if (si.tabs[i] && si.tabs[i].id !== "browse") {
+          hasDetail = true;
+          break;
+        }
+      }
+      siCloseTabsBtn.hidden = !(si.on && hasDetail);
+    }
+
+    function siCopyText(text) {
+      var value = String(text || "");
+      if (!value) return Promise.resolve(false);
+      try {
+        if (
+          typeof navigator !== "undefined" &&
+          navigator.clipboard &&
+          typeof navigator.clipboard.writeText === "function"
+        ) {
+          return navigator.clipboard.writeText(value).then(
+            function () {
+              return true;
+            },
+            function () {
+              return siCopyTextFallback(value);
+            }
+          );
+        }
+      } catch (e) {}
+      return Promise.resolve(siCopyTextFallback(value));
+    }
+
+    function siCopyTextFallback(text) {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        ta.style.top = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, ta.value.length);
+        var ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        return !!ok;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function siShareCopiedFeedback() {
+      if (!siShareBtn) return;
+      if (siShareCopiedTimer) {
+        clearTimeout(siShareCopiedTimer);
+        siShareCopiedTimer = 0;
+      }
+      /* Keep the share icon. A short green flash confirms the link was taken. */
+      siShareBtn.classList.add("is-copied");
+      siShareCopiedTimer = setTimeout(function () {
+        siShareCopiedTimer = 0;
+        if (siShareBtn) siShareBtn.classList.remove("is-copied");
+      }, 1200);
+    }
+
+    function siCopyActiveShareLink() {
+      var detail =
+        si.active && si.active !== "browse"
+          ? String(si.active).replace(/^movie:/, "")
+          : "";
+      var url = siShareUrlFor(detail);
+      return siCopyText(url).then(function (ok) {
+        if (ok) siShareCopiedFeedback();
+        return ok;
+      });
+    }
+
+    function siCloseAllDetailTabs() {
+      var ids = [];
+      for (var i = 0; i < si.tabs.length; i++) {
+        if (si.tabs[i] && si.tabs[i].id !== "browse") ids.push(si.tabs[i].id);
+      }
+      for (var j = 0; j < ids.length; j++) siCloseTab(ids[j], true);
+      siActivate("browse");
+      try {
+        localStorage.removeItem(siTabsStorageKey());
+      } catch (e) {}
+      syncSiCloseTabsBtn();
+      siRewriteShareUrl("browse");
+    }
+
+    /** Short share URL: /chat?c={channel}&si={id} when on chat host; else ?si= on product hosts. */
+    function siShareUrlFor(detailId) {
+      var ch = siChannelKey();
+      var id = String(detailId || "")
+        .replace(/^movie:/, "")
+        .trim();
+      try {
+        var u = new URL(location.href);
+        var host = (u.hostname || "").toLowerCase();
+        var onCt =
+          host === "clevertree.chat" ||
+          host === "www.clevertree.chat" ||
+          host === "api.clevertree.chat" ||
+          host === "127.0.0.1" ||
+          host === "localhost";
+        if (onCt) {
+          var path = u.pathname.indexOf("/chat") === 0 ? "/chat" : u.pathname;
+          var q = new URLSearchParams();
+          q.set("c", ch);
+          if (id) q.set("si", id);
+          return u.origin + path + "?" + q.toString();
+        }
+        var q2 = new URLSearchParams(u.search);
+        if (id) q2.set("si", id);
+        else q2.delete("si");
+        q2.delete("channel");
+        q2.delete("c");
+        q2.delete("api");
+        q2.delete("title");
+        q2.delete("ai");
+        q2.delete("siteOrigin");
+        var qs = q2.toString();
+        return u.origin + u.pathname + (qs ? "?" + qs : "") + u.hash;
+      } catch (e) {
+        return "";
+      }
+    }
+
+    function siRewriteShareUrl(activeId) {
+      if (typeof history === "undefined" || !history.replaceState) return;
+      var detail =
+        activeId && activeId !== "browse"
+          ? String(activeId).replace(/^movie:/, "")
+          : "";
+      var next = siShareUrlFor(detail);
+      if (!next) return;
+      try {
+        if (next !== location.href) history.replaceState(null, "", next);
+      } catch (e) {}
     }
 
     function formatShowingSubtitle(n) {
@@ -3714,6 +4314,10 @@
       try {
         target.wrap.scrollIntoView({ block: "nearest", inline: "nearest" });
       } catch (e) {}
+      siPersistTabs();
+      syncSiShareBtn();
+      syncSiCloseTabsBtn();
+      if (!si.restoring) siRewriteShareUrl(si.active);
     }
 
     function siAddTab(id, title, closable) {
@@ -3753,12 +4357,14 @@
       }
       si.tabs.push(tab);
       siTabsEl.appendChild(wrap);
+      /* Close-all stays the last item in the scrolling tab row. */
+      if (siCloseTabsBtn) siTabsEl.appendChild(siCloseTabsBtn);
       siPanesEl.appendChild(pane);
       return tab;
     }
 
     /** Close a detail tab: stop its media, fall back to Browse. */
-    function siCloseTab(id) {
+    function siCloseTab(id, skipActivate) {
       if (id === "browse") return;
       var tab = siFindTab(id);
       if (!tab) return;
@@ -3766,7 +4372,11 @@
       si.tabs.splice(si.tabs.indexOf(tab), 1);
       if (tab.wrap.parentNode) tab.wrap.parentNode.removeChild(tab.wrap);
       if (tab.pane.parentNode) tab.pane.parentNode.removeChild(tab.pane);
-      if (si.active === id) siActivate("browse");
+      if (!skipActivate && si.active === id) siActivate("browse");
+      else {
+        siPersistTabs();
+        syncSiCloseTabsBtn();
+      }
     }
 
     /** Resolve relative img/a URLs in rendered README against the README URL. */
@@ -3861,13 +4471,109 @@
 
     function siWireVideoTracks(rootEl, tracks) {
       if (!rootEl || !tracks || !tracks.length) return;
-      var vids = rootEl.querySelectorAll("ct-video");
       var json = JSON.stringify(tracks);
-      for (var i = 0; i < vids.length; i++) {
-        var v = vids[i];
-        if (v.getAttribute("tracks") || v.getAttribute("subtitles")) continue;
-        v.setAttribute("tracks", json);
+      // ct-affirm keeps covered children in a detached fragment (_held); wire those too.
+      var scopes = [rootEl];
+      for (var si = 0; si < scopes.length && si < 50; si++) {
+        var affs = scopes[si].querySelectorAll("ct-affirm");
+        for (var ai = 0; ai < affs.length; ai++) {
+          if (affs[ai]._held && scopes.indexOf(affs[ai]._held) < 0) scopes.push(affs[ai]._held);
+        }
       }
+      for (var sj = 0; sj < scopes.length; sj++) {
+        var vids = scopes[sj].querySelectorAll("ct-video");
+        for (var i = 0; i < vids.length; i++) {
+          var v = vids[i];
+          if (v.getAttribute("tracks") || v.getAttribute("subtitles")) continue;
+          v.setAttribute("tracks", json);
+        }
+      }
+    }
+
+    function siDetailIdFromSlug(slug) {
+      var s = String(slug || "").trim();
+      if (!s) return "";
+      return s.indexOf("movie:") === 0 || s.indexOf(":") >= 0 ? s : "movie:" + s;
+    }
+
+    function siAbsFromOrigin(pathOrUrl) {
+      var raw = String(pathOrUrl || "").trim();
+      if (!raw) return "";
+      if (/^https?:\/\//i.test(raw)) return raw;
+      var origin = String(si.origin || "").replace(/\/+$/, "");
+      if (!origin) return raw;
+      return origin + (raw.charAt(0) === "/" ? raw : "/" + raw);
+    }
+
+    function siResolveDetailFromId(siId) {
+      var raw = String(siId || "")
+        .trim()
+        .replace(/^movie:/, "");
+      if (!raw) return Promise.resolve(null);
+      var origin = String(si.origin || "").replace(/\/+$/, "");
+      var detailCfg = (si.repo && si.repo.si_detail) || {};
+      var template =
+        detailCfg.url_template ||
+        (normalizeChannelName(opts.channel) === "#flashback"
+          ? "/FanMixes/{id}/README.md"
+          : "");
+      var showingPath =
+        detailCfg.showing_json || "/hooks/client/si/showing.json";
+
+      function fromTemplate() {
+        if (!template || !origin) return null;
+        var path = String(template).split("{id}").join(raw);
+        return {
+          title: raw.replace(/-/g, " "),
+          slug: raw,
+          readme: siAbsFromOrigin(path),
+        };
+      }
+
+      if (!origin) {
+        return Promise.resolve(fromTemplate());
+      }
+      return fetch(siAbsFromOrigin(showingPath), {
+        credentials: "omit",
+        cache: "no-cache",
+      })
+        .then(function (r) {
+          return r.ok ? r.json() : null;
+        })
+        .then(function (showing) {
+          var items =
+            (showing && Array.isArray(showing.items) && showing.items) ||
+            (showing && Array.isArray(showing.nowShowing) && showing.nowShowing) ||
+            [];
+          for (var i = 0; i < items.length; i++) {
+            var it = items[i] || {};
+            var slug =
+              it.slug ||
+              siSlugFromDetail(it) ||
+              String(it.folder || it.id || "").trim();
+            if (String(slug) === String(raw)) {
+              var abs = function (u) {
+                if (!u) return "";
+                try {
+                  return new URL(String(u), origin + "/").toString();
+                } catch (e) {
+                  return String(u);
+                }
+              };
+              return {
+                title: String(it.title || raw),
+                slug: slug,
+                year: it.year,
+                poster: abs(it.poster),
+                readme: abs(it.readme) || (fromTemplate() && fromTemplate().readme),
+              };
+            }
+          }
+          return fromTemplate();
+        })
+        .catch(function () {
+          return fromTemplate();
+        });
     }
 
     function siOpenDetail(d) {
@@ -3877,36 +4583,34 @@
       var id = String(slug ? "movie:" + slug : d.readme || "t:" + title);
       var existing = siFindTab(id);
       if (existing) {
+        if (d.readme || d.slug || d.poster) {
+          existing.detail = {
+            title: title,
+            slug: slug,
+            readme: d.readme || (existing.detail && existing.detail.readme) || "",
+            year: d.year || (existing.detail && existing.detail.year) || "",
+            poster: d.poster || (existing.detail && existing.detail.poster) || "",
+          };
+        }
         siActivate(id);
         return;
       }
       var tab = siAddTab(id, title, true);
       if (tab && slug) tab.topic = slug;
-      var head = document.createElement("div");
-      head.className = "si-detail-head";
-      if (d.poster) {
-        var img = document.createElement("img");
-        img.alt = "";
-        img.src = d.poster;
-        head.appendChild(img);
-      }
-      var cap = document.createElement("div");
-      var h = document.createElement("h2");
-      h.textContent = title;
-      cap.appendChild(h);
-      if (d.year) {
-        var yr = document.createElement("p");
-        yr.className = "si-detail-year";
-        yr.textContent = String(d.year);
-        cap.appendChild(yr);
-      }
-      head.appendChild(cap);
+      tab.detail = {
+        title: title,
+        slug: slug,
+        readme: d.readme || "",
+        year: d.year || "",
+        poster: d.poster || "",
+      };
+      /* No si-detail-head: README already renders title + hero. */
       var body = document.createElement("div");
       body.className = "si-detail-body";
       body.textContent = d.readme ? "Loading…" : "";
-      tab.pane.appendChild(head);
       tab.pane.appendChild(body);
       siActivate(id);
+      syncSiCloseTabsBtn();
       if (!d.readme) return;
       var token = si.token;
       var origin = si.origin || "";
@@ -3935,12 +4639,70 @@
         });
     }
 
-    function siEnable(origin, md) {
+    function siRestoreSessionTabs() {
+      var stored = siReadStoredTabs();
+      var openId = String(opts.siOpenId || "").trim();
+      var wantActive = openId
+        ? siDetailIdFromSlug(openId)
+        : stored && stored.active
+          ? String(stored.active)
+          : "browse";
+      si.restoring = true;
+      var chain = Promise.resolve();
+      if (stored && Array.isArray(stored.tabs)) {
+        stored.tabs.forEach(function (row) {
+          if (!row || !row.readme) return;
+          chain = chain.then(function () {
+            siOpenDetail({
+              title: row.title,
+              slug: row.slug,
+              readme: row.readme,
+              year: row.year,
+              poster: row.poster,
+            });
+          });
+        });
+      }
+      if (openId) {
+        chain = chain.then(function () {
+          var id = siDetailIdFromSlug(openId);
+          if (siFindTab(id)) {
+            siActivate(id);
+            return;
+          }
+          return siResolveDetailFromId(openId).then(function (detail) {
+            if (detail) siOpenDetail(detail);
+          });
+        });
+      }
+      return chain
+        .then(function () {
+          si.restoring = false;
+          if (wantActive && siFindTab(wantActive)) siActivate(wantActive);
+          else siActivate("browse");
+          siPersistTabs();
+          syncSiShareBtn();
+          syncSiCloseTabsBtn();
+        })
+        .catch(function () {
+          si.restoring = false;
+          siActivate("browse");
+          syncSiShareBtn();
+          syncSiCloseTabsBtn();
+        });
+    }
+
+    function siEnable(origin, md, repo) {
       si.on = true;
       si.origin = origin;
+      si.repo = repo || null;
       siTabsEl.hidden = false;
       siPanesEl.hidden = false;
       if (aiBody) aiBody.hidden = true;
+      setSiExpanded(true);
+      /* Hold restoring so the initial Browse activate does not wipe
+       * clevertree.si.tabs.v1:{channel} before siRestoreSessionTabs runs. */
+      si.restoring = true;
       var browse = siAddTab("browse", "Browse", false);
       browse.pane.className += " si-pane-browse";
       browse.pane.innerHTML = window.ClevertreeSiMarkdown.render(md);
@@ -3948,6 +4710,8 @@
       siActivate("browse");
       siUpgrade(browse.pane);
       siRefreshCatalogSubtitle(origin);
+      syncSiShareBtn();
+      syncSiCloseTabsBtn();
       var mc = window.ClevertreeMediaController;
       if (mc && typeof mc.subscribe === "function") {
         si.unsubMedia = mc.subscribe(function (ev) {
@@ -3966,6 +4730,7 @@
           }
         });
       }
+      siRestoreSessionTabs();
     }
 
     /** Re-evaluate SI Browse for the current channel (boot + channel switch). */
@@ -3984,6 +4749,10 @@
         if (!path) return;
         var origin = siSiteOrigin(repo, ch);
         if (!origin) return;
+        if (repo && repo.seed_topic && (!opts.title || opts.title === "Clevertree" || opts.title === "Clevertree Chat")) {
+          opts.title = repo.seed_topic;
+          if (chatLogTitle) chatLogTitle.textContent = repo.seed_topic;
+        }
         var url = origin + "/" + String(path).replace(/^\/+/, "");
         return Promise.all([
           loadSiBuiltins(),
@@ -3994,7 +4763,7 @@
           var md = res[1];
           if (token !== si.token || state.destroyed) return;
           if (md == null || !window.ClevertreeSiMarkdown) return;
-          siEnable(origin, md);
+          siEnable(origin, md, repo);
         });
       }).catch(function () {});
     }
@@ -4003,6 +4772,16 @@
       siPanesEl.addEventListener("ct-carousel-open", function (ev) {
         siOpenDetail(ev.detail);
       });
+    }
+    if (siShareBtn) {
+      siShareBtn.onclick = function () {
+        siCopyActiveShareLink();
+      };
+    }
+    if (siCloseTabsBtn) {
+      siCloseTabsBtn.onclick = function () {
+        siCloseAllDetailTabs();
+      };
     }
     state.siCleanup = siReset;
 
@@ -4746,21 +5525,6 @@
     }
     if (recordAudioBtn) {
       recordAudioBtn.onclick = function () {
-        startCapture(false);
-      };
-    }
-    if (dictateBtn) {
-      dictateBtn.onclick = function () {
-        try {
-          if (
-            window.AndroidRoom &&
-            typeof window.AndroidRoom.startDictate === "function"
-          ) {
-            window.AndroidRoom.startDictate();
-            return;
-          }
-        } catch (eDict) {}
-        /* Browser fallback: reuse clip recorder when no native bridge. */
         startCapture(false);
       };
     }
@@ -5698,6 +6462,8 @@
           saveChannelDraft(opts.channel);
         } catch (eSave) {}
         state.destroyed = true;
+        window.removeEventListener("storage", onAffirmStorage);
+        window.removeEventListener("ct-affirm-change", onAffirmStorage);
         if (state.siCleanup) state.siCleanup();
         stopCapture();
         if (state._onExtReady) {
@@ -5756,6 +6522,13 @@
         );
         el.removeAttribute("data-theme");
         el.removeAttribute("data-ext");
+        el.removeAttribute("data-chat");
+        el.classList.remove("chat-animating");
+        if (state.chatAnimCancel) state.chatAnimCancel();
+        if (state.chatAnimTimer) {
+          clearTimeout(state.chatAnimTimer);
+          state.chatAnimTimer = null;
+        }
         el.style.colorScheme = "";
         el.style.height = "";
         el.style.maxHeight = "";

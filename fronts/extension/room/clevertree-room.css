@@ -1161,19 +1161,23 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .batch-consent-yes{background:var(--green);color:#fff;border-color:var(--green)}
 .room .batch-consent-no{background:var(--white)}
 
-/* Extension handoff: SI fills the body; Open Chat sits in the SI rail head. */
-.room .si-ext-open{
+/* SI rail actions: Hide/Show chat + share icon. Close-all lives in the tab scroller. */
+.room .si-rail-actions{
   flex:0 0 auto;
   margin-inline-start:auto;
   display:inline-flex;
   align-items:center;
+  gap:6px;
+}
+.room .si-ext-open,
+.room .si-share{
+  flex:0 0 auto;
+  display:inline-flex;
+  align-items:center;
   justify-content:center;
   min-height:36px;
-  padding:6px 12px;
   border-radius:8px;
   border:1px solid var(--ct-control-border,#9eafa3);
-  background:var(--green);
-  color:#fff;
   font-size:12px;
   font-weight:800;
   letter-spacing:-.1px;
@@ -1181,13 +1185,67 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   white-space:nowrap;
   box-sizing:border-box;
 }
-.room .si-ext-open[hidden]{display:none!important}
+.room .si-ext-open{
+  padding:6px 12px;
+  background:var(--green2);
+  color:var(--ink);
+}
+.room .si-share{
+  width:36px;
+  min-width:36px;
+  padding:0;
+  background:var(--white);
+  color:var(--ink);
+}
+.room .si-share.is-copied{
+  color:var(--green);
+  border-color:var(--green);
+  background:var(--green2);
+}
+.room .si-ext-open[hidden],
+.room .si-share[hidden]{display:none!important}
 .room .si-ext-open:hover,
 .room .si-ext-open:focus-visible{
   filter:brightness(1.06);
   outline:none;
 }
-.room .si-ext-open:focus-visible{
+.room .si-share:hover,
+.room .si-share:focus-visible{
+  border-color:var(--green);
+  outline:none;
+}
+.room .si-ext-open:focus-visible,
+.room .si-share:focus-visible{
+  outline:3px solid #a57026;
+  outline-offset:3px;
+}
+/* Close-all is an in-flow item at the end of the tab strip, so it scrolls with the tabs. */
+.room .si-tabs .si-close-tabs{
+  position:static;
+  flex:0 0 auto;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:36px;
+  height:36px;
+  min-height:36px;
+  margin:0;
+  padding:0;
+  border-radius:8px;
+  border:1px solid var(--ct-control-border,#9eafa3);
+  background:var(--white);
+  color:var(--ink);
+  box-sizing:border-box;
+}
+.room .si-tabs .si-close-tabs .icon{width:20px;height:20px;display:block}
+.room .si-tabs .si-close-tabs[hidden]{display:none!important}
+.room .si-tabs .si-close-tabs:hover,
+.room .si-tabs .si-close-tabs:focus-visible{
+  border-color:var(--green);
+  color:var(--green);
+  outline:none;
+}
+.room .si-tabs .si-close-tabs:focus-visible{
   outline:3px solid #a57026;
   outline-offset:3px;
 }
@@ -1215,6 +1273,56 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   width:100%!important;
 }
 
+/*
+ * Hide chat / Show chat (no extension). JS tweens px sizes with CSS
+ * transitions (.chat-animating); these rules are the resting hidden state,
+ * same footprint as extension handoff: SI fills the body, chat-stack gone.
+ */
+.room[data-chat="hidden"]:not(.chat-animating) .chat-stack,
+.room[data-chat="hidden"]:not(.chat-animating) .panel-gutter{
+  display:none!important;
+}
+.room[data-chat="hidden"]:not(.chat-animating) .si-panel,
+.room[data-chat="hidden"]:not(.chat-animating) .si-panel.si-collapsed,
+.room[data-chat="hidden"]:not(.chat-animating) .si-panel.si-expanded{
+  flex:1 1 auto!important;
+  width:100%!important;
+  max-width:none!important;
+  max-height:none!important;
+  min-height:0;
+}
+.room[data-chat="hidden"]:not(.chat-animating) .si-panel.si-collapsed .si-strip-body,
+.room.chat-animating .si-panel.si-collapsed .si-strip-body{
+  display:block;
+}
+.room[data-chat="hidden"]:not(.chat-animating) .si-panel.si-collapsed .si-tabs,
+.room.chat-animating .si-panel.si-collapsed .si-tabs{
+  display:flex;
+}
+.room[data-chat="hidden"][data-chrome="row"]:not(.chat-animating) .si-panel.si-expanded{
+  flex:1 1 auto!important;
+  width:100%!important;
+}
+/* While tweening: clip instead of reflowing the chat column. */
+.room.chat-animating .chat-stack{
+  overflow:hidden;
+  pointer-events:none;
+}
+.room.chat-animating[data-chrome="row"] .chat-stack > *{
+  min-width:var(--ct-chat-w,0);
+}
+.room.chat-animating .si-panel,
+.room.chat-animating .panel-gutter{
+  overflow:hidden;
+}
+@media(prefers-reduced-motion:reduce){
+  .room.chat-animating .chat-stack,
+  .room.chat-animating .si-panel,
+  .room.chat-animating .panel-gutter{
+    transition:none!important;
+  }
+}
+
 /* Android TV / remote D-pad */
 .room[data-tv="1"] button:focus,
 .room[data-tv="1"] button:focus-visible,
@@ -1224,10 +1332,36 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   outline:3px solid #a57026;
   outline-offset:3px;
 }
-.room[data-tv="1"] .tool.tv-dictate,
-.room[data-tv="1"] [data-role="dictate"]{
-  display:inline-flex;
+/* Menu drawer: Simple vs collapsed Advanced */
+.room .menu-field{display:block;margin:6px 0 0;font-size:13px;color:var(--ink)}
+.room .menu-field > span{display:block;font-weight:600}
+.room .menu-disclosure{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  width:100%;min-height:40px;padding:8px 10px;
+  border:1px solid var(--ct-control-border,#9eafa3);border-radius:8px;
+  background:var(--white);color:var(--ink);font:inherit;font-size:13px;font-weight:700;
+  cursor:pointer;text-align:left;
 }
-.room [data-role="dictate"][hidden]{
-  display:none!important;
+.room .menu-disclosure:hover{border-color:var(--green)}
+.room .menu-disclosure svg{flex:none;transition:transform .15s ease}
+.room .menu-disclosure.open svg{transform:rotate(180deg)}
+.room .menu-advanced-panel{margin:12px 0 0;padding:12px 0 0;border-top:1px solid var(--line)}
+.room .menu-advanced-panel[hidden]{display:none}
+.room .menu-advanced-panel > .menu-section:last-child{margin-bottom:0}
+.room .menu-switch-row{display:flex;align-items:center;gap:10px;margin:4px 0 0}
+.room .menu-switch{
+  position:relative;flex:none;width:44px;height:26px;min-height:26px;padding:0;
+  border:1px solid var(--ct-control-border,#9eafa3);border-radius:13px;
+  background:var(--white);cursor:pointer;
+}
+.room .menu-switch .menu-switch-knob{
+  position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;
+  background:var(--ink);transition:transform .15s ease;
+}
+.room .menu-switch[aria-checked="true"]{background:var(--green);border-color:var(--green)}
+.room .menu-switch[aria-checked="true"] .menu-switch-knob{transform:translateX(18px);background:var(--white)}
+.room .menu-switch-text{font-size:13px;color:var(--ink);line-height:1.3}
+.room .menu-switch:focus-visible,.room .menu-disclosure:focus-visible{outline:3px solid var(--green);outline-offset:2px}
+@media (prefers-reduced-motion: reduce){
+  .room .menu-disclosure svg,.room .menu-switch .menu-switch-knob{transition:none}
 }

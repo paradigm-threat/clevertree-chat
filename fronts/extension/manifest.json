@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Clevertree Chat",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Public IRC debate board on any website. Shared #web room, forest guest nicks on first post, or product channels on Clevertree sites. Networker gather is optional (Options).",
   "icons": {
     "16": "icons/icon16.png",
@@ -56,6 +56,8 @@
         "https://*.clevertree.net/*",
         "https://myproblem.app/*",
         "https://*.myproblem.app/*",
+        "https://flashbackrepository.org/*",
+        "https://*.flashbackrepository.org/*",
         "https://paradigmthreat.net/*",
         "https://*.paradigmthreat.net/*",
         "https://quizgate.app/*",
@@ -91,6 +93,8 @@
       "https://*.clevertree.net/*",
       "https://myproblem.app/*",
       "https://*.myproblem.app/*",
+      "https://flashbackrepository.org/*",
+      "https://*.flashbackrepository.org/*",
       "https://paradigmthreat.net/*",
       "https://*.paradigmthreat.net/*",
       "https://quizgate.app/*",

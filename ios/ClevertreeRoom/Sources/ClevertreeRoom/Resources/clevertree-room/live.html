@@ -47,11 +47,15 @@
     <script>
       (function () {
         var q = new URLSearchParams(location.search);
-        var channel = q.get("channel") || "#web";
+        /* Short share: ?c=flashback&si=slug — also accept legacy channel= / ai= / title=. */
+        var channelRaw = q.get("c") || q.get("channel") || "#web";
+        var channel = String(channelRaw).trim();
+        if (channel.charAt(0) !== "#") channel = "#" + channel;
         var title = q.get("title") || "Clevertree";
         var collection = q.get("collection") || "";
         var topic = q.get("topic") || "";
         var apiBase = q.get("api") || "https://api.clevertree.chat";
+        var siOpenId = q.get("si") || "";
         var theme = q.get("theme") || "";
         if (theme === "light" || theme === "dark") {
           document.documentElement.setAttribute("data-theme", theme);
@@ -60,6 +64,7 @@
         if (tv) {
           document.documentElement.setAttribute("data-tv", "1");
         }
+        var aiOpen = q.get("ai") === "1" || !!siOpenId || channel.toLowerCase() === "#flashback";
         CleverTreeRoom.mount(document.getElementById("root"), {
           mode: q.get("surface") === "side" ? "sidepanel" : "embed",
           channel: channel,
@@ -70,7 +75,8 @@
             collection: collection,
             topic: topic,
           },
-          aiOpen: q.get("ai") === "1",
+          aiOpen: aiOpen,
+          siOpenId: siOpenId,
           tracked: q.get("tracked") === "1",
           tv: tv,
           showGather: false,

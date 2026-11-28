@@ -4,13 +4,17 @@
  *   <ct-carousel src="/hooks/client/si/showing.json" open="tab" mode="grid"></ct-carousel>
  *   <ct-video src="https://…/movie.mp4" label="Watch"></ct-video>
  *   <ct-playlist src="/hooks/client/lobby/lobby.m3u" autoplay="1" theme="system"></ct-playlist>
+ *   <ct-affirm key="the-dream" kind="movie"> …children… </ct-affirm>
+ *     Covers (and does not mount) its children until the viewer confirms.
+ *     Per-key ack: localStorage clevertree.affirm.v1.<key>. Global opt-out:
+ *     clevertree.affirm.disabled.v1 = "1" (ctAffirmDisabled / setCtAffirmDisabled).
  *
  * Playback always goes through ClevertreeMediaController (media-controller.js,
  * load it first). Nothing here autoplays from construction unless the caller
  * is an SI surface that opts in (see ct-video / ct-playlist notes below).
  *
  * ClevertreeSiMarkdown.render(md) → HTML string (raw HTML escaped; only
- * ct-carousel / ct-video / ct-playlist pass through, with allowlisted attrs).
+ * ct-carousel / ct-video / ct-playlist / ct-affirm pass through, with allowlisted attrs).
  *
  * Native note: Android/iOS use the same WebView room JS; there are no native
  * counterparts for these elements yet.
@@ -71,7 +75,7 @@
   /* Markdown                                                           */
   /* ------------------------------------------------------------------ */
 
-  var CT_TAGS = ["ct-carousel", "ct-video", "ct-playlist"];
+  var CT_TAGS = ["ct-carousel", "ct-video", "ct-playlist", "ct-affirm"];
   var CT_ATTRS = {
     src: 1,
     open: 1,
@@ -84,9 +88,19 @@
     title: 1,
     tracks: 1,
     subtitles: 1,
+    "setup-href": 1,
+    // ct-affirm
+    key: 1,
+    body: 1,
+    confirm: 1,
+    kind: 1,
   };
-  var CT_OPEN_RE = /<(ct-carousel|ct-video|ct-playlist)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
-  var CT_CLOSE_RE = /<\/(ct-carousel|ct-video|ct-playlist)\s*>/gi;
+  // One regex for open, self-closing and close tags (group 1 = "/" for close).
+  var CT_TAG_RE =
+    /<(\/?)(ct-carousel|ct-video|ct-playlist|ct-affirm)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
+  // ct-affirm is the only container tag: its children are normal (escaped)
+  // markdown plus other allowlisted ct-* tags. Depth is capped.
+  var AFFIRM_MAX_DEPTH = 3;
 
   function cleanCtAttrs(raw) {
     var out = "";
@@ -144,13 +158,32 @@
       return "\n\n\u0000" + (ctStash.length - 1) + "\u0000\n\n";
     }
     // Allowlisted custom elements → placeholders (before escaping everything else).
-    src = src.replace(CT_OPEN_RE, function (_, tag, attrs) {
+    // ct-affirm open/close tags are both emitted (balanced) so its inner markdown
+    // renders as normal sanitized content; other ct-* tags carry no inner text.
+    var affirmDepth = 0;
+    src = src.replace(CT_TAG_RE, function (_, slash, tag, attrs, selfClose) {
       tag = tag.toLowerCase();
+      if (tag === "ct-affirm") {
+        if (slash) {
+          if (affirmDepth <= 0) return "";
+          affirmDepth--;
+          return ctPlace("</ct-affirm>");
+        }
+        var open = "<ct-affirm" + cleanCtAttrs(attrs) + ">";
+        if (selfClose) return ctPlace(open + "</ct-affirm>");
+        if (affirmDepth >= AFFIRM_MAX_DEPTH) return "";
+        affirmDepth++;
+        return ctPlace(open);
+      }
+      // Explicit close tags after a non-self-closing open: open already emitted a
+      // complete element, so drop the stray closer. (Inner text is not supported.)
+      if (slash) return "";
       return ctPlace("<" + tag + cleanCtAttrs(attrs) + ">" + "</" + tag + ">");
     });
-    // Explicit close tags after a non-self-closing open: open already emitted a
-    // complete element, so drop the stray closer. (Inner text is not supported.)
-    src = src.replace(CT_CLOSE_RE, "");
+    while (affirmDepth > 0) {
+      affirmDepth--;
+      src += ctPlace("</ct-affirm>");
+    }
 
     var lines = src.split("\n");
     var html = [];
@@ -236,12 +269,126 @@
   var SiMarkdown = { render: renderMarkdown, CT_TAGS: CT_TAGS };
 
   /* ------------------------------------------------------------------ */
+  /* Affirmation (ct-affirm) storage helpers                            */
+  /* ------------------------------------------------------------------ */
+
+  /** Per-key ack: localStorage `clevertree.affirm.v1.<key>` = "1". */
+  var AFFIRM_PREFIX = "clevertree.affirm.v1.";
+  /** Global opt-out: `clevertree.affirm.disabled.v1` = "1" disables every ct-affirm. */
+  var AFFIRM_DISABLED_KEY = "clevertree.affirm.disabled.v1";
+  /** Same-window change event (storage events only fire in other windows). */
+  var AFFIRM_CHANGE_EVENT = "ct-affirm-change";
+
+  function affirmLsGet(k) {
+    try {
+      return root.localStorage ? root.localStorage.getItem(k) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function affirmLsSet(k, v) {
+    try {
+      if (!root.localStorage) return;
+      if (v == null) root.localStorage.removeItem(k);
+      else root.localStorage.setItem(k, v);
+    } catch (e) {}
+  }
+
+  function affirmNotify() {
+    try {
+      if (typeof root.dispatchEvent === "function" && typeof root.CustomEvent === "function") {
+        root.dispatchEvent(new root.CustomEvent(AFFIRM_CHANGE_EVENT));
+      }
+    } catch (e) {}
+  }
+
+  /** Normalize a `key` attribute into the storage suffix ("default" when empty). */
+  function affirmKey(raw) {
+    var k = String(raw == null ? "" : raw)
+      .trim()
+      .slice(0, 120)
+      .replace(/[^\w.:@\/-]+/g, "_");
+    return k || "default";
+  }
+
+  function affirmStorageKey(key) {
+    return AFFIRM_PREFIX + affirmKey(key);
+  }
+
+  function affirmAcked(key) {
+    return affirmLsGet(affirmStorageKey(key)) === "1";
+  }
+
+  function setAffirmAcked(key, on) {
+    affirmLsSet(affirmStorageKey(key), on ? "1" : null);
+    affirmNotify();
+  }
+
+  /** True when the global opt-out is set (every ct-affirm passes through). */
+  function ctAffirmDisabled() {
+    return affirmLsGet(AFFIRM_DISABLED_KEY) === "1";
+  }
+
+  /** Set/clear the global opt-out and live-update mounted ct-affirm elements. */
+  function setCtAffirmDisabled(on) {
+    affirmLsSet(AFFIRM_DISABLED_KEY, on ? "1" : null);
+    affirmNotify();
+  }
+
+  /** Android TV / leanback / Smart TV room. Hooks: [data-tv="1"], .ct-tv, AndroidRoom.isTv(), UA. */
+  function affirmIsTv(el) {
+    try {
+      if (el && el.closest && el.closest('[data-tv="1"],.ct-tv')) return true;
+      var d = root.document;
+      if (d && d.documentElement) {
+        if (d.documentElement.getAttribute("data-tv") === "1") return true;
+        if (d.documentElement.classList && d.documentElement.classList.contains("ct-tv")) return true;
+      }
+      var ar = root.AndroidRoom;
+      if (ar && typeof ar.isTv === "function" && ar.isTv()) return true;
+    } catch (e) {}
+    return extIsSmartTv();
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Custom elements (browser only)                                     */
   /* ------------------------------------------------------------------ */
 
-  var STYLE_ID = "ct-builtins-style-v10";
+  var STYLE_ID = "ct-builtins-style-v12";
   var CSS =
     "ct-carousel,ct-video,ct-playlist{display:block;margin:14px 0}" +
+    /* ct-affirm: cover card (children are unmounted until confirmed) */
+    "ct-affirm{display:block;margin:14px 0}" +
+    'ct-affirm[data-state="revealed"]{margin:0}' +
+    "ct-affirm .ct-affirm-card{" +
+      "box-sizing:border-box;max-width:36rem;padding:16px 18px;border-radius:10px;" +
+      "border:1px solid var(--ct-control-border,var(--line,#9eafa3));" +
+      "background:var(--white,#fffefa);color:var(--ink,#23352b)" +
+    "}" +
+    "ct-affirm .ct-affirm-title{margin:0 0 6px;font-size:15px;font-weight:800;line-height:1.25}" +
+    "ct-affirm .ct-affirm-body{margin:0 0 12px;font-size:13px;line-height:1.4;color:var(--ink,#23352b)}" +
+    "ct-affirm .ct-affirm-check{display:flex;align-items:flex-start;gap:10px;margin:0 0 12px;font-size:13px;font-weight:600;cursor:pointer}" +
+    "ct-affirm .ct-affirm-check input{width:20px;height:20px;flex:none;margin:0}" +
+    "ct-affirm button.ct-affirm-ok{" +
+      "display:inline-flex;align-items:center;justify-content:center;" +
+      "min-height:44px;padding:10px 20px;border-radius:7px;" +
+      "border:1px solid var(--green,#225744)!important;" +
+      "background:var(--green,#225744)!important;color:var(--white,#fffefa)!important;" +
+      "font-weight:700;font-size:14px;line-height:1.2;cursor:pointer;box-sizing:border-box" +
+    "}" +
+    'ct-affirm button.ct-affirm-ok[aria-disabled="true"]{opacity:.6}' +
+    "ct-affirm .ct-affirm-warn{margin:10px 0 0;font-size:12px;font-weight:700;color:var(--amber,#79501d)}" +
+    "ct-affirm .ct-affirm-warn[hidden]{display:none}" +
+    "ct-affirm .ct-affirm-note{margin:12px 0 0;font-size:12px;line-height:1.35;color:var(--muted,#52645c)}" +
+    "ct-affirm button:focus-visible,ct-affirm input:focus-visible{outline:3px solid var(--green,#225744);outline-offset:2px}" +
+    /* TV: single large button, high-contrast focus ring */
+    'ct-affirm[data-tv="1"] .ct-affirm-card{max-width:44rem;padding:28px 32px;text-align:center}' +
+    'ct-affirm[data-tv="1"] .ct-affirm-title{font-size:26px}' +
+    'ct-affirm[data-tv="1"] .ct-affirm-body{font-size:20px;line-height:1.4;margin-bottom:22px}' +
+    'ct-affirm[data-tv="1"] button.ct-affirm-ok{display:flex;width:100%;min-height:72px;font-size:24px;padding:16px 24px}' +
+    'ct-affirm[data-tv="1"] button.ct-affirm-ok:focus,ct-affirm[data-tv="1"] button.ct-affirm-ok:focus-visible{outline:4px solid #a57026;outline-offset:4px}' +
+    'ct-affirm[data-tv="1"] .ct-affirm-note{font-size:16px}' +
     "ct-carousel .ct-car-row{display:flex;gap:18px;overflow-x:auto;padding:8px 6px 14px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch}" +
     "ct-carousel .ct-car-card{flex:0 0 120px;scroll-snap-align:start;display:flex;flex-direction:column;gap:8px;padding:0 4px;text-align:left;background:none;border:0;color:inherit;cursor:pointer}" +
     "ct-carousel .ct-car-poster{width:120px;aspect-ratio:2/3;object-fit:cover;border-radius:6px;background:color-mix(in srgb,currentColor 12%,transparent);border:1px solid var(--line,#d9ded6);display:block}" +
@@ -288,6 +435,7 @@
       "display:block;margin-top:8px;font-size:12px;" +
       "color:var(--ct-pl-muted,var(--muted,var(--ct-muted,#52665a)))" +
     "}" +
+    "ct-video .ct-hint[hidden],ct-playlist .ct-hint[hidden]{display:none}" +
     /* ct-playlist theme tokens: inherit room, or theme=light|dark|system */
     "ct-playlist{" +
       "color-scheme:light;" +
@@ -456,7 +604,44 @@
     "}" +
     ".room ct-playlist .ct-now-title.is-loading,ct-playlist .ct-now-title.is-loading{" +
       "color:var(--ct-pl-muted);font-weight:500;font-style:italic" +
-    "}";
+    "}" +
+    /* External player menu (ct-video + ct-playlist) */
+    "ct-video .ct-ext-slot,ct-playlist .ct-ext-slot{display:block}" +
+    ".ct-ext{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:8px 0 0;color:var(--ct-pl-ink,var(--ink,inherit))}" +
+    ".ct-ext[hidden]{display:none}" +
+    ".ct-ext-msg{margin:0;padding:6px 10px;border-radius:7px;font-size:12.5px;font-weight:700;line-height:1.3;" +
+      "color:var(--ct-warning-ink,#79501d);background:color-mix(in srgb,var(--ct-warning-ink,#79501d) 12%,transparent);" +
+      "border:1px solid color-mix(in srgb,var(--ct-warning-ink,#79501d) 35%,transparent)}" +
+    ".ct-ext-msg[hidden]{display:none}" +
+    ".ct-ext-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}" +
+    ".room .ct-ext button.ct-btn,.ct-ext button.ct-btn{" +
+      "display:inline-flex;align-items:center;justify-content:center;gap:6px;" +
+      "min-height:40px;padding:8px 14px;margin:0;border-radius:7px;" +
+      "border:1px solid var(--ct-pl-accent,var(--green,#225744))!important;" +
+      "background:var(--ct-pl-accent,var(--green,#225744))!important;" +
+      "color:var(--ct-pl-accent-ink,var(--white,#fffefa))!important;" +
+      "font-weight:700;font-size:13px;line-height:1.2;cursor:pointer;box-sizing:border-box" +
+    "}" +
+    ".room .ct-ext button.ct-btn.secondary,.ct-ext button.ct-btn.secondary{" +
+      "background:transparent!important;color:var(--ct-pl-accent,var(--green,#225744))!important" +
+    "}" +
+    ".room .ct-ext button.ct-btn[hidden],.ct-ext button.ct-btn[hidden]{display:none!important}" +
+    ".room .ct-ext button.ct-btn:focus-visible,.ct-ext button.ct-btn:focus-visible{outline:2px solid var(--ct-pl-accent,var(--green,#225744));outline-offset:2px}" +
+    ".ct-ext-menu{position:absolute;top:100%;left:0;z-index:30;min-width:220px;max-width:min(92vw,320px);margin-top:4px;padding:6px;" +
+      "display:flex;flex-direction:column;gap:2px;border-radius:10px;" +
+      "background:var(--ct-pl-bg,var(--white,#fff));color:var(--ct-pl-ink,var(--ink,#23352b));" +
+      "border:1px solid var(--ct-pl-line,var(--line,#c5d0c5));box-shadow:0 8px 24px rgba(0,0,0,.28)}" +
+    ".ct-ext-menu[hidden]{display:none}" +
+    ".room .ct-ext-item,.ct-ext-item{display:block;width:100%;box-sizing:border-box;margin:0;padding:10px 12px;border:0;border-radius:7px;" +
+      "background:transparent;color:inherit;font:inherit;font-size:13px;font-weight:600;text-align:left;text-decoration:none;cursor:pointer}" +
+    ".ct-ext-item[hidden]{display:none}" +
+    ".room .ct-ext-item:hover,.room .ct-ext-item:focus-visible,.ct-ext-item:hover,.ct-ext-item:focus-visible{" +
+      "background:var(--ct-pl-hover,color-mix(in srgb,currentColor 12%,transparent));outline:none}" +
+    ".ct-ext-remember{display:flex;align-items:center;gap:8px;margin:2px 0 0;padding:8px 12px;border-top:1px solid var(--ct-pl-line,var(--line,#c5d0c5));" +
+      "font-size:12px;color:var(--ct-pl-muted,var(--muted,#52665a));cursor:pointer}" +
+    ".ct-ext-remember[hidden]{display:none}" +
+    ".ct-ext-fb{margin:0;font-size:12px;color:var(--ct-pl-muted,var(--muted,#52665a));min-height:0}" +
+    ".ct-ext-fb:empty{display:none}";
 
   function ensureStyle() {
     if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
@@ -542,9 +727,727 @@
     return { random: random, entries: entries, headerDone: headerDone };
   }
 
+  /* ------------------------------------------------------------------ */
+  /* External player (VLC / Android app / stream link) — shared by       */
+  /* ct-video + ct-playlist for anything the browser can't play.         */
+  /* Helpers ported from flashbackrepository.org ExternalPlay.host.js.   */
+  /* ------------------------------------------------------------------ */
+
+  var EXT_PREF_KEY = "clevertree.media.externalPref";
+  var EXT_PREF_EVENT = "ct-ext-pref-change";
+  var EXT_FAIL_MS = 1400;
+  var EXT_MODES = { vlc: 1, intent: 1, link: 1 };
+
+  /* Containers/audio the browser engine will not decode at all. */
+  var EXT_HARD = {
+    avi: "video/x-msvideo",
+    wmv: "video/x-ms-wmv",
+    asf: "video/x-ms-asf",
+    flv: "video/x-flv",
+    mpg: "video/mpeg",
+    mpeg: "video/mpeg",
+    vob: "video/mpeg",
+    m2ts: "video/mp2t",
+    mts: "video/mp2t",
+    rmvb: "video/vnd.rn-realvideo",
+    rm: "video/vnd.rn-realvideo",
+    ogm: "video/ogg",
+    divx: "video/divx",
+    iso: "",
+    wma: "audio/x-ms-wma",
+    ac3: "audio/ac3",
+    dts: "audio/vnd.dts",
+    mka: "audio/x-matroska",
+    ape: "",
+    wv: "",
+    tta: "",
+    mpc: "",
+  };
+  /* Often fine, often HEVC / DTS / AC3 / PGS inside — offer the menu quietly. */
+  var EXT_RISKY = { mkv: 1, ts: 1, m2v: 1, mov: 0 };
+
+  function extUrlExt(url) {
+    var s = String(url || "");
+    var q = s.search(/[?#]/);
+    if (q >= 0) s = s.slice(0, q);
+    var dot = s.lastIndexOf(".");
+    var slash = s.lastIndexOf("/");
+    if (dot < 0 || dot < slash) return "";
+    return s.slice(dot + 1).toLowerCase();
+  }
+
+  function extCanPlayMime(mime, kind) {
+    if (!mime) return "";
+    try {
+      var el = document.createElement(kind === "audio" ? "audio" : "video");
+      return el.canPlayType ? el.canPlayType(mime) : "";
+    } catch (e) {
+      return "";
+    }
+  }
+
+  /** → {level:"ok"|"risky"|"unplayable", ext, reason} */
+  function extAssess(url, kind) {
+    var ext = extUrlExt(url);
+    if (!ext) return { level: "ok", ext: "" };
+    if (Object.prototype.hasOwnProperty.call(EXT_HARD, ext)) {
+      var verdict = extCanPlayMime(EXT_HARD[ext], kind);
+      if (!verdict) {
+        return {
+          level: "unplayable",
+          ext: ext,
+          reason: "Browsers can't play ." + ext.toUpperCase() + " files",
+        };
+      }
+      return { level: "risky", ext: ext };
+    }
+    if (EXT_RISKY[ext]) return { level: "risky", ext: ext };
+    return { level: "ok", ext: ext };
+  }
+
+  function extFriendlyError(code) {
+    var c = String(code || "").toLowerCase();
+    if (c === "media-error") return "This format can't play in your browser";
+    if (c === "play-failed") return "Playback failed in your browser";
+    if (c === "no-video") return "Video codec isn't supported in your browser";
+    if (c === "playlist") return "Couldn't load the playlist";
+    return "Can't play in your browser";
+  }
+
+  function extAbsolute(u) {
+    try {
+      return new URL(String(u || ""), root.location ? root.location.href : undefined).href;
+    } catch (e) {
+      return String(u || "");
+    }
+  }
+
+  function extIsAndroid() {
+    try {
+      var nav = root.navigator;
+      if (!nav) return false;
+      var ua = String(nav.userAgent || "");
+      if (/Android/i.test(ua) && !/Windows Phone/i.test(ua)) return true;
+      var d = nav.userAgentData;
+      if (d && typeof d.platform === "string" && d.platform.toLowerCase() === "android") {
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function extIsSmartTv() {
+    try {
+      var ua = String((root.navigator && root.navigator.userAgent) || "");
+      if (/Web0S|webOS/i.test(ua)) return true;
+      if (/Tizen|SmartTV|Smart-TV|AppleTV|BRAVIA|Viera|NetCast|HbbTV/i.test(ua)) return true;
+      if (/Android/i.test(ua) && /(TV|AFT|SHIELD|MIBOX)/i.test(ua)) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function extVlcUrl(url) {
+    var u = extAbsolute(url);
+    if (u.indexOf("https://") !== 0 && u.indexOf("http://") !== 0) return "";
+    return "vlc://weblink?url=" + encodeURIComponent(u);
+  }
+
+  function extIntentUrl(url) {
+    var u = extAbsolute(url);
+    if (u.indexOf("https://") !== 0 && u.indexOf("http://") !== 0) return "";
+    var scheme = u.indexOf("https://") === 0 ? "https" : "http";
+    return (
+      "intent:" +
+      u +
+      "#Intent;action=android.intent.action.VIEW;type=video/*;scheme=" +
+      scheme +
+      ";end"
+    );
+  }
+
+  function extNavigate(href) {
+    var h = String(href || "");
+    if (!h) return false;
+    try {
+      var a = document.createElement("a");
+      a.href = h;
+      a.setAttribute("rel", "noopener noreferrer");
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      return true;
+    } catch (e) {}
+    try {
+      root.location.href = h;
+      return true;
+    } catch (e2) {
+      return false;
+    }
+  }
+
+  function extCopy(text) {
+    var t = String(text || "");
+    if (!t) return Promise.resolve(false);
+    try {
+      if (root.navigator && root.navigator.clipboard && root.navigator.clipboard.writeText) {
+        return root.navigator.clipboard.writeText(t).then(
+          function () {
+            return true;
+          },
+          function () {
+            return extCopyFallback(t);
+          }
+        );
+      }
+    } catch (e) {}
+    return Promise.resolve(extCopyFallback(t));
+  }
+
+  function extCopyFallback(t) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = t;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;left:-9999px;top:0";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /** Global per-browser-profile preference: {mode:"vlc"|"intent"|"link"} | null. */
+  function extReadPref() {
+    try {
+      var raw = root.localStorage && root.localStorage.getItem(EXT_PREF_KEY);
+      if (!raw) return null;
+      var o = JSON.parse(raw);
+      var m = o && o.mode;
+      if (m === "browser") m = "link";
+      return EXT_MODES[m] ? { mode: m } : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function extWritePref(mode) {
+    try {
+      if (!mode) root.localStorage.removeItem(EXT_PREF_KEY);
+      else root.localStorage.setItem(EXT_PREF_KEY, JSON.stringify({ mode: mode }));
+    } catch (e) {}
+    try {
+      document.dispatchEvent(new CustomEvent(EXT_PREF_EVENT, { detail: { mode: mode || "" } }));
+    } catch (e2) {}
+  }
+
+  function extModeLabel(mode, android) {
+    if (mode === "vlc") return "Open in VLC";
+    if (mode === "intent") return android ? "Open in external app" : "Open in app";
+    return "Open stream link";
+  }
+
+  /** Menu order: Smart TV prefers the stream link; Android prefers the app chooser. */
+  function extModeOrder() {
+    var tv = extIsSmartTv();
+    var android = extIsAndroid();
+    if (tv) return android ? ["link", "intent", "vlc"] : ["link", "vlc"];
+    if (android) return ["intent", "vlc", "link"];
+    return ["vlc", "link"];
+  }
+
+  var extMenuSeq = 0;
+
+  /**
+   * Mounts the "Open externally" control into `host`.
+   * getUrl() → stream URL (resolved lazily so playlists can use the current track).
+   * Returns {el, update({show, message}), destroy()}.
+   */
+  function mountExtMenu(host, getUrl, setupHref) {
+    var uid = "ct-ext-" + ++extMenuSeq;
+    var android = extIsAndroid();
+    var order = extModeOrder();
+    var wrap = document.createElement("div");
+    wrap.className = "ct-ext";
+    wrap.hidden = true;
+    var itemsHtml = "";
+    for (var i = 0; i < order.length; i++) {
+      itemsHtml +=
+        '<button type="button" class="ct-ext-item" role="menuitem" tabindex="-1" data-mode="' +
+        order[i] +
+        '">' +
+        esc(extModeLabel(order[i], android)) +
+        "</button>";
+    }
+    wrap.innerHTML =
+      '<p class="ct-ext-msg" data-ct="ext-msg" role="alert" hidden></p>' +
+      '<div class="ct-ext-actions">' +
+      '<button type="button" class="ct-btn ct-ext-primary" data-ct="ext-primary" hidden></button>' +
+      '<button type="button" class="ct-btn secondary ct-ext-toggle" data-ct="ext-toggle"' +
+      ' aria-haspopup="menu" aria-expanded="false" aria-controls="' +
+      uid +
+      '-menu">Open externally ▾</button>' +
+      "</div>" +
+      '<div class="ct-ext-menu" id="' +
+      uid +
+      '-menu" role="menu" aria-label="Open externally" hidden>' +
+      itemsHtml +
+      '<button type="button" class="ct-ext-item" role="menuitem" tabindex="-1" data-act="copy">Copy link</button>' +
+      '<a class="ct-ext-item" role="menuitem" tabindex="-1" data-act="setup" target="_blank" rel="noopener noreferrer">Get VLC / Setup</a>' +
+      '<label class="ct-ext-remember"><input type="checkbox" data-ct="ext-remember"> <span>Always open this way next time</span></label>' +
+      '<button type="button" class="ct-ext-item ct-ext-clear" role="menuitem" tabindex="-1" data-act="clear" hidden></button>' +
+      "</div>" +
+      '<p class="ct-ext-fb" data-ct="ext-fb" role="status" aria-live="polite"></p>';
+    host.appendChild(wrap);
+
+    var msgEl = wrap.querySelector('[data-ct="ext-msg"]');
+    var primary = wrap.querySelector('[data-ct="ext-primary"]');
+    var toggle = wrap.querySelector('[data-ct="ext-toggle"]');
+    var menu = wrap.querySelector(".ct-ext-menu");
+    var remember = wrap.querySelector('[data-ct="ext-remember"]');
+    var clearBtn = wrap.querySelector('[data-act="clear"]');
+    var fb = wrap.querySelector('[data-ct="ext-fb"]');
+    var setupA = wrap.querySelector('[data-act="setup"]');
+    setupA.setAttribute("href", setupHref || "/setup");
+
+    var failTimer = null;
+    var leftPage = false;
+    var open = false;
+
+    function clearFail() {
+      if (failTimer) clearTimeout(failTimer);
+      failTimer = null;
+    }
+
+    function onLeave() {
+      leftPage = true;
+      clearFail();
+    }
+    function onVis() {
+      try {
+        if (document.visibilityState === "hidden") onLeave();
+      } catch (e) {}
+    }
+    root.addEventListener("pagehide", onLeave);
+    document.addEventListener("visibilitychange", onVis);
+
+    function feedback(text) {
+      fb.textContent = text || "";
+    }
+
+    function items() {
+      return Array.prototype.slice.call(
+        menu.querySelectorAll(".ct-ext-item:not([hidden])")
+      );
+    }
+
+    function setOpen(next, focusFirst) {
+      open = !!next;
+      menu.hidden = !open;
+      toggle.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open && focusFirst) {
+        var list = items();
+        if (list.length) list[0].focus();
+      }
+    }
+
+    function refreshPref() {
+      var pref = extReadPref();
+      if (pref) {
+        primary.hidden = false;
+        primary.textContent = extModeLabel(pref.mode, android);
+        primary.setAttribute("data-mode", pref.mode);
+        toggle.textContent = "▾";
+        toggle.setAttribute("aria-label", "More ways to open externally");
+        toggle.setAttribute("title", "More ways to open externally");
+        clearBtn.hidden = false;
+        clearBtn.textContent = "Clear “" + extModeLabel(pref.mode, android) + "” as default";
+        remember.parentNode.hidden = true;
+      } else {
+        primary.hidden = true;
+        primary.removeAttribute("data-mode");
+        toggle.textContent = "Open externally ▾";
+        toggle.removeAttribute("aria-label");
+        toggle.removeAttribute("title");
+        clearBtn.hidden = true;
+        remember.parentNode.hidden = false;
+      }
+    }
+
+    function launch(mode) {
+      var url = String(getUrl() || "");
+      clearFail();
+      feedback("");
+      if (!url) {
+        feedback("No stream link available.");
+        return;
+      }
+      if (mode === "link") {
+        var w = null;
+        try {
+          w = root.open(extAbsolute(url), "_blank", "noopener,noreferrer");
+        } catch (e) {}
+        if (!w) extNavigate(extAbsolute(url));
+        return;
+      }
+      var href = mode === "intent" ? extIntentUrl(url) : extVlcUrl(url);
+      if (!href) {
+        feedback("This link can't be opened externally.");
+        return;
+      }
+      leftPage = false;
+      extNavigate(href);
+      failTimer = setTimeout(function () {
+        failTimer = null;
+        if (leftPage) return;
+        try {
+          if (document.visibilityState === "hidden") return;
+        } catch (e) {}
+        feedback(
+          android
+            ? "No player opened — try Open stream link, or install VLC."
+            : "VLC didn't open — try Open stream link, or Get VLC / Setup."
+        );
+      }, EXT_FAIL_MS);
+    }
+
+    function choose(mode) {
+      if (remember.checked && !remember.parentNode.hidden) {
+        extWritePref(mode);
+        remember.checked = false;
+      }
+      setOpen(false);
+      launch(mode);
+    }
+
+    toggle.addEventListener("click", function () {
+      setOpen(!open, !open);
+    });
+    primary.addEventListener("click", function () {
+      var m = primary.getAttribute("data-mode");
+      if (m) launch(m);
+    });
+    menu.addEventListener("click", function (ev) {
+      var t = ev.target && ev.target.closest ? ev.target.closest(".ct-ext-item") : null;
+      if (!t) return;
+      var mode = t.getAttribute("data-mode");
+      var act = t.getAttribute("data-act");
+      if (mode) {
+        choose(mode);
+      } else if (act === "copy") {
+        setOpen(false);
+        extCopy(extAbsolute(getUrl())).then(function (ok) {
+          feedback(ok ? "Link copied." : "Couldn't copy — long-press the link instead.");
+        });
+      } else if (act === "clear") {
+        extWritePref("");
+        setOpen(false);
+        feedback("Default cleared.");
+      } else if (act === "setup") {
+        setOpen(false);
+      }
+    });
+    wrap.addEventListener("keydown", function (ev) {
+      if (!open) return;
+      var list = items();
+      var idx = list.indexOf(document.activeElement);
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        setOpen(false);
+        toggle.focus();
+      } else if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        if (list.length) list[(idx + 1) % list.length].focus();
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        if (list.length) list[(idx - 1 + list.length) % list.length].focus();
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        if (list.length) list[0].focus();
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        if (list.length) list[list.length - 1].focus();
+      } else if (ev.key === "Tab") {
+        setOpen(false);
+      }
+    });
+    function onDocClick(ev) {
+      if (!wrap.isConnected) {
+        destroy();
+        return;
+      }
+      if (open && !wrap.contains(ev.target)) setOpen(false);
+    }
+    function onPrefChange() {
+      if (!wrap.isConnected) {
+        destroy();
+        return;
+      }
+      refreshPref();
+    }
+    document.addEventListener("click", onDocClick, true);
+    document.addEventListener(EXT_PREF_EVENT, onPrefChange);
+    refreshPref();
+
+    function destroy() {
+      clearFail();
+      document.removeEventListener("click", onDocClick, true);
+      document.removeEventListener(EXT_PREF_EVENT, onPrefChange);
+      document.removeEventListener("visibilitychange", onVis);
+      root.removeEventListener("pagehide", onLeave);
+    }
+
+    return {
+      el: wrap,
+      update: function (opts) {
+        opts = opts || {};
+        wrap.hidden = !opts.show;
+        var text = opts.message || "";
+        msgEl.textContent = text;
+        msgEl.hidden = !text;
+        if (!opts.show) {
+          setOpen(false);
+          feedback("");
+        }
+      },
+      destroy: destroy,
+    };
+  }
+
   function defineElements() {
     if (typeof HTMLElement === "undefined" || !root.customElements) return;
     ensureStyle();
+
+    /* ---------- ct-affirm (cover children until confirmed) ---------- */
+    if (!customElements.get("ct-affirm")) {
+      var AFFIRM_COPY = {
+        movie: {
+          title: "Confirm ownership",
+          body: "Confirm you own a legal copy of the original film before you play this edit.",
+          label: "I own a legal copy of the original film",
+          confirm: "OK",
+          tvConfirm: "I own it, continue",
+          tvNote: "Saved for all movies on this device. Change in Settings.",
+        },
+        photo: {
+          title: "Confirm to view",
+          body: "These photos stay hidden until you confirm you want to view them.",
+          label: "I want to view these photos",
+          confirm: "OK",
+          tvConfirm: "Show photos",
+          tvNote: "Saved for all photos on this device. Change in Settings.",
+        },
+        def: {
+          title: "Please confirm",
+          body: "Confirm to continue.",
+          label: "I confirm",
+          confirm: "Continue",
+          tvConfirm: "Confirm and continue",
+          tvNote: "Saved for everything on this device. Change in Settings.",
+        },
+      };
+      var affirmSeq = 0;
+
+      class CtAffirm extends HTMLElement {
+        connectedCallback() {
+          var self = this;
+          if (!this._onChange) {
+            this._onChange = function (ev) {
+              if (ev && ev.type === "storage") {
+                var k = ev.key;
+                if (k != null && k !== AFFIRM_DISABLED_KEY && k !== affirmStorageKey(self.getAttribute("key"))) {
+                  return;
+                }
+              }
+              self._apply(false);
+            };
+          }
+          root.addEventListener("storage", this._onChange);
+          root.addEventListener(AFFIRM_CHANGE_EVENT, this._onChange);
+          if (this._inited) {
+            this._apply(false);
+            return;
+          }
+          var doc = root.document;
+          if (doc && doc.readyState === "loading" && !this._loadWait) {
+            // Parser-created: children arrive after this callback. Hide them as
+            // they land, and finish once the document is parsed.
+            this._loadWait = true;
+            this._startLoadCover();
+            doc.addEventListener(
+              "DOMContentLoaded",
+              function () {
+                self._stopLoadCover();
+                self._loadWait = false;
+                self._init();
+              },
+              { once: true }
+            );
+            return;
+          }
+          this._init();
+        }
+        disconnectedCallback() {
+          root.removeEventListener("storage", this._onChange);
+          root.removeEventListener(AFFIRM_CHANGE_EVENT, this._onChange);
+        }
+        _decideReveal() {
+          return ctAffirmDisabled() || affirmAcked(this.getAttribute("key"));
+        }
+        _startLoadCover() {
+          if (this._decideReveal() || typeof MutationObserver === "undefined") return;
+          var self = this;
+          this._held = this._held || document.createDocumentFragment();
+          this._mo = new MutationObserver(function () {
+            self._holdContent();
+          });
+          this._mo.observe(this, { childList: true });
+          this._holdContent();
+        }
+        _stopLoadCover() {
+          if (this._mo) {
+            this._mo.disconnect();
+            this._mo = null;
+          }
+        }
+        _holdContent() {
+          this._held = this._held || document.createDocumentFragment();
+          var n = this.firstChild;
+          while (n) {
+            var next = n.nextSibling;
+            if (n !== this._card) this._held.appendChild(n);
+            n = next;
+          }
+        }
+        _init() {
+          this._inited = true;
+          this._apply(false);
+        }
+        /** Apply current storage state: reveal or (re)cover. */
+        _apply(userInitiated) {
+          if (!this._inited) return;
+          if (this._decideReveal()) this._reveal(userInitiated);
+          else this._cover();
+        }
+        _copy() {
+          var kind = String(this.getAttribute("kind") || "").toLowerCase();
+          return AFFIRM_COPY[kind] || AFFIRM_COPY.def;
+        }
+        _cover() {
+          if (this._card) return;
+          this.removeAttribute("data-tv");
+          var tv = affirmIsTv(this);
+          var c = this._copy();
+          var self = this;
+          // Unmount children: connectedCallbacks (ct-video etc.) must not run.
+          this._holdContent();
+          var uid = "ct-affirm-" + ++affirmSeq;
+          var title = this.getAttribute("title") || c.title;
+          var body = this.getAttribute("body") || c.body;
+          var label = this.getAttribute("label") || c.label;
+          var confirm = tv ? c.tvConfirm : this.getAttribute("confirm") || c.confirm;
+          var card = document.createElement("div");
+          card.className = "ct-affirm-card";
+          card.setAttribute("role", "group");
+          card.setAttribute("aria-labelledby", uid + "-t");
+          card.setAttribute("aria-describedby", uid + "-b");
+          card.innerHTML =
+            '<p class="ct-affirm-title" id="' + uid + '-t">' + esc(title) + "</p>" +
+            '<p class="ct-affirm-body" id="' + uid + '-b">' + esc(body) + "</p>" +
+            (tv
+              ? ""
+              : '<label class="ct-affirm-check"><input type="checkbox" data-ct="check"><span>' + esc(label) + "</span></label>") +
+            '<button type="button" class="ct-affirm-ok" data-ct="ok" autofocus' +
+            (tv ? "" : ' aria-disabled="true"') + ">" + esc(confirm) + "</button>" +
+            (tv
+              ? '<p class="ct-affirm-note">' + esc(c.tvNote) + "</p>"
+              : '<p class="ct-affirm-warn" data-ct="warn" role="alert" hidden>Tick the box to continue.</p>');
+          this._card = card;
+          this.appendChild(card);
+          this.setAttribute("data-state", "covered");
+          if (tv) this.setAttribute("data-tv", "1");
+          else this.removeAttribute("data-tv");
+          this.removeAttribute("data-affirm");
+          var chk = card.querySelector('[data-ct="check"]');
+          var ok = card.querySelector('[data-ct="ok"]');
+          var warn = card.querySelector('[data-ct="warn"]');
+          if (chk) {
+            chk.addEventListener("change", function () {
+              ok.setAttribute("aria-disabled", chk.checked ? "false" : "true");
+              if (chk.checked && warn) warn.hidden = true;
+            });
+          }
+          ok.addEventListener("click", function (ev) {
+            ev.preventDefault();
+            if (chk && !chk.checked) {
+              if (warn) warn.hidden = false;
+              chk.focus();
+              return;
+            }
+            self._confirm(tv);
+          });
+          if (tv) {
+            // One Select must be enough: focus the lone button now and after layout.
+            // With several covers on the page the first one keeps focus.
+            var focusOk = function () {
+              try {
+                var act = document.activeElement;
+                var taken =
+                  act && act !== ok && act.classList && act.classList.contains("ct-affirm-ok") && act.isConnected;
+                if (!taken && self._card === card && self.isConnected) ok.focus();
+              } catch (e1) {}
+            };
+            focusOk();
+            var again = focusOk;
+            if (typeof requestAnimationFrame === "function") requestAnimationFrame(again);
+            else setTimeout(again, 0);
+          }
+        }
+        _confirm(tv) {
+          var key = this.getAttribute("key");
+          this._reveal(true);
+          // Writes notify every mounted ct-affirm (same key, or all on TV).
+          affirmLsSet(affirmStorageKey(key), "1");
+          if (tv) affirmLsSet(AFFIRM_DISABLED_KEY, "1");
+          affirmNotify();
+          try {
+            this.dispatchEvent(
+              new CustomEvent("ct-affirm-confirm", {
+                bubbles: true,
+                detail: { key: affirmKey(key), tv: !!tv, disabled: !!tv },
+              })
+            );
+          } catch (e) {}
+        }
+        _reveal(userInitiated) {
+          var wasCovered = !!this._card;
+          if (this._card) {
+            if (this._card.parentNode === this) this.removeChild(this._card);
+            this._card = null;
+          }
+          if (this._mo) this._stopLoadCover();
+          if (this._held && this._held.childNodes.length) this.appendChild(this._held);
+          this.setAttribute("data-state", "revealed");
+          this.setAttribute("data-affirm", ctAffirmDisabled() ? "disabled" : "confirmed");
+          if (!wasCovered || !userInitiated) return;
+          // Move focus onto the revealed content (the cover button just vanished).
+          var target = this.querySelector(
+            'a[href],button:not([disabled]),input:not([disabled]),select,textarea,[tabindex]:not([tabindex="-1"])'
+          );
+          if (!target) {
+            this.setAttribute("tabindex", "-1");
+            target = this;
+          }
+          try {
+            target.focus();
+          } catch (e) {}
+        }
+      }
+      customElements.define("ct-affirm", CtAffirm);
+    }
 
     /* ---------- ct-carousel ---------- */
     if (!customElements.get("ct-carousel")) {
@@ -725,11 +1628,19 @@
             (label ? '<span class="ct-label">' + esc(label) + "</span>" : "") +
             "</div>" +
             '<span class="ct-hint" data-ct="hint" hidden>Your browser blocked autoplay — tap Play.</span>' +
+            '<div class="ct-ext-slot" data-ct="ext"></div>' +
             '<div class="ct-player" data-ct="player"></div>';
           this._btn = this.querySelector('[data-ct="play"]');
           this._fs = this.querySelector('[data-ct="fs"]');
           this._hint = this.querySelector('[data-ct="hint"]');
           this._slot = this.querySelector('[data-ct="player"]');
+          this._ext = mountExtMenu(
+            this.querySelector('[data-ct="ext"]'),
+            function () {
+              return resolveUrl(self.getAttribute("src"), self);
+            },
+            resolveUrl(self.getAttribute("setup-href") || "/setup", self)
+          );
           this._btn.addEventListener("click", function () {
             self._onPlayClick();
           });
@@ -754,6 +1665,8 @@
           if (this._unsub) this._unsub();
           this._unsub = null;
           this._built = false;
+          if (this._ext) this._ext.destroy();
+          this._ext = null;
           var mc = MC();
           if (mc && mc.isActiveFor(this)) mc.stop();
         }
@@ -771,6 +1684,28 @@
           this._btn.textContent = label;
           this._hint.hidden = !(st && st.needsPlay);
           this._fs.hidden = !(st && st.kind === "video");
+          this._syncExt(st);
+        }
+        /** Unplayable / failed / risky media → error chip + "Open externally" menu. */
+        _syncExt(st) {
+          if (!this._ext) return;
+          var url = resolveUrl(this.getAttribute("src"), this);
+          var verdict = extAssess(url, "video");
+          var message = "";
+          var show = false;
+          if (st && st.error) {
+            message = extFriendlyError(st.error);
+            show = true;
+          } else if (this._startError) {
+            message = extFriendlyError(this._startError);
+            show = true;
+          } else if (verdict.level === "unplayable") {
+            message = verdict.reason;
+            show = true;
+          } else if (verdict.level === "risky" && url) {
+            show = true; /* quiet menu: HEVC / DTS / MKV may fail in-browser */
+          }
+          this._ext.update({ show: show, message: message });
         }
         _parseTracks() {
           var raw =
@@ -810,13 +1745,22 @@
           if (!url) return;
           var self = this;
           var tracks = this._parseTracks();
+          this._startError = "";
+          if (extAssess(url, "video").level === "unplayable") {
+            this._startError = "media-error";
+            this._syncExt(null);
+            return;
+          }
           mc.play(url, {
             kind: "video",
             owner: this,
             container: this._slot,
             poster: this.getAttribute("poster") || undefined,
             tracks: tracks || undefined,
-          }).then(function () {
+          }).then(function (res) {
+            if (res && !res.ok && !res.needsPlay && !res.superseded) {
+              self._startError = res.error || "play-failed";
+            }
             self._sync();
           });
         }
@@ -859,7 +1803,8 @@
             '<span class="ct-now-title is-idle" data-ct="now">Nothing playing</span>' +
             "</div>" +
             "</div>" +
-            '<span class="ct-hint" data-ct="hint" hidden>Autoplay blocked — tap ▶</span>';
+            '<span class="ct-hint" data-ct="hint" hidden>Autoplay blocked — tap ▶</span>' +
+            '<div class="ct-ext-slot" data-ct="ext"></div>';
           this._btn = this.querySelector('[data-ct="play"]');
           this._now = this.querySelector('[data-ct="now"]');
           this._hint = this.querySelector('[data-ct="hint"]');
@@ -883,6 +1828,14 @@
           this._fadeInMs = 1200;
           this._fadeOutMs = 800;
           this._wireVolume();
+          this._curUrl = "";
+          this._ext = mountExtMenu(
+            this.querySelector('[data-ct="ext"]'),
+            function () {
+              return self._curUrl || self._rootUrl || "";
+            },
+            resolveUrl(self.getAttribute("setup-href") || "/setup", self)
+          );
           var mc = MC();
           this._unsub = mc ? mc.subscribe(function () { self._sync(); }) : null;
           this._sync();
@@ -903,6 +1856,8 @@
           this._stack = [];
           this._busy = false;
           this._localError = "";
+          if (this._ext) this._ext.destroy();
+          this._ext = null;
           var mc = MC();
           if (mc && mc.isActiveFor(this)) mc.stop();
         }
@@ -1078,6 +2033,18 @@
           this._now.classList.toggle("is-status", tone === "status");
           this._now.classList.toggle("is-loading", tone === "loading");
           this._now.classList.toggle("is-error", tone === "error");
+          this._syncExt(tone, text);
+        }
+        /** Track/playlist failed in-browser → offer VLC / app / stream link. */
+        _syncExt(tone, text) {
+          if (!this._ext) return;
+          var benign =
+            text === "No playlist URL" ||
+            text === "Playlist empty" ||
+            text === "End of playlist" ||
+            text === "Player unavailable";
+          var url = this._curUrl || this._rootUrl || "";
+          this._ext.update({ show: tone === "error" && !benign && !!url, message: "" });
         }
         _frame() {
           return this._stack.length
@@ -1244,6 +2211,7 @@
               }
             );
           }
+          this._curUrl = entry.url;
           var pendingTitle =
             (entry.title && String(entry.title).trim()) ||
             this._titleFromUrl(entry.url) ||
@@ -1384,5 +2352,28 @@
     upgrade: upgrade,
     setSiteOrigin: setSiteOrigin,
     resolveUrl: resolveUrl,
+    ctAffirmDisabled: ctAffirmDisabled,
+    setCtAffirmDisabled: setCtAffirmDisabled,
+    affirm: {
+      DISABLED_KEY: AFFIRM_DISABLED_KEY,
+      PREFIX: AFFIRM_PREFIX,
+      CHANGE_EVENT: AFFIRM_CHANGE_EVENT,
+      key: affirmKey,
+      storageKey: affirmStorageKey,
+      isAcked: affirmAcked,
+      setAcked: setAffirmAcked,
+      isDisabled: ctAffirmDisabled,
+      setDisabled: setCtAffirmDisabled,
+      isTv: affirmIsTv,
+    },
+    ext: {
+      assess: extAssess,
+      vlcUrl: extVlcUrl,
+      intentUrl: extIntentUrl,
+      readPref: extReadPref,
+      writePref: extWritePref,
+      mountMenu: mountExtMenu,
+      PREF_KEY: EXT_PREF_KEY,
+    },
   };
 });
