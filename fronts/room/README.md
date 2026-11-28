@@ -17,6 +17,19 @@ Swappable packs under [`themes/`](themes/) (IRC-client style — base + light + 
 
 Sync copies into MyProblem at `public/chat-room/` after room UI changes (include `themes/`).
 
+## Lazy chat (Hide / Show chat)
+
+When the Clevertree extension is **not** handling chat, the rail button toggles **Hide chat** / **Show chat** and the choice persists in `localStorage["clevertree.room.chatOpen.v1"]` (global, not per channel): `"1"` shown, `"0"` hidden, unset = first visit (default: shown).
+
+- All chat network activity goes through one lifecycle (`startChat` / `stopChat` / `syncChatLifecycle`, `chatWanted()` in `clevertree-room.js`): the WebSocket, channel catalog (`/api/chat` `channels`), and reconnect timers run only while chat is shown and the extension is not in handoff.
+- Hidden on load = the room shows only the SI panel and makes **zero** chat requests until the user clicks Show chat. Hiding closes the socket and cancels reconnects; showing again reconnects fresh.
+- Name edits while hidden stay local (`clevertree.nick`) and are filed with the server on the next Show chat.
+- Extension handoff ("Open Chat") and the extension side panel (`surface=side`) are unchanged and ignore this key.
+
+## Full screen button
+
+`data-role="si-fullscreen"` sits right of Share in the SI rail (`si-rail-actions`). It toggles `ct-room-maximized` on the room host (fixed, `inset:0`, `100dvw`/`100dvh`, body scroll lock) and also asks the browser for the Fullscreen API on the host (`requestFullscreen` / `webkitRequestFullscreen`). The CSS class is the fallback for WebViews/iOS. While maximized only `.history` and the SI panes scroll; `fullscreenchange` and Esc keep the button (`aria-pressed`, "Enter/Exit full screen") in sync. Nothing is persisted.
+
 ## `<ct-affirm>` confirmations (ct-builtins.js)
 
 Covers (and does not mount) its children until the viewer confirms. Allowlisted in SI markdown; its children stay sanitized markdown / other `ct-*` tags.

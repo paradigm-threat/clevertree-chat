@@ -51,6 +51,24 @@
   var COALESCE_MODES = ["normal", "combined", "paragraph"];
   var VISITOR_KEY = "clevertree.visitor";
   var NICK_KEY = "clevertree.nick";
+  /* Chat panel open/hidden preference when the Clevertree extension is NOT
+   * handling chat. Global (not per channel): "1" = shown, "0" = hidden. Unset
+   * = first visit (default: shown). While hidden the room makes zero chat
+   * network calls (no WebSocket / channels / history). */
+  var CHAT_OPEN_KEY = "clevertree.room.chatOpen.v1";
+  function readChatOpenPref() {
+    try {
+      var v = localStorage.getItem(CHAT_OPEN_KEY);
+      return v === "0" ? false : v === "1" ? true : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function writeChatOpenPref(open) {
+    try {
+      localStorage.setItem(CHAT_OPEN_KEY, open ? "1" : "0");
+    } catch (e) {}
+  }
 
   /**
    * TV / D-pad spatial focus: pick nearest neighbor by geometry, not DOM order.
@@ -421,6 +439,11 @@
   /* Box with an arrow — share the current tab link. No wordmark. */
   var ICON_SHARE =
     '<svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.5v9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8.2 7.2 12 3.4l3.8 3.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 10.5H6.2A1.8 1.8 0 0 0 4.4 12.3v6.2A1.8 1.8 0 0 0 6.2 20.3h11.6a1.8 1.8 0 0 0 1.8-1.8v-6.2a1.8 1.8 0 0 0-1.8-1.8H17" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  /* Four corner brackets pointing out / in — room full screen toggle. */
+  var ICON_EXPAND =
+    '<svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var ICON_COMPRESS =
+    '<svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   /* Two stacked tabs and a bar — clear the whole strip, not one tab. */
   var ICON_CLOSE_ALL =
     '<svg class="icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="18" height="6" rx="1.4" stroke="currentColor" stroke-width="1.7"/><rect x="3" y="10.2" width="18" height="6" rx="1.4" stroke="currentColor" stroke-width="1.7"/><path d="M6 20.2h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
@@ -928,6 +951,10 @@
       "</button>" +
       '<button type="button" class="si-share" data-role="si-share" hidden aria-label="Share link">' +
       ICON_SHARE +
+      "</button>" +
+      /* Right of Share: whole room full screen (Fullscreen API + CSS fallback). */
+      '<button type="button" class="si-fullscreen" data-role="si-fullscreen" aria-label="Enter full screen" aria-pressed="false" title="Full screen">' +
+      ICON_EXPAND +
       "</button>" +
       "</div>" +
       "</header>" +
@@ -1562,7 +1589,17 @@
       catalogSubtitle: "",
       /* Extension owns chat: SI stays; in-page WS skipped. */
       extHandoff: false,
-      chatHidden: false,
+      /* First-visit default: shown. Restored from CHAT_OPEN_KEY when the page
+       * (not the extension side panel) hosts the room. */
+      chatHidden: mode !== "sidepanel" && readChatOpenPref() === false,
+      /* Chat lifecycle: true only while the WebSocket / catalog are running. */
+      chatActive: false,
+      /* Page mode waits for the extension probe before touching the network. */
+      extResolved: mode === "sidepanel",
+      reconnectTimer: null,
+      nickDirty: false,
+      maximized: false,
+      fsNative: false,
       chatAnimTimer: null,
       chatAnimCancel: null,
       chatAnimSeq: 0,
@@ -1682,6 +1719,11 @@
       writeStoredNick(nick);
       opts.nick = nick;
       refreshIdentityUi(false);
+      /* Chat turned off by the user: keep the name local; file it on Show chat. */
+      if (chatOffByUser()) {
+        state.nickDirty = true;
+        return nick;
+      }
       try {
         var out = await apiChat({ action: "name", name: nick });
         if (out.res.status === 409 || out.data.error === "nick_taken") {
@@ -1821,29 +1863,37 @@
     /* Menu button lives in the SI rail header (not floating). */
     var FLASHBACK_PLACEHOLDER =
       "Where can I find a movie… · What do you recommend to watch… · I'd like to request a fan edit of a movie… · I'd like to submit a fan edit I made… · Please change the SI panel to show…";
-    var isFlashbackChannel =
-      String((opts && opts.channel) || "")
-        .trim()
-        .toLowerCase() === "#flashback";
-    var PLACEHOLDER_EXPANDED =
-      (opts && opts.placeholder) ||
-      (isFlashbackChannel
-        ? FLASHBACK_PLACEHOLDER
-        : "Help me with a problem… · Help me find something… · What's the latest news on something… · What's going on in town…");
-    var PLACEHOLDER_COLLAPSED =
-      (opts && opts.placeholderCollapsed) ||
-      (isFlashbackChannel
-        ? "Ask for a film…"
-        : opts && opts.placeholder
-          ? String(opts.placeholder).replace(/…$/, "…")
-          : "Ask something…");
-    if (draft) {
-      var startExpanded =
-        !composerEl || composerEl.classList.contains("composer-expanded");
-      draft.placeholder = startExpanded
-        ? PLACEHOLDER_EXPANDED
-        : PLACEHOLDER_COLLAPSED;
+    var GENERIC_PLACEHOLDER =
+      "Help me with a problem… · Help me find something… · What's the latest news on something… · What's going on in town…";
+    /* Explicit opts.placeholder* only applies to the channel the room mounted on;
+     * switching channels (e.g. #flashback → #web) must show that channel's prompt. */
+    var MOUNT_CHANNEL = normalizeChannelName(opts && opts.channel);
+    var PLACEHOLDER_EXPANDED = GENERIC_PLACEHOLDER;
+    var PLACEHOLDER_COLLAPSED = "Ask something…";
+    function applyChannelPlaceholders() {
+      var ch = normalizeChannelName(opts && opts.channel);
+      var onMount = ch === MOUNT_CHANNEL;
+      var isFlashback = ch.toLowerCase() === "#flashback";
+      var explicit = onMount && opts && opts.placeholder;
+      var explicitCollapsed = onMount && opts && opts.placeholderCollapsed;
+      PLACEHOLDER_EXPANDED =
+        explicit || (isFlashback ? FLASHBACK_PLACEHOLDER : GENERIC_PLACEHOLDER);
+      PLACEHOLDER_COLLAPSED =
+        explicitCollapsed ||
+        (isFlashback
+          ? "Ask for a film…"
+          : explicit
+            ? String(opts.placeholder).replace(/…$/, "…")
+            : "Ask something…");
+      if (draft) {
+        var startExpanded =
+          !composerEl || composerEl.classList.contains("composer-expanded");
+        draft.placeholder = startExpanded
+          ? PLACEHOLDER_EXPANDED
+          : PLACEHOLDER_COLLAPSED;
+      }
     }
+    applyChannelPlaceholders();
 
     var CHROME_MS = 340;
     var CHROME_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
@@ -2917,7 +2967,7 @@
         }
       });
     }
-    loadChannelCatalog().catch(function () {});
+    /* Channel catalog (chat API) loads from startChat(), never while hidden. */
 
     // Starter chips removed — per-repo examples live only in the placeholder text.
 
@@ -3412,18 +3462,18 @@
       state.mediaReviews = {};
       state.connected = false;
       restoreChannelDraft(ch);
+      applyChannelPlaceholders();
       clearSiPanel();
       siInitForChannel();
       renderStream();
-      setConnUi("Switching…", ch);
+      setConnUi(state.chatActive ? "Switching…" : chatIdleLabel(), state.chatActive ? ch : "");
       setComposerExpanded(true);
-      disconnectWs();
       if (typeof opts.onChannelChange === "function") {
         try {
           opts.onChannelChange(ch);
         } catch (e2) {}
       }
-      maybeConnect();
+      restartChat();
       if (force && draft && !state.extHandoff) {
         try {
           draft.focus();
@@ -3432,8 +3482,14 @@
     }
 
     function disconnectWs() {
+      if (state.reconnectTimer) {
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+      }
       if (state.ws) {
         try {
+          state.ws.onopen = null;
+          state.ws.onerror = null;
           state.ws.onclose = null;
           state.ws.onmessage = null;
           state.ws.close();
@@ -3443,9 +3499,62 @@
       state.connected = false;
     }
 
-    function maybeConnect() {
-      if (state.destroyed || state.extHandoff) return;
+    /* ---- Chat lifecycle (single place for all chat network activity) ----
+     * Chat is "wanted" only when: not destroyed, the extension probe has
+     * resolved, the extension is not handling chat, and the user has not
+     * hidden chat. startChat() opens the WebSocket + loads the channel
+     * catalog; stopChat() closes the socket and cancels reconnect timers.
+     * While stopped the room makes no chat requests at all. */
+    function chatWanted() {
+      return (
+        !state.destroyed &&
+        !state.extHandoff &&
+        !state.chatHidden &&
+        !!state.extResolved
+      );
+    }
+
+    /** User hid chat (no extension): chat-backed calls must stay quiet. */
+    function chatOffByUser() {
+      return (
+        mode !== "sidepanel" && !state.extHandoff && !!state.chatHidden
+      );
+    }
+
+    function chatIdleLabel() {
+      return state.extHandoff ? "Extension chat" : "Chat hidden";
+    }
+
+    function startChat() {
+      if (state.chatActive || !chatWanted()) return;
+      state.chatActive = true;
+      /* Fresh session view: the server hello replaces the log. */
+      state.historyHydrated = false;
+      loadChannelCatalog().catch(function () {});
+      if (state.nickDirty) {
+        state.nickDirty = false;
+        void persistNickToServer(currentNick());
+      }
       connect();
+    }
+
+    function stopChat() {
+      state.chatActive = false;
+      disconnectWs();
+      setConnUi(chatIdleLabel(), state.extHandoff ? "handoff" : "");
+    }
+
+    /** Reconcile the socket with chatWanted(); safe to call any time. */
+    function syncChatLifecycle() {
+      if (chatWanted()) startChat();
+      else stopChat();
+    }
+
+    /** Channel switch: fresh socket for the new channel (only if chat runs). */
+    function restartChat() {
+      disconnectWs();
+      if (state.chatActive && chatWanted()) connect();
+      else syncChatLifecycle();
     }
 
     /* Rail button is always visible, left of Share:
@@ -3534,6 +3643,7 @@
       }
       state.chatHidden = hide;
       syncExtOpenBtn();
+      syncChatLifecycle();
       if (state.chatAnimCancel) state.chatAnimCancel();
       if (!chatStackEl || !aiPanel || !bodyEl) {
         el.setAttribute("data-chat", hide ? "hidden" : "shown");
@@ -3648,13 +3758,16 @@
         return;
       }
       setChatHidden(!state.chatHidden);
+      /* Persist only for the page (extension absent); never for side panel. */
+      if (mode !== "sidepanel") writeChatOpenPref(!state.chatHidden);
     }
 
     function setExtHandoff(on) {
       var next = !!on;
       var was = !!state.extHandoff;
+      state.extResolved = true;
       if (was === next) {
-        if (!next && !state.ws && !state.destroyed) maybeConnect();
+        syncChatLifecycle();
         syncExtOpenBtn();
         return;
       }
@@ -3663,12 +3776,10 @@
         el.setAttribute("data-ext", "handoff");
         setSiExpanded(true);
         setComposerExpanded(false);
-        disconnectWs();
-        setConnUi("Extension chat", "handoff");
       } else {
         el.removeAttribute("data-ext");
-        maybeConnect();
       }
+      syncChatLifecycle();
       syncExtOpenBtn();
     }
 
@@ -3796,6 +3907,139 @@
       document.addEventListener("visibilitychange", onVis);
       state._onExtReady = onExtMsg;
       state._onExtVis = onVis;
+    }
+
+    /* ---- Full screen (right of Share) ----
+     * Fullscreen API on the room host (requestFullscreen / webkit*) when it
+     * works; always paired with the CSS-only `ct-room-maximized` class so
+     * WebViews / iOS (no element fullscreen) still fill the viewport with no
+     * page scroll. Only .history and the SI panes scroll inside. */
+    var fsBtn = $(el, '[data-role="si-fullscreen"]');
+
+    function fsElement() {
+      return document.fullscreenElement || document.webkitFullscreenElement || null;
+    }
+
+    function syncFsBtn() {
+      if (!fsBtn) return;
+      var on = !!state.maximized;
+      fsBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      fsBtn.setAttribute("aria-label", on ? "Exit full screen" : "Enter full screen");
+      fsBtn.setAttribute("title", on ? "Exit full screen" : "Full screen");
+      fsBtn.innerHTML = on ? ICON_COMPRESS : ICON_EXPAND;
+      el.setAttribute("data-fullscreen", on ? "1" : "0");
+    }
+
+    function applyMaximizedClass(on) {
+      el.classList.toggle("ct-room-maximized", on);
+      try {
+        document.documentElement.classList.toggle("ct-room-max-lock", on);
+        document.body.classList.toggle("ct-room-max-lock", on);
+      } catch (e) {}
+    }
+
+    function setMaximized(on) {
+      on = !!on;
+      if (on === !!state.maximized) {
+        syncFsBtn();
+        return;
+      }
+      state.maximized = on;
+      applyMaximizedClass(on);
+      if (on) {
+        try {
+          var req = el.requestFullscreen || el.webkitRequestFullscreen;
+          if (req) {
+            var pr = req.call(el);
+            if (pr && typeof pr.then === "function") {
+              pr.then(
+                function () {
+                  state.fsNative = fsElement() === el;
+                },
+                function () {
+                  /* Denied / unsupported (WebView): CSS maximize still applies. */
+                  state.fsNative = false;
+                }
+              );
+            }
+          }
+        } catch (eReq) {
+          state.fsNative = false;
+        }
+      } else {
+        var cur = fsElement();
+        if (cur && (cur === el || el.contains(cur))) {
+          try {
+            var ex = document.exitFullscreen || document.webkitExitFullscreen;
+            if (ex) {
+              var pe = ex.call(document);
+              if (pe && typeof pe.catch === "function") pe.catch(function () {});
+            }
+          } catch (eEx) {}
+        }
+        state.fsNative = false;
+      }
+      syncFsBtn();
+      if (typeof scheduleKeyboardViewport === "function") scheduleKeyboardViewport();
+    }
+
+    function wireFullscreen() {
+      if (!fsBtn) return;
+      fsBtn.onclick = function (ev) {
+        /* Do not bubble to the SI shell click (focusSi → chrome tween). */
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        setMaximized(!state.maximized);
+      };
+      function onFsChange() {
+        if (state.destroyed) return;
+        var fe = fsElement();
+        if (fe === el) {
+          state.fsNative = true;
+          if (!state.maximized) {
+            state.maximized = true;
+            applyMaximizedClass(true);
+          }
+        } else if (state.fsNative && !(fe && el.contains(fe))) {
+          /* Esc / browser UI left native fullscreen. */
+          state.fsNative = false;
+          if (state.maximized) {
+            state.maximized = false;
+            applyMaximizedClass(false);
+          }
+        }
+        syncFsBtn();
+        if (typeof scheduleKeyboardViewport === "function") scheduleKeyboardViewport();
+      }
+      function onFsKey(ev) {
+        /* Native fullscreen consumes Esc itself; this covers the CSS fallback. */
+        if (ev.key !== "Escape" || !state.maximized || state.fsNative) return;
+        if (ev.defaultPrevented) return;
+        if (el.classList.contains("menu-open")) return;
+        if (channelMenu && !channelMenu.hidden) return;
+        if (layoutMenu && !layoutMenu.hidden) return;
+        setMaximized(false);
+      }
+      document.addEventListener("fullscreenchange", onFsChange);
+      document.addEventListener("webkitfullscreenchange", onFsChange);
+      document.addEventListener("keydown", onFsKey);
+      state._offFullscreen = function () {
+        document.removeEventListener("fullscreenchange", onFsChange);
+        document.removeEventListener("webkitfullscreenchange", onFsChange);
+        document.removeEventListener("keydown", onFsKey);
+        if (state.maximized) {
+          state.maximized = false;
+          applyMaximizedClass(false);
+          try {
+            if (fsElement() === el) {
+              var ex = document.exitFullscreen || document.webkitExitFullscreen;
+              if (ex) ex.call(document);
+            }
+          } catch (e) {}
+        }
+        el.classList.remove("ct-room-maximized");
+        el.removeAttribute("data-fullscreen");
+      };
+      syncFsBtn();
     }
 
     function confirmSwitchChannel(nextChannel) {
@@ -5895,6 +6139,9 @@
     }
 
     function connect() {
+      state.reconnectTimer = null;
+      if (!chatWanted() || !state.chatActive) return;
+      if (state.ws) return;
       var url = pickMirror(state.mirrors, state.mirrorIndex);
       if (!isWsUrl(url) && isWsUrl(opts.wsUrl)) url = opts.wsUrl;
       url = withVisitorParam(url, visitor);
@@ -5912,20 +6159,23 @@
           if (typeof opts.onOpen === "function") opts.onOpen(ws);
         };
         ws.onclose = function () {
+          if (state.ws !== ws) return;
+          state.ws = null;
           state.connected = false;
           if (state.extHandoff) {
             setConnUi("Extension chat", "handoff");
             return;
           }
+          if (!chatWanted() || !state.chatActive) {
+            setConnUi(chatIdleLabel(), "");
+            return;
+          }
           setConnUi("Reconnecting…", "");
           state.mirrorIndex += 1;
-          if (
-            !state.destroyed &&
-            !state.extHandoff &&
-            (state.mirrors.length || opts.wsUrl)
-          ) {
-            setTimeout(connect, 800);
-          } else if (!state.destroyed) {
+          if (state.mirrors.length || opts.wsUrl) {
+            if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
+            state.reconnectTimer = setTimeout(connect, 800);
+          } else {
             setConnUi("Offline", "no mirror");
           }
         };
@@ -6074,11 +6324,13 @@
       }
     });
     if (mode === "sidepanel") {
-      connect();
+      syncChatLifecycle();
     } else {
       wireExtPresence();
+      if (state.chatHidden) setConnUi(chatIdleLabel(), "");
       probeExtHandoff();
     }
+    wireFullscreen();
 
     /* Chat media never autoplays; when the user plays it, SI media yields. */
     el.addEventListener(
@@ -6384,6 +6636,9 @@
           tracked: state.tracked,
           aiOpen: state.aiOpen,
           connected: state.connected,
+          chatActive: state.chatActive,
+          chatHidden: state.chatHidden,
+          maximized: state.maximized,
           mode: mode,
           channel: opts.channel,
           layoutMode: state.layoutMode,
@@ -6465,6 +6720,7 @@
           saveChannelDraft(opts.channel);
         } catch (eSave) {}
         state.destroyed = true;
+        if (state._offFullscreen) state._offFullscreen();
         window.removeEventListener("storage", onAffirmStorage);
         window.removeEventListener("ct-affirm-change", onAffirmStorage);
         if (state.siCleanup) state.siCleanup();

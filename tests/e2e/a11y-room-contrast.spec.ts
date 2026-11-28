@@ -143,4 +143,31 @@ test.describe("room a11y contrast", () => {
       await expectRoomContrastOk(page, `${theme} drawer (Advanced expanded)`, ".menu-drawer");
     });
   }
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`full screen button contrast, focus ring, keyboard (${theme})`, async ({ page }) => {
+      await openRoom(page, theme);
+      const btn = page.locator('[data-role="si-fullscreen"]');
+      await expect(btn).toBeVisible();
+      await expect(btn).toHaveAttribute("aria-label", "Enter full screen");
+      await expect(btn).toHaveAttribute("aria-pressed", "false");
+      await expectRoomContrastOk(page, `${theme} full screen (off)`, '[data-role="si-rail-actions"]');
+      // Visible focus ring when keyboard-focused.
+      await btn.focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      const ring = await btn.evaluate((n) => {
+        const cs = getComputedStyle(n);
+        return { w: parseFloat(cs.outlineWidth), style: cs.outlineStyle };
+      });
+      expect(ring.style).not.toBe("none");
+      expect(ring.w).toBeGreaterThanOrEqual(2);
+      await page.keyboard.press("Enter");
+      await expect(btn).toHaveAttribute("aria-pressed", "true");
+      await expect(btn).toHaveAttribute("aria-label", "Exit full screen");
+      await expectRoomContrastOk(page, `${theme} full screen (on)`, ".room, .ct-room");
+      await page.keyboard.press("Space");
+      await expect(btn).toHaveAttribute("aria-pressed", "false");
+    });
+  }
 });

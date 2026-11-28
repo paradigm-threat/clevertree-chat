@@ -1170,7 +1170,8 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   gap:6px;
 }
 .room .si-ext-open,
-.room .si-share{
+.room .si-share,
+.room .si-fullscreen{
   flex:0 0 auto;
   display:inline-flex;
   align-items:center;
@@ -1190,12 +1191,18 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   background:var(--green2);
   color:var(--ink);
 }
-.room .si-share{
+.room .si-share,
+.room .si-fullscreen{
   width:36px;
   min-width:36px;
   padding:0;
   background:var(--white);
   color:var(--ink);
+}
+.room .si-fullscreen[aria-pressed="true"]{
+  color:var(--green);
+  border-color:var(--green);
+  background:var(--green2);
 }
 .room .si-share.is-copied{
   color:var(--green);
@@ -1210,12 +1217,15 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   outline:none;
 }
 .room .si-share:hover,
-.room .si-share:focus-visible{
+.room .si-share:focus-visible,
+.room .si-fullscreen:hover,
+.room .si-fullscreen:focus-visible{
   border-color:var(--green);
   outline:none;
 }
 .room .si-ext-open:focus-visible,
-.room .si-share:focus-visible{
+.room .si-share:focus-visible,
+.room .si-fullscreen:focus-visible{
   outline:3px solid #a57026;
   outline-offset:3px;
 }
@@ -1364,4 +1374,53 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .menu-switch:focus-visible,.room .menu-disclosure:focus-visible{outline:3px solid var(--green);outline-offset:2px}
 @media (prefers-reduced-motion: reduce){
   .room .menu-disclosure svg,.room .menu-switch .menu-switch-knob{transition:none}
+}
+
+/*
+ * Full screen / maximized room. JS adds .ct-room-maximized (always, even when
+ * the native Fullscreen API also succeeds) so WebViews and iOS get the same
+ * layout. The room fills the viewport; the document never scrolls. Only the
+ * chat .history log and the SI panes scroll inside it.
+ */
+html.ct-room-max-lock,
+body.ct-room-max-lock{
+  overflow:hidden!important;
+  overscroll-behavior:none;
+}
+.room.ct-room-maximized.ct-room-maximized,
+.ct-room-host.ct-room-maximized.ct-room-maximized,
+body.ct-room-page .room.ct-room-maximized.ct-room-maximized{
+  position:fixed!important;
+  inset:0!important;
+  width:100vw!important;
+  width:100dvw!important;
+  max-width:none!important;
+  min-height:0!important;
+  margin:0!important;
+  z-index:2147483000!important;
+  overflow:hidden!important;
+  transform:none;
+}
+/* Height defers to the inline soft-keyboard pin (.kb-open) when it is active. */
+.room.ct-room-maximized.ct-room-maximized:not(.kb-open){
+  height:100vh!important;
+  height:100dvh!important;
+  max-height:none!important;
+}
+.room:fullscreen{
+  width:100vw;
+  height:100vh;
+  height:100dvh;
+  max-height:none;
+  min-height:0;
+  overflow:hidden;
+}
+.room:-webkit-full-screen{
+  width:100vw;
+  height:100vh;
+  min-height:0;
+  overflow:hidden;
+}
+.room.ct-room-maximized .history{
+  overscroll-behavior:contain;
 }

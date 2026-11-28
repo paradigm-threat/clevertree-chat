@@ -130,4 +130,35 @@ test.describe("durable chat room", () => {
       expect(String(body.error || "")).toMatch(/scripted/i);
     }
   });
+
+  test("persisted hidden chat makes no chat calls; Show chat connects fresh", async ({ page }) => {
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem("clevertree.room.chatOpen.v1", "0");
+      } catch (_) {}
+    });
+    const sockets: string[] = [];
+    const chatApi: string[] = [];
+    page.on("websocket", (ws) => sockets.push(ws.url()));
+    page.on("request", (req) => {
+      if (/\/api\/chat/.test(req.url())) chatApi.push(req.method() + " " + req.url());
+    });
+    await page.goto("/chat");
+    const room = page.locator(".room, .ct-room").first();
+    await expect(room).toBeVisible({ timeout: 15_000 });
+    const toggle = room.locator('[data-role="ext-open"]');
+    await expect(toggle).toHaveAttribute("data-mode", "show");
+    await page.waitForTimeout(2_000);
+    expect(sockets, "no websocket while chat hidden").toEqual([]);
+    expect(chatApi, "no chat API calls while chat hidden").toEqual([]);
+
+    await toggle.click();
+    await expect.poll(() => sockets.length, { timeout: 15_000 }).toBeGreaterThan(0);
+    await expect(toggle).toHaveAttribute("data-mode", "hide");
+    const n = sockets.length;
+
+    await toggle.click();
+    await page.waitForTimeout(2_000);
+    expect(sockets.length, "no reconnect after hide").toBe(n);
+  });
 });
