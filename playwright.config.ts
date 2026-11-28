@@ -35,6 +35,8 @@ export default defineConfig({
       CLEVERTREE_COMMENTS_PATH: commentsDir,
       CLEVERTREE_IRC_ENABLE: "0",
       CLEVERTREE_SEED_FIXTURES: "1",
+      // E2E exercises the engine path; production room default is queue-only.
+      CLEVERTREE_ROOM_QUEUE_ONLY: "0",
       // Prefer system git for local E2E (Intake image uses dulwich via CLEVERTREE_GIT_FALLBACK=1)
       CLEVERTREE_GIT_FALLBACK: "0",
     },

@@ -887,7 +887,7 @@ class IdentityVoteTests(DebateCase):
     def test_a_chosen_name_stays_and_a_generated_name_can_change(self):
         user = new_uuid()
         self.debate.submit(user, page="demo", topic="flock-cameras", body=SURVEILLANCE)
-        self.debate.set_name(user, "Rowan Hale")
+        self.debate.set_name(user, "Rowan Hale")  # folds to Rowan-Hale
         self.debate.edit(
             user,
             page="demo",
@@ -898,7 +898,7 @@ class IdentityVoteTests(DebateCase):
         )
         self.debate.drain()
         index = json.loads(self.debate.repo.read("users/index.json"))
-        self.assertEqual(index["by_uuid"][user]["name"], "Rowan Hale")
+        self.assertEqual(index["by_uuid"][user]["name"], "Rowan-Hale")
         self.assertEqual(index["by_uuid"][user]["name_source"], "chosen")
         self.assertEqual(index["by_uuid"][user]["id"], 1)
 

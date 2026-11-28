@@ -190,7 +190,7 @@ class TryFlowTests(unittest.TestCase):
     def test_a_chosen_name_is_shown_and_votes_do_not_rename_keys(self):
         self.service.submit(self.visitor, "flock-cameras", SURVEILLANCE, name="Ada North")
         self.service.drain("flock-cameras", self.visitor)
-        self.assertEqual(self.comments()[0]["author"], "Ada North")
+        self.assertEqual(self.comments()[0]["author"], "Ada-North")
         keys = self.keys()
         view = self.service.vote(self.visitor, topic="flock-cameras", level="topic")
         self.assertEqual(view["sections"]["invasion-of-privacy"]["topic_tally"], 1)

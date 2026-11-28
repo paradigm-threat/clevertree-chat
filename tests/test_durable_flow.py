@@ -35,6 +35,8 @@ class DurableSubmitDrainTests(unittest.TestCase):
                 "CLEVERTREE_LIVE_ROOT": self._live.name,
                 "CLEVERTREE_SEED_FIXTURES": "0",
                 "CLEVERTREE_IRC_ENABLE": "0",
+                # Engine path: room default is queue-only (batch files SoT).
+                "CLEVERTREE_ROOM_QUEUE_ONLY": "0",
             },
             clear=False,
         )
@@ -275,6 +277,7 @@ class HttpApiE2ETests(unittest.TestCase):
                 "CLEVERTREE_COMMENTS_PATH": cls._tmp.name,
                 "CLEVERTREE_SEED_FIXTURES": "1",
                 "CLEVERTREE_IRC_ENABLE": "0",
+                "CLEVERTREE_ROOM_QUEUE_ONLY": "0",
             },
             clear=False,
         )

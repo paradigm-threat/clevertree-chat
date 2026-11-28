@@ -207,19 +207,29 @@ test.describe("room composer chrome", () => {
           parseFloat(cs.paddingBottom);
         const fabR = fab.getBoundingClientRect();
         const tabsR = tabs.getBoundingClientRect();
+        const headEl = document.querySelector(
+          '[data-role="si-head"]'
+        ) as HTMLElement | null;
+        const headR = (headEl || si).getBoundingClientRect();
         const bodyW = body.clientWidth;
         return {
           contentH,
           si: si.getBoundingClientRect().height,
-          chat: chat.getBoundingClientRect().height,
+          /* Log + composer share the chat stack; the stack is the full-height column. */
+          chat: (
+            (chat.closest('[data-role="chat-stack"]') as HTMLElement | null) || chat
+          ).getBoundingClientRect().height,
           composer: composer.getBoundingClientRect().height,
           siW: si.getBoundingClientRect().width,
           coW: composer.getBoundingClientRect().width,
           bodyW,
           siCollapsed: si.classList.contains("si-collapsed"),
           composerCollapsed: composer.classList.contains("composer-collapsed"),
-          fabLeftOfTabs: fabR.left < tabsR.left,
-          fabRightOfTabs: fabR.right > tabsR.right,
+          /* Outer corner: FAB hugs the rail head edge on its side (tabs may be hidden). */
+          fabLeftOfTabs:
+            fabR.left - headR.left < headR.right - fabR.right,
+          fabRightOfTabs:
+            headR.right - fabR.right < fabR.left - headR.left,
           hasChannelSwitch: !!channelSwitch,
           gutterVisible: !!(gSi && !gSi.hidden),
           orient: o,
@@ -230,22 +240,27 @@ test.describe("room composer chrome", () => {
     for (const orient of ["left", "right"] as const) {
       const m = await measure(orient);
       expect(m, orient).toBeTruthy();
-      expect(m!.siCollapsed).toBe(true);
+      /* Landscape/desktop: SI column stays open (resizable); never collapses. */
+      expect(m!.siCollapsed).toBe(false);
       /* Landscape/desktop: composer stays expanded after history blur. */
       expect(m!.composerCollapsed).toBe(false);
       expect(m!.gutterVisible).toBe(true);
       expect(m!.hasChannelSwitch).toBe(true);
-      for (const key of ["si", "chat", "composer"] as const) {
+      /* Full-height columns: SI and the chat stack (composer sits inside the stack). */
+      for (const key of ["si", "chat"] as const) {
         expect(
           Math.abs(m![key] - m!.contentH),
           `${orient} ${key} ${m![key]} vs content ${m!.contentH}`
         ).toBeLessThanOrEqual(2);
       }
-      /* Desktop panels default near one-third width. */
-      expect(m!.siW / m!.bodyW).toBeGreaterThan(0.22);
-      expect(m!.siW / m!.bodyW).toBeLessThan(0.42);
+      expect(m!.composer, `${orient} composer fits in chat stack`).toBeLessThan(
+        m!.chat
+      );
+      /* Row chrome: SI defaults to ~60% (max 72%); chat stack takes the rest. */
+      expect(m!.siW / m!.bodyW).toBeGreaterThan(0.5);
+      expect(m!.siW / m!.bodyW).toBeLessThan(0.72);
       expect(m!.coW / m!.bodyW).toBeGreaterThan(0.22);
-      expect(m!.coW / m!.bodyW).toBeLessThan(0.42);
+      expect(m!.coW / m!.bodyW).toBeLessThan(0.5);
       if (orient === "left") {
         expect(m!.fabLeftOfTabs, "left: FAB outer/left of tabs").toBe(true);
       } else {
@@ -493,12 +508,9 @@ test.describe("room composer chrome", () => {
       .toBe(true);
     await expect(composer).toHaveClass(/composer-expanded/);
 
+    /* Landscape keeps the SI column open after history interaction. */
     await history.click({ position: { x: 24, y: 40 } });
-    await expect
-      .poll(async () =>
-        si.evaluate((el) => el.classList.contains("si-collapsed"))
-      )
-      .toBe(true);
+    await expect(si).toHaveClass(/si-expanded/);
 
     const tBox = await siHead.boundingBox();
     expect(tBox).toBeTruthy();
@@ -519,11 +531,48 @@ test.describe("room composer chrome", () => {
     await expect
       .poll(async () => (await composerExpanded(page)).expanded)
       .toBe(true);
-    await expect
-      .poll(async () =>
-        si.evaluate((el) => el.classList.contains("si-collapsed"))
-      )
-      .toBe(true);
+    await expect(si).toHaveClass(/si-expanded/);
   });
+  for (const [label, size] of [
+    ["landscape row", { width: 1100, height: 640 }],
+    ["portrait stack", { width: 390, height: 720 }],
+  ] as const) {
+    test(`hide chat toggle (${label}): SI fills space, chat returns`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto(liveUrl());
+      const room = page.locator(".room, .ct-room").first();
+      await expect(room).toBeVisible({ timeout: 15_000 });
+      const btn = page.locator('[data-role="ext-open"]');
+      const stack = page.locator('[data-role="chat-stack"]');
+      const si = page.locator('[data-role="si"]');
+
+      /* Always visible; starts as Hide chat when the extension is absent. */
+      await expect(btn).toBeVisible();
+      await expect(btn).toHaveText("Hide chat");
+      await expect(btn).toHaveAttribute("aria-expanded", "true");
+      const before = await si.boundingBox();
+      expect(before).toBeTruthy();
+
+      await btn.click();
+      await expect(room).toHaveAttribute("data-chat", "hidden");
+      await expect(btn).toHaveText("Show chat");
+      await expect(btn).toHaveAttribute("aria-expanded", "false");
+      await expect(btn).toBeVisible();
+      await expect(stack).toBeHidden();
+      const hidden = await si.boundingBox();
+      expect(hidden).toBeTruthy();
+      expect(hidden!.width * hidden!.height).toBeGreaterThan(
+        before!.width * before!.height
+      );
+
+      await btn.click();
+      await expect(room).toHaveAttribute("data-chat", "shown");
+      await expect(btn).toHaveText("Hide chat");
+      await expect(stack).toBeVisible();
+    });
+  }
 });
 

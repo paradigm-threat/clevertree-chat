@@ -20,8 +20,9 @@ test.describe("live embed shell", () => {
       `&api=${encodeURIComponent(api)}&title=${encodeURIComponent("Clevertree")}`;
     await page.goto(url);
     await expect(page.locator("#root")).toBeVisible({ timeout: 10_000 });
-    // Room component mounts under #root (IRC chrome / composer).
-    await expect(page.locator("#root").locator("textarea, input, [contenteditable]").first()).toBeVisible({
+    // Room component mounts under #root; the composer draft is the visible input
+    // (the menu drawer's nick field is hidden until the menu opens).
+    await expect(page.locator('#root [data-role="draft"]')).toBeVisible({
       timeout: 15_000,
     });
   });

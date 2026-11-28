@@ -53,6 +53,7 @@ class ResolveDoesNotCreateSoT(unittest.TestCase):
                 "CLEVERTREE_AUTH_PATH": str(self.auth),
                 "CLEVERTREE_SEED_FIXTURES": "0",
                 "CLEVERTREE_COMMENTS_SYNC": "0",
+                "CLEVERTREE_ROOM_QUEUE_ONLY": "0",
             },
             clear=False,
         )
