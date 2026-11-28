@@ -1,6 +1,4 @@
 import json
-import os
-import subprocess
 import sys
 import tempfile
 import uuid
@@ -252,30 +250,15 @@ class UrlTests(unittest.TestCase):
 
 
 class HardwareTests(unittest.TestCase):
-    def test_spot_scripts_refuse_decommissioned(self):
-        """Spot scripts always refuse — Linode pub1 replaced Rackspace Spot for chat."""
-        wake = ROOT / "infra" / "spot-wake-comments.sh"
-        stop = ROOT / "infra" / "spot-decommission-comments.sh"
-        env = {k: v for k, v in os.environ.items() if k not in {
-            "CLEVERTREE_SPOT_WAKE", "RACKSPACE_SPOT_TOKEN", "CLEVERTREE_SPOT_TOKEN",
-        }}
-        wake_run = subprocess.run(
-            ["bash", str(wake)], check=False, capture_output=True, text=True, env=env
-        )
-        stop_run = subprocess.run(
-            ["bash", str(stop)], check=False, capture_output=True, text=True, env=env
-        )
-        self.assertEqual(wake_run.returncode, 1)
-        self.assertEqual(stop_run.returncode, 1)
-        self.assertIn("Spot decommissioned", wake_run.stderr)
-        self.assertIn("Spot decommissioned", stop_run.stderr)
-        env_wake = dict(env)
-        env_wake["CLEVERTREE_SPOT_WAKE"] = "1"
-        gated = subprocess.run(
-            ["bash", str(wake)], check=False, capture_output=True, text=True, env=env_wake
-        )
-        self.assertEqual(gated.returncode, 1)
-        self.assertIn("Spot decommissioned", gated.stderr)
+    def test_retired_k8s_and_wake_scripts_removed(self):
+        """Legacy cloudspace wake scripts and manifests stay deleted (Linode pub1 only)."""
+        for rel in (
+            ("infra", "spot-wake-comments.sh"),
+            ("infra", "spot-decommission-comments.sh"),
+            ("infra", "k8s", "chat-host.yaml"),
+            ("infra", "k8s", "chat-caddy-patch.yaml"),
+        ):
+            self.assertFalse(ROOT.joinpath(*rel).exists(), str(rel))
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@
 > **Queue every claim as soon as it appears; permanent filing only after batch accepts — cite the live web; don’t invent standing exceptions.**
 
 Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).  
-**Batch phases:** [`docs/batch-phases.md`](docs/batch-phases.md) · Relay SoT [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) — same SI procedure as MyProblem/QuizGate (drain → providers → commit queue → merge); Phase 1 Cursor / Phase 2 CPU + Groq/Bedrock/peers. No Spot GPU SI — [`../../myproblem/docs/providers-ai.md`](../../myproblem/docs/providers-ai.md).
+**Batch phases:** [`docs/batch-phases.md`](docs/batch-phases.md) · Relay SoT [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) — same SI procedure as MyProblem/QuizGate (drain → providers → commit queue → merge); Phase 1 Cursor / Phase 2 CPU + Groq/Bedrock/peers ([`../../myproblem/docs/providers-ai.md`](../../myproblem/docs/providers-ai.md)).
 
 ## Where things live
 
@@ -32,7 +32,7 @@ Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).
 | Header chat launcher | [`fronts/room/chat-launcher.js`](fronts/room/chat-launcher.js) — corner button; prefers extension side panel |
 | Design kit | [`design/clevertree-chat-kit/`](design/clevertree-chat-kit/) — shared IRC+SI room; theme packs in `tokens/` + [`fronts/room/themes/`](fronts/room/themes/) |
 
-Deploy chat host: `bash infra/deploy-chat-host.sh` (SSH to Linode `pub1.relaygateway.net`; see `infra/linode/`). Rackspace Spot kubeconfig abandoned.
+Deploy chat host: `bash infra/deploy-chat-host.sh` (SSH to Linode `pub1.relaygateway.net`; see `infra/linode/`).
 
 IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`pub1`); PT → `#pt`; public catch-all `#web`; craft collections per-collection; context tags [`docs/context-tags.md`](docs/context-tags.md).  
 **Planned:** external IRC peers (Georgia/Israel first, MyProblem-oriented helper bot, `!` / help-phrase triggers only) — [`docs/external-irc-peers.md`](docs/external-irc-peers.md).
@@ -45,8 +45,8 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 - **Channel media AI**: `[[mp:media]]` / inbox URLs audio/video auto-queue on host; audio-first Whisper; video → frame VL (Groq) + stripped-audio Whisper, ASR-only fallback (soft RPM/RPD; never drop)
 - **Debate board** = shared IRC room + SI panel (extension / dock); legacy standalone board widget retired
 - **Craft SI boards** (e.g. `#ga-savannah-cat-rescue`): per-channel `si_markdown_path` on myproblem.app (`hooks/client/si/…/panel.md` + tickets carousel JSON); board markdown under the collection; open float / closed sink / prune on successive batch passes
-- Fetch (`CLEVERTREE_FETCH=1`), associations, spam-state hooks; Spot wake gated off (`CLEVERTREE_SPOT_WAKE=0`)
-- **Mesh**: catalog `clevertree-chat-comments` → iad1; GitLab forge mirror; peers hkg1/ord1 notify OK; `CLEVERTREE_PUBLISH_REMOTES`
+- Fetch (`CLEVERTREE_FETCH=1`), associations, spam-state hooks
+- **Mesh**: catalog `clevertree-chat-comments` → `pub1`; GitLab forge mirror; peers `mesh1`/`mesh2` notify OK; `CLEVERTREE_PUBLISH_REMOTES`
 - Extension zip at `/extension` (works on any site → `#web` + `[[d:domain]]`); Chrome Web Store listing optional ([`docs/chrome-web-store.md`](docs/chrome-web-store.md))
 
 ## Near-future goals (priority)
@@ -55,7 +55,7 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 2. **Align job schema** with MyProblem/QuizGate shared batch queue ([`docs/batch-phases.md`](docs/batch-phases.md)).
 3. **External IRC peers** — MyProblem-oriented helper bot on outside nets (Georgia/Israel first); `!` / help-phrase triggers only — [`docs/external-irc-peers.md`](docs/external-irc-peers.md).
 4. **Chrome Web Store** — human dashboard upload + review.
-5. **Providers** — Groq/Bedrock/peers for gray-zone spam + curation; keep `CLEVERTREE_SPOT_WAKE=0` (GPU wake abandoned).
+5. **Providers** — Groq/Bedrock/peers for gray-zone spam + curation (metered providers only; no GPU wake).
 6. **History `.relay.yaml` inject** — only if fleet ever needs a full history rewrite for hook compliance (tip already has policy).
 
 ## Locked product rules (don’t undo)

@@ -209,7 +209,7 @@ class DurableSubmitDrainTests(unittest.TestCase):
 
 
 class GaugeSoftFailTests(unittest.TestCase):
-    def test_missing_scripts_do_not_raise(self):
+    def test_measure_batch_records_provider_mode_without_cloud_call(self):
         class FakeDebate:
             class repo:
                 @staticmethod
@@ -220,13 +220,12 @@ class GaugeSoftFailTests(unittest.TestCase):
             def _read_json(*_a, **_k):
                 return {"samples": []}
 
-        missing = Path("/tmp/clevertree-no-such-spot-wake.sh")
-        with mock.patch("clevertree_chat.gauge.WAKE", missing), mock.patch(
-            "clevertree_chat.gauge.STOP", missing
-        ):
-            note = measure_batch(FakeDebate())
+        note = measure_batch(FakeDebate())
         self.assertFalse(note["cloud_api_called"])
-        self.assertIn("missing", note["wake"])
+        self.assertFalse(note["booted"])
+        self.assertFalse(note["wake_requested"])
+        self.assertEqual(note["mode"], "providers-on-linode-pub1")
+        self.assertIn("Linode pub1", note["wake"])
 
 
 class IrcBridgeUnitTests(unittest.TestCase):

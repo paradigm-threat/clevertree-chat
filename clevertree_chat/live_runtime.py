@@ -158,7 +158,7 @@ def _persist() -> None:
 
 
 def _publish_mesh() -> None:
-    """Best-effort push of the comments tip to catalog remotes (iad1 / forge)."""
+    """Best-effort push of the comments tip to catalog remotes (pub1 / forge)."""
     raw = os.environ.get("CLEVERTREE_PUBLISH_REMOTES", "").strip()
     if not raw or _service is None:
         return

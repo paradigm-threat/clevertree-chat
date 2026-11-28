@@ -2,7 +2,7 @@
 
 Realtime updates flow through **Linode Ergo IRC** (`pub1.relaygateway.net`; `mesh1` / `mesh2` proxy the same network). The Cleverchat host runs a thin bridge that mirrors IRC into the debate board (IRC room + SI panel) and fans events to WebSocket clients. Permanent SoT filing (when enabled) is batch / AI consolidation — channel logs are temporary.
 
-**Verified 2026-11-26:** `flashback-ergo` + `flashback-chat-edge` + irc-agent active on **pub1**; mesh1/mesh2 edge-only (`flashback-irc-proxy@6667` + agent); park `/chat/api/health` OK on Flashback + PT. Spot private-queue intake is gone — public mesh is IRC-only; private queues are premium.
+**Verified 2026-11-26:** `flashback-ergo` + `flashback-chat-edge` + irc-agent active on **pub1**; mesh1/mesh2 edge-only (`flashback-irc-proxy@6667` + agent); park `/chat/api/health` OK on Flashback + PT. Public mesh is IRC-only; private queues are premium.
 
 | | |
 |--|--|
@@ -14,7 +14,7 @@ Realtime updates flow through **Linode Ergo IRC** (`pub1.relaygateway.net`; `mes
 
 ## Debate board (IRC + SI)
 
-The product surface is a **shared room**: rich IRC history/composer plus a toggleable **SI panel** (batch-curated workspace). Batch SI uses **Groq / Bedrock / peers only** — no GPU batch servers / Spot wake.
+The product surface is a **shared room**: rich IRC history/composer plus a toggleable **SI panel** (batch-curated workspace). Batch SI uses **Groq / Bedrock / peers only** — no GPU batch servers.
 
 One **Clevertree Chat** browser extension works on **all websites**. Default panel = IRC + SI toggle only. **Networker** (Gather / Track / Refresh) is **off by default** and configured only on the extension Options page.
 

@@ -11,7 +11,7 @@ from unittest import mock
 
 from clevertree_chat.batch_hooks import after_drain, _collect_questions
 from clevertree_chat.fetch import fetch_url, probe_egress
-from clevertree_chat.gauge import measure_batch, spot_wake_enabled
+from clevertree_chat.gauge import measure_batch
 
 
 class _FakeRepo:
@@ -127,19 +127,15 @@ class FetchUnitTests(unittest.TestCase):
 
 
 class GaugeWakeGateTests(unittest.TestCase):
-    def test_wake_env_off_by_default(self):
-        with mock.patch.dict(os.environ, {"CLEVERTREE_SPOT_WAKE": ""}, clear=False):
-            self.assertFalse(spot_wake_enabled())
-
-    def test_measure_records_wake_requested(self):
-        """Spot is decommissioned: env may request wake, but scripts refuse — no API call."""
+    def test_measure_never_calls_cloud_wake(self):
+        """Batch SI runs via metered providers on Linode pub1 without GPU wake."""
         with tempfile.TemporaryDirectory() as tmp:
             debate = _FakeDebate(Path(tmp))
-            with mock.patch.dict(os.environ, {"CLEVERTREE_SPOT_WAKE": "1"}, clear=False):
-                note = measure_batch(debate)
-            self.assertTrue(note["wake_requested"])
+            note = measure_batch(debate)
+            self.assertFalse(note["wake_requested"])
+            self.assertFalse(note["booted"])
             self.assertFalse(note["cloud_api_called"])
-            self.assertIn("Spot decommissioned", note["wake"])
+            self.assertIn("Linode pub1", note["wake"])
 
 
 if __name__ == "__main__":

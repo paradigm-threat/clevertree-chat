@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Deploy Clevertree realtime AI host onto Linode pub1 (systemd + Caddy).
 #
-# Rackspace Spot / kubectl is abandoned. There is no LKE kubeconfig for Intake —
-# chat-host runs on the Linode VM fleet (pub1.relaygateway.net).
+# Chat-host runs on the Linode VM fleet (pub1.relaygateway.net).
 #
 # Env overrides:
 #   CLEVERTREE_CHAT_SSH       default root@pub1.relaygateway.net
@@ -56,8 +55,6 @@ cp "$ROOT/fixtures/pt-topics.json" "$STAGE/fixtures/" 2>/dev/null || true
 cp "$ROOT/schemas/chat-topics.v1.json" "$STAGE/" 2>/dev/null || true
 cp "$ROOT/fixtures/pt-review/"*.json "$STAGE/fixtures/pt-review/"
 cp "$ROOT/styles.css" "$ROOT/icon-128x128.png" "$ROOT/favicon.ico" "$ROOT/requirements.txt" "$STAGE/"
-# Historical Spot scripts stay in tree for reference; not used by product.
-cp "$ROOT/infra/spot-wake-comments.sh" "$ROOT/infra/spot-decommission-comments.sh" "$STAGE/infra/" 2>/dev/null || true
 cp "$ROOT/infra/linode/"* "$STAGE/infra/linode/"
 
 TGZ="/tmp/clevertree-chat-host.tgz"
@@ -215,4 +212,4 @@ echo "Local smoke OK: http://127.0.0.1:8790/chat"
 REMOTE2
 
 echo "Smoke: https://api.clevertree.chat/chat  (after DNS → pub1)"
-echo "Host: $HOST  root: $REMOTE_ROOT  (no Rackspace kubeconfig)"
+echo "Host: $HOST  root: $REMOTE_ROOT"

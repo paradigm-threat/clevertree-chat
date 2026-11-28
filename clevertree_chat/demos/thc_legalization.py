@@ -1,7 +1,7 @@
 """Scripted thc-legalization demo: Maya and Jordan, post-driven filing.
 
 Medical and adult-use appear in the posts. Keys open only when a post forces them.
-No git. No Spot.
+No git. No GPU wake.
 """
 
 from __future__ import annotations

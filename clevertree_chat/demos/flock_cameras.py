@@ -1,6 +1,6 @@
 """Scripted flock-cameras demo: Maya and Jordan, optimal SI filing.
 
-No git. No Spot. Keys stay short and distinct. Posts dictate the keys.
+No git. No GPU wake. Keys stay short and distinct. Posts dictate the keys.
 """
 
 from __future__ import annotations

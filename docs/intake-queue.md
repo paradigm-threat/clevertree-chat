@@ -1,12 +1,12 @@
 # Intake queue (queue-before-SoT)
 
-**Production default (2026-11-26+):** **public IRC** on Linode **`pub1`** (Ergo + chat-edge + Cleverchat bridge). See [`irc-backbone.md`](irc-backbone.md). The Rackspace Spot **`myproblem-intake`** private PVC queue host is **decommissioned** — do not redeploy Spot for this path. **Private / capability-gated queues are a premium feature**, not the public mesh.
+**Production default (2026-11-26+):** **public IRC** on Linode **`pub1`** (Ergo + chat-edge + Cleverchat bridge). See [`irc-backbone.md`](irc-backbone.md). *(Historical note: prior Kubernetes/cloudspace private-queue intake was retired 2026-11-26.)* **Private / capability-gated queues are a premium feature**, not the public mesh.
 
 Historical design below (queue-before-SoT) remains useful for premium/private batch SI; it is **not** what public park chat depends on.
 
 Canonical product policy for premium/private filing: **IRC and web comments may be queued; only the batch SI permanently stores accepted posts in the comments SoT.** The live lightweight AI gathers queued bodies and recommended categorization. Spam and inappropriate posts that fail batch intake never enter git.
 
-**Phases:** [`batch-phases.md`](batch-phases.md) · Relay SoT [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md). Phase 1 batch agent = **Cursor**; Phase 2 Spot GPU/CPU wake is **retired** with Spot intake.
+**Phases:** [`batch-phases.md`](batch-phases.md) · Relay SoT [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md). Phase 1 batch agent = **Cursor**; Phase 2 runs metered providers on Linode `pub1`.
 
 Related: [`infra.md`](infra.md) · [`chat-host.md`](chat-host.md) · [`irc-backbone.md`](irc-backbone.md) · [`spam.md`](spam.md) · [`AGENTS.md`](../AGENTS.md).
 
@@ -109,7 +109,7 @@ Queue path: `var/clevertree-live/queue/channel_asr/`. Drain (`action=drain_chann
 ## Non-goals (this policy doc)
 
 - Does not require GPU; heuristic drain may act as the batch processor until provider-backed Phase 2 automation exists — same sole-writer rule.
-- Does not put the queue on iad1/GitHub.
+- Does not put the queue in git/GitHub.
 - Chrome Web Store / marketing copy stay high-level (“organized by batch SI”).
 
 ## Room = queue; Bunny = uncurated inbox (shipped)

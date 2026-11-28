@@ -2,8 +2,6 @@
 
 Intake / chat-host runs on **Linode pub1** (`pub1.relaygateway.net`, `172.234.148.70`, `us-iad`) as systemd + Caddy.
 
-There is **no LKE kubeconfig**. Rackspace Spot `~/.kube/myproblem-intake.yaml` is abandoned — do not refresh Spot OIDC.
-
 ## Deploy
 
 ```bash

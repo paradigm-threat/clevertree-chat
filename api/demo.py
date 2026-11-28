@@ -1,6 +1,6 @@
 """Vercel fake debate API for guided demos (flock-cameras, thc-legalization).
 
-In-memory only. No GitHub, no Spot, no real drain. One board per topic per process.
+In-memory only. No GitHub, no GPU cloud, no real drain. One board per topic per process.
 """
 
 from __future__ import annotations

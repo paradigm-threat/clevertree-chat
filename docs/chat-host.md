@@ -26,9 +26,8 @@ The always-on **realtime AI server** runs on the chat host: lightweight preview/
 | `CLEVERTREE_COMMENTS_PATH` | Comments checkout (created if missing) |
 | `CLEVERTREE_AUTH_PATH` | Auth tree (default under `var/clevertree-live/auth`) |
 | `CLEVERTREE_GITHUB_TOKEN` + `CLEVERTREE_COMMENTS_SYNC=1` | Pull/push via GitHub API (optional) |
-| `CLEVERTREE_PUBLISH_REMOTES` | Space/comma-separated remotes for post-drain `git push` of `comments` (e.g. `git://iad1.relaygateway.net:9418/clevertree-chat-comments.git`) |
+| `CLEVERTREE_PUBLISH_REMOTES` | Space/comma-separated remotes for post-drain `git push` of `comments` (e.g. `git://pub1.relaygateway.net:9418/clevertree-chat-comments.git`) |
 | `CLEVERTREE_FETCH=1` | Fetch suggested-counter URLs during batch hooks |
-| `CLEVERTREE_SPOT_WAKE` | **Abandoned** — leave `0`; do not wake Spot GPU for comments SI |
 | `CLEVERTREE_SEED_FIXTURES=0` | Skip fixture seed (Intake full SoT) |
 | `CLEVERTREE_USE_SIBLING=1` | Dev: use `../clevertree-chat-comments` |
 | `CLEVERTREE_GIT_FALLBACK=1` | Force dulwich when `git` is absent |
@@ -85,7 +84,7 @@ bash infra/deploy-chat-host.sh
 #           CLEVERTREE_CHAT_SSH_KEY=~/.ssh/id_ed25519_relay_gateway
 ```
 
-Packs the library, rsyncs onto Linode **pub1** (`/opt/clevertree-chat`), installs a venv + systemd unit, and reloads Caddy for `api.clevertree.chat` / `intake.myproblem.app` chat paths. Durable SoT lives under `/opt/clevertree-chat/var/clevertree-live/` (host disk — not Rackspace PVC). Channel ASR: set `GROQ_API_KEY` or `CLEVERTREE_ASR_DRY_RUN=1` in `/opt/clevertree-chat/chat-host.env`. Media uploads: set `BUNNY_STORAGE_API_KEY` (zone password for `myproblem-stills`).
+Packs the library, rsyncs onto Linode **pub1** (`/opt/clevertree-chat`), installs a venv + systemd unit, and reloads Caddy for `api.clevertree.chat` / `intake.myproblem.app` chat paths. Durable SoT lives under `/opt/clevertree-chat/var/clevertree-live/` on the Linode host disk. Channel ASR: set `GROQ_API_KEY` or `CLEVERTREE_ASR_DRY_RUN=1` in `/opt/clevertree-chat/chat-host.env`. Media uploads: set `BUNNY_STORAGE_API_KEY` (zone password for `myproblem-stills`).
 
 ### Media upload
 
@@ -96,8 +95,6 @@ Packs the library, rsyncs onto Linode **pub1** (`/opt/clevertree-chat`), install
 - Vision: default `qwen/qwen3.8-27b`. Prefers CDN URL over base64 (header peek only); images under 32×32px auto-clear (Groq VL minimum). Soft RPM/RPD + global cooldown after 429; jobs get `not_before` so drains skip them until Groq says retry. Staging-only: `CLEVERTREE_MEDIA_REVIEW_DRY_RUN=1`.
 - Host tick spaces drains (ASR ~10s×2, vision ~16s×1, investigate ~14s×1) to stay under Free-tier ITPM/RPM.
 - WS `hello.media_reviews` hydrates cover state; `media.review` updates live clients. `action=quota_status` reports investigate / ASR / vision soft budgets.
-
-There is **no LKE kubeconfig** for Intake; Rackspace Spot `~/.kube/myproblem-intake.yaml` is abandoned.
 
 ## Local
 

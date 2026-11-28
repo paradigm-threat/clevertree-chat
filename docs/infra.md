@@ -2,15 +2,15 @@
 
 The front of the product is the **live gatherer**. While someone writes, it may show a suggested existing category. Submit **enqueues** the body (plus recommendations) on an ephemeral PVC queue — it does not permanently file into the comments SoT. The author does not wait on the batch, and the live path does not boot heavy AI. Policy: [`intake-queue.md`](intake-queue.md) · phases: [`batch-phases.md`](batch-phases.md). Phase 1: **Cursor** drains the shared queue and is the SoT writer; Phase 2: **CPU + API providers** (Groq / Bedrock / peers).
 
-**Chat host (realtime AI server):** containable UI, `/api/chat`, WebSocket fan-out, and batch drain on Linode **pub1** (`scripts/chat_host.py`, see [`chat-host.md`](chat-host.md)). Deploy: `bash infra/deploy-chat-host.sh` (systemd + Caddy; see [`infra/linode/`](../infra/linode/)). Optional **IRC bridge** — [`irc-backbone.md`](irc-backbone.md). Public hostname **`https://api.clevertree.chat`** (DNS A → pub1). Rackspace Spot / kubectl Intake path is abandoned.
+**Chat host (realtime AI server):** containable UI, `/api/chat`, WebSocket fan-out, and batch drain on Linode **pub1** (`scripts/chat_host.py`, see [`chat-host.md`](chat-host.md)). Deploy: `bash infra/deploy-chat-host.sh` (systemd + Caddy; see [`infra/linode/`](../infra/linode/)). Optional **IRC bridge** — [`irc-backbone.md`](irc-backbone.md). Public hostname **`https://api.clevertree.chat`** (DNS A → pub1).
 
-The back is the **batch deep SI** — sole writer of permanent debate content under `pages/…` on the comments branch. It consumes the intake queue (and any dirty job markers), files accepted posts, drops rejects so spam never lands in git, then runs associations / fetch / spam-court on filed content. Heavy think uses **metered providers** with rules + KB/context — **no Spot GPU wake** ([MyProblem `providers-ai.md`](../../myproblem/docs/providers-ai.md)).
+The back is the **batch deep SI** — sole writer of permanent debate content under `pages/…` on the comments branch. It consumes the intake queue (and any dirty job markers), files accepted posts, drops rejects so spam never lands in git, then runs associations / fetch / spam-court on filed content. Heavy think uses **metered providers** with rules + KB/context ([MyProblem `providers-ai.md`](../../myproblem/docs/providers-ai.md)).
 
 Cleverchat is an independent product repo. Other apps (including MyProblem) may mount it; they depend on Cleverchat, not the reverse. The debate is never written into the host page repo. `page.json` can pin a canonical URL or a content commit and flag the thesis stale. Nothing is written back to the host.
 
-## Spot GPU wake — abandoned
+## Batch SI execution
 
-Historical scripts `infra/spot-wake-comments.sh` / `infra/spot-decommission-comments.sh` targeted SJC A30. **Do not use for product.** Leave `CLEVERTREE_SPOT_WAKE=0`. **Batch SI = Groq / Bedrock / peers only** (Phase 1 Cursor drain; Phase 2 automated provider drain). No GPU batch servers. Log and publicize `$/request` when provider calls land.
+**Batch SI = Groq / Bedrock / peers only** (Phase 1 Cursor drain; Phase 2 automated provider drain). No GPU batch servers. Log and publicize `$/request` when provider calls land.
 
 Curator commits use the service id `clevertree-chat-ai`. A person's name is never the author of a rewritten room. Each batch commit can be published to every local remote that serves the comments branch. The index and the files it points at are part of that commit.
 
@@ -38,4 +38,4 @@ Sampled 2026-11-15: `example.com`, `api.github.com`, RFC editor, httpbin, Wikipe
 
 ## Mesh persistence
 
-Catalog repo `clevertree-chat-comments` (`publish_branch: comments`, forge GitLab `clevertree/clevertree-chat-comments`). Host env `CLEVERTREE_PUBLISH_REMOTES=git://iad1.relaygateway.net:9418/clevertree-chat-comments.git` pushes the comments tip after persist. Peers (hkg1/ord1) accept peer-notify when authorized from catalog.
+Catalog repo `clevertree-chat-comments` (`publish_branch: comments`, forge GitLab `clevertree/clevertree-chat-comments`). Host env `CLEVERTREE_PUBLISH_REMOTES=git://pub1.relaygateway.net:9418/clevertree-chat-comments.git` pushes the comments tip after persist. Peers (`mesh1`/`mesh2`) accept peer-notify when authorized from catalog.
