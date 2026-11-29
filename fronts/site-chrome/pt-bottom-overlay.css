@@ -16,7 +16,13 @@ pt-bottom-overlay {
     left: auto;
     right: 2rem;
     bottom: 2rem;
-    max-width: 28rem;
+    /* Shrink-wrap the dock; expand only when seek/settings need room. */
+    width: fit-content;
+    max-width: min(28rem, calc(100vw - 2rem));
+  }
+
+  pt-bottom-overlay:has(.pt-bo-seek:not([hidden])),
+  pt-bottom-overlay:has(.pt-bo-settings-panel:not([hidden])) {
     width: min(28rem, calc(100vw - 2rem));
   }
 }
@@ -115,9 +121,13 @@ pt-bottom-overlay .pt-bo-chat.is-open:hover {
 pt-bottom-overlay .pt-bo-settings {
   width: 2.5rem;
   height: 2.5rem;
-  margin-left: auto;
   color: #94a3b8;
   background: rgba(255, 255, 255, 0.05);
+}
+
+/* Only pin settings to the trailing edge when the seek rail is open. */
+pt-bottom-overlay .pt-bo-row:has(.pt-bo-seek:not([hidden])) .pt-bo-settings {
+  margin-left: auto;
 }
 
 pt-bottom-overlay .pt-bo-settings[aria-expanded="true"] {
