@@ -59,6 +59,17 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
         "\(Self.assetDirectoryName)/\(Self.assetLiveHTML)"
     }
 
+    /// Language pack code: explicit `lang`, else device preferred language (`iw` → `he`).
+    public func effectiveLang() -> String {
+        let explicit = lang.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !explicit.isEmpty { return explicit }
+        let preferred = Locale.preferredLanguages.first ?? Locale.current.identifier
+        let raw = preferred.split(separator: "-").first.map(String.init)?.lowercased()
+            ?? preferred.lowercased()
+        if raw == "iw" { return "he" }
+        return raw
+    }
+
     /// Query string items for live.html (channel, api, title, optional fields).
     public func queryItems() -> [URLQueryItem] {
         let trimmedApi = apiBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -82,8 +93,9 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
         if surface == "side" {
             items.append(URLQueryItem(name: "surface", value: "side"))
         }
-        if !lang.isEmpty {
-            items.append(URLQueryItem(name: "lang", value: lang))
+        let resolvedLang = effectiveLang()
+        if !resolvedLang.isEmpty {
+            items.append(URLQueryItem(name: "lang", value: resolvedLang))
         }
         if dir == "rtl" || dir == "ltr" {
             items.append(URLQueryItem(name: "dir", value: dir))

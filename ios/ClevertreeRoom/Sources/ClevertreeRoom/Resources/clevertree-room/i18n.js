@@ -414,6 +414,12 @@
   if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
   if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
   if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
   var packs = Object.create(null);
   var registry = [];
   var activeLang = "en";
@@ -424,6 +430,9 @@
     return v && typeof v === "object" && !Array.isArray(v);
   }
 
+  var LANG_PREF_KEY = "clevertree.room.lang";
+  var LANG_ALIASES = { iw: "he" };
+
   function normalizeCode(code) {
     var c = String(code || "")
       .trim()
@@ -431,7 +440,32 @@
       .replace(/_/g, "-");
     if (!c) return "";
     var base = c.split("-")[0];
-    return base || c;
+    base = base || c;
+    if (LANG_ALIASES[base]) return LANG_ALIASES[base];
+    return base;
+  }
+
+  function readStoredLang() {
+    try {
+      var ls =
+        root.localStorage ||
+        (typeof localStorage !== "undefined" ? localStorage : null);
+      if (!ls) return "";
+      return normalizeCode(ls.getItem(LANG_PREF_KEY) || "");
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function writeStoredLang(code) {
+    var c = normalizeCode(code);
+    if (!c) return;
+    try {
+      var ls =
+        root.localStorage ||
+        (typeof localStorage !== "undefined" ? localStorage : null);
+      if (ls) ls.setItem(LANG_PREF_KEY, c);
+    } catch (e) {}
   }
 
   function packDir(pack, code) {
@@ -560,29 +594,55 @@
     return interpolate(val, vars);
   }
 
-  function detectLang(explicit) {
-    var forced = normalizeCode(explicit);
-    if (forced) return forced;
+  function packKnown(code) {
+    var c = normalizeCode(code);
+    if (!c) return false;
+    if (packs[c]) return true;
+    for (var i = 0; i < registry.length; i++) {
+      if (registry[i].code === c) return true;
+    }
+    return false;
+  }
+
+  /** Browser / WebView locale list (navigator.languages). */
+  function detectBrowserLang() {
     try {
-      var nav = root.navigator || (typeof navigator !== "undefined" ? navigator : null);
-      var list = (nav && (nav.languages || (nav.language ? [nav.language] : []))) || [];
+      var nav =
+        root.navigator ||
+        (typeof navigator !== "undefined" ? navigator : null);
+      var list =
+        (nav && (nav.languages || (nav.language ? [nav.language] : []))) || [];
       for (var i = 0; i < list.length; i++) {
         var code = normalizeCode(list[i]);
-        if (!code) continue;
-        if (packs[code] || registry.some(function (r) { return r.code === code; })) {
-          return code;
-        }
+        if (code && packKnown(code)) return code;
       }
     } catch (e) {}
+    return "";
+  }
+
+  /**
+   * Resolve active language:
+   * explicit mount/query → stored preference → browser/device locale → en
+   */
+  function resolveLang(explicit) {
+    var forced = normalizeCode(explicit);
+    if (forced) return forced;
+    var stored = readStoredLang();
+    if (stored && packKnown(stored)) return stored;
+    var browser = detectBrowserLang();
+    if (browser) return browser;
     return "en";
   }
 
+  function detectLang(explicit) {
+    return resolveLang(explicit);
+  }
+
   function activate(lang, dirOverride) {
-    var code = normalizeCode(lang) || "en";
+    var code = resolveLang(lang);
     if (!packs[code] && code !== "en") {
-      /* Unknown / not loaded yet — stay on English until ensure() loads pack. */
-      code = packs[normalizeCode(lang)] ? normalizeCode(lang) : packs.en ? "en" : code;
-      if (!packs[code]) code = "en";
+      /* Unknown / not loaded yet — English until ensure() loads the pack. */
+      if (!packs[code]) code = packs.en ? "en" : code;
     }
     if (!packs[code] && packs.en) code = "en";
     activeLang = code;
@@ -618,7 +678,7 @@
     opts = opts || {};
     if (readyPromise) {
       return readyPromise.then(function () {
-        activate(opts.lang || activeLang, opts.dir);
+        activate(opts.lang, opts.dir);
         if (opts.applyDocument !== false) applyDocument();
         return api;
       });
@@ -646,7 +706,7 @@
               if (row && row.code) codes[normalizeCode(row.code)] = true;
             });
             codes.en = true;
-            var want = normalizeCode(opts.lang);
+            var want = resolveLang(opts.lang);
             if (want) codes[want] = true;
             return Promise.all(
               Object.keys(codes).map(function (code) {
@@ -661,10 +721,10 @@
             );
           })
           .catch(function () {
-            /* Offline / missing index: try en + requested alone. */
+            /* Offline / missing index: try en + resolved locale alone. */
             var base2 = opts.baseUrl || scriptBaseUrl();
             var jobs = ["en"];
-            var want = normalizeCode(opts.lang);
+            var want = resolveLang(opts.lang);
             if (want && want !== "en") jobs.push(want);
             return Promise.all(
               jobs.map(function (code) {
@@ -687,18 +747,26 @@
     return readyPromise;
   }
 
-  /* Node / tests: packs already available. */
+  /* Node / browser-with-embedded: packs already available. */
   if (builtins) {
     if (builtins.index) registerIndex(builtins.index);
     if (builtins.en) registerPack(builtins.en);
     if (builtins.he) registerPack(builtins.he);
-    activate("en");
+    Object.keys(builtins).forEach(function (k) {
+      if (k === "index" || k === "en" || k === "he") return;
+      if (isObj(builtins[k])) registerPack(builtins[k]);
+    });
+    /* Auto-detect when possible; Node without navigator stays English. */
+    activate("");
   }
 
   var api = {
     t: t,
     ensure: ensure,
     activate: activate,
+    detectLang: detectLang,
+    resolveLang: resolveLang,
+    writeStoredLang: writeStoredLang,
     applyTo: applyTo,
     applyDocument: applyDocument,
     registerPack: registerPack,
@@ -711,6 +779,7 @@
       return activeDir;
     },
     normalizeCode: normalizeCode,
+    LANG_PREF_KEY: LANG_PREF_KEY,
   };
 
   return api;

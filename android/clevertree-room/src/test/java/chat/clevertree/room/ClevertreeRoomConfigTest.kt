@@ -72,4 +72,13 @@ class ClevertreeRoomConfigTest {
     fun assetPath_isStable() {
         assertEquals("clevertree-room/live.html", ClevertreeRoomConfig().assetPath())
     }
+
+    @Test
+    fun assetUrl_autoDetectsDeviceLangWhenBlank() {
+        val url = ClevertreeRoomConfig().assetUrl()
+        val expected = ClevertreeRoomConfig().effectiveLang()
+        if (expected.isNotBlank()) {
+            assertTrue(url.contains("lang=$expected"))
+        }
+    }
 }

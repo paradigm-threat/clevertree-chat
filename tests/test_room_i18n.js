@@ -52,6 +52,42 @@ I18n.activate("zz");
 assert.strictEqual(I18n.lang, "en");
 assert.strictEqual(I18n.t("rail.hideChat"), "Hide chat");
 
+/* Aliases + resolve helpers. */
+assert.strictEqual(I18n.normalizeCode("he-IL"), "he");
+assert.strictEqual(I18n.normalizeCode("iw"), "he");
+assert.strictEqual(I18n.resolveLang("he-IL"), "he");
+
+/* Browser locale auto-detect (vm with navigator.languages). */
+const vm = require("vm");
+const i18nSrc = fs.readFileSync(path.join(root, "fronts/room/i18n.js"), "utf8");
+const store = {};
+const sandbox = {
+  self: {
+    navigator: { languages: ["he-IL", "en-US"], language: "he-IL" },
+    localStorage: {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => {
+        store[k] = String(v);
+      },
+      removeItem: (k) => {
+        delete store[k];
+      },
+    },
+  },
+  console,
+};
+vm.createContext(sandbox);
+vm.runInContext(i18nSrc, sandbox);
+const auto = sandbox.self.ClevertreeI18n;
+assert.ok(auto, "vm boots ClevertreeI18n");
+auto.activate("");
+assert.strictEqual(auto.lang, "he", "auto-detects Hebrew from navigator.languages");
+assert.strictEqual(auto.dir, "rtl");
+assert.strictEqual(auto.t("rail.hideChat"), "הסתר צ׳אט");
+store["clevertree.room.lang"] = "en";
+auto.activate("");
+assert.strictEqual(auto.lang, "en", "stored preference wins over navigator");
+
 /* Room uses tr() helper and loads i18n.js from shells. */
 assert.ok(/function tr\(/.test(roomJs), "room defines tr()");
 assert.ok(/i18nApi\(\)/.test(roomJs), "room reads ClevertreeI18n");

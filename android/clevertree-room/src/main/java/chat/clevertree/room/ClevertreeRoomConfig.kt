@@ -2,6 +2,7 @@ package chat.clevertree.room
 
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 /**
  * Configuration for the embeddable Clevertree IRC+SI room.
@@ -30,6 +31,20 @@ data class ClevertreeRoomConfig(
     fun assetPath(): String = ASSET_LIVE_HTML
 
     /**
+     * Language pack code for the room: explicit [lang], else device locale
+     * (`iw` → `he`). Empty only if the device language cannot be read.
+     */
+    fun effectiveLang(): String {
+        val explicit = lang.trim()
+        if (explicit.isNotEmpty()) return explicit
+        val tag = Locale.getDefault().language.trim().lowercase(Locale.ROOT)
+        return when (tag) {
+            "iw" -> "he"
+            else -> tag
+        }
+    }
+
+    /**
      * HTTPS URL served by [androidx.webkit.WebViewAssetLoader] from bundled assets.
      * Pure JVM — safe for unit tests.
      */
@@ -44,7 +59,8 @@ data class ClevertreeRoomConfig(
         if (aiOpen) q["ai"] = "1"
         if (surface == "side") q["surface"] = "side"
         if (tv) q["tv"] = "1"
-        if (lang.isNotBlank()) q["lang"] = lang.trim()
+        val resolvedLang = effectiveLang()
+        if (resolvedLang.isNotBlank()) q["lang"] = resolvedLang
         if (dir == "rtl" || dir == "ltr") q["dir"] = dir
         val query =
             q.entries.joinToString("&") { (k, v) ->

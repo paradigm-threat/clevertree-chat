@@ -56,4 +56,13 @@ final class ClevertreeRoomConfigTests: XCTestCase {
         XCTAssertEqual(ClevertreeRoomConfig.defaultChannel, "#web")
         XCTAssertEqual(ClevertreeRoomConfig.universalChannel, "#web")
     }
+
+    func testAssetUrlAutoDetectsDeviceLangWhenBlank() {
+        let config = ClevertreeRoomConfig()
+        let url = config.assetUrl()
+        let expected = config.effectiveLang()
+        if !expected.isEmpty {
+            XCTAssertTrue(url.contains("lang=\(expected)"))
+        }
+    }
 }
