@@ -58,6 +58,21 @@ def main() -> int:
         if name not in website_defaults and (meta or {}).get("repo"):
             website_defaults.append(name)
 
+    # Channels declared in the policy's own repo channel maps (e.g. myproblem
+    # ga-/il- craft channels) stay listed even when the catalog doesn't know them.
+    for repo in (policy.get("repos") or {}).values():
+        cmap = (repo or {}).get("channels")
+        allow = set((repo or {}).get("demo_allowlist") or [])
+        if not isinstance(cmap, dict):
+            continue
+        for key, meta in cmap.items():
+            if key not in allow:
+                continue
+            irc_name = str((meta or {}).get("irc_channel") or f"#{key}")
+            if not irc_name.startswith("#"):
+                irc_name = "#" + irc_name
+            website_defaults.append(irc_name)
+
     # Stable unique order
     seen = set()
     ordered = []
@@ -68,10 +83,14 @@ def main() -> int:
 
     policy["product_hosts"] = product_hosts
     policy["website_default_channels"] = ordered
-    policy["notes"] = (
-        (policy.get("notes") or "")
-        + " | product_hosts/website_default_channels refreshed from relay-master catalog."
-    ).strip(" |")
+    marker = "product_hosts/website_default_channels refreshed from relay-master catalog."
+    notes = str(policy.get("notes") or "")
+    # Collapse earlier appended copies so reruns don't grow the note.
+    while (" | " + marker + " | " + marker) in notes:
+        notes = notes.replace(" | " + marker + " | " + marker, " | " + marker)
+    if marker not in notes:
+        notes = (notes + " | " + marker).strip(" |")
+    policy["notes"] = notes
     policy["catalog_source"] = str(irc_path)
 
     POLICY.write_text(json.dumps(policy, indent=2) + "\n", encoding="utf-8")

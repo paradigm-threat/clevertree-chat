@@ -62,6 +62,12 @@ class ChannelInfoTests(unittest.TestCase):
         self.assertEqual(plain["si_markdown_path"], "product.md")  # no region: product repo
         self.assertEqual(group["tip_repo"]["name"], "tips-xx")
 
+    def test_demo_allowlisted_craft_channels_are_website_channels(self) -> None:
+        policy = live_runtime._load_channel_policy()
+        site = policy["website_default_channels"]
+        for ch in ("#ga-savannah-cat-rescue", "#il-general"):
+            self.assertIn(ch, site)
+
     def test_region_repo_panels_exist_and_differ(self) -> None:
         import json
         from pathlib import Path

@@ -1,6 +1,6 @@
 {
   "schema": "clevertree.channel-policy.v1",
-  "notes": "Per-repo channel topology. One IRC channel can host many topics via context tags. #web is the universal channel \u2014 same room as clevertree.chat/chat and the Clevertree Chat app default. | product_hosts/website_default_channels refreshed from relay-master catalog. | product_hosts/website_default_channels refreshed from relay-master catalog.",
+  "notes": "Per-repo channel topology. One IRC channel can host many topics via context tags. #web is the universal channel \u2014 same room as clevertree.chat/chat and the Clevertree Chat app default. | product_hosts/website_default_channels refreshed from relay-master catalog.",
   "repos": {
     "flashback": {
       "hosts": [
@@ -219,7 +219,8 @@
     "#pt",
     "#snesology",
     "#songwalker",
-    "#ga-savannah-cat-rescue"
+    "#ga-savannah-cat-rescue",
+    "#il-general"
   ],
   "mirrors": [
     "pub1.relaygateway.net",
