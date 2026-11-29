@@ -1760,7 +1760,7 @@
     /* Language packs: activate before shell so t() resolves correctly. */
     var i18n = i18nApi();
     if (i18n && typeof i18n.activate === "function") {
-      i18n.activate(opts.lang || opts.locale || "", opts.dir || "");
+      i18n.activate(opts.lang || opts.locale || "", opts.dir || "", opts.defaultLang || "");
       if (typeof i18n.applyTo === "function") i18n.applyTo(el);
       if (mode === "page" && typeof i18n.applyDocument === "function") {
         i18n.applyDocument();
@@ -3967,8 +3967,8 @@
       if (!fsBtn) return;
       var on = !!state.maximized;
       fsBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      fsBtn.setAttribute("aria-label", on ? "Exit full screen" : "Enter full screen");
-      fsBtn.setAttribute("title", on ? "Exit full screen" : "Full screen");
+      fsBtn.setAttribute("aria-label", on ? tr("si.exitFullscreen") : tr("si.enterFullscreen"));
+      fsBtn.setAttribute("title", on ? tr("si.exitFullscreen") : tr("si.fullscreen"));
       fsBtn.innerHTML = on ? ICON_COMPRESS : ICON_EXPAND;
       el.setAttribute("data-fullscreen", on ? "1" : "0");
     }
@@ -4255,6 +4255,40 @@
       return siPolicyPromise;
     }
 
+    /* Channel → repo record from the chat host (action=channel_info). The host
+     * is the SoT for which repo backs a channel; the bundled policy is the
+     * fallback when offline or while the user has chat hidden (no chat calls). */
+    var siChannelInfoCache = Object.create(null);
+
+    function siLoadChannelInfo(ch) {
+      if (!ch || chatOffByUser()) return Promise.resolve(null);
+      if (siChannelInfoCache[ch]) return siChannelInfoCache[ch];
+      var req = fetch(apiBase() + "/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "channel_info", channel: ch }),
+      })
+        .then(function (r) {
+          return r.ok ? r.json() : null;
+        })
+        .then(function (info) {
+          return info && typeof info === "object" && info.repo ? info : null;
+        })
+        .catch(function () {
+          return null;
+        });
+      var timeout = new Promise(function (resolve) {
+        setTimeout(function () {
+          resolve(null);
+        }, 4000);
+      });
+      siChannelInfoCache[ch] = Promise.race([req, timeout]).then(function (info) {
+        if (!info) delete siChannelInfoCache[ch];
+        return info;
+      });
+      return siChannelInfoCache[ch];
+    }
+
     function siRepoForChannel(policy, ch) {
       var repos = (policy && policy.repos) || {};
       var keys = Object.keys(repos);
@@ -4302,9 +4336,10 @@
       try {
         if (hosts.indexOf(location.hostname) >= 0) return location.origin;
       } catch (e) {}
+      if (repo && repo.site_origin) return String(repo.site_origin).replace(/\/+$/, "");
       if (hosts.length) return "https://" + hosts[0];
       if (ch === "#flashback") return "https://flashbackrepository.org";
-      if (ch === "#ga-savannah-cat-rescue" || ch === "#mp-general") {
+      if (ch === "#ga-savannah-cat-rescue" || ch === "#mp-general" || ch === "#il-general") {
         return "https://myproblem.app";
       }
       return "";
@@ -5016,7 +5051,7 @@
       /* Hold restoring so the initial Browse activate does not wipe
        * clevertree.si.tabs.v1:{channel} before siRestoreSessionTabs runs. */
       si.restoring = true;
-      var browse = siAddTab("browse", "Browse", false);
+      var browse = siAddTab("browse", tr("si.browse"), false);
       browse.pane.className += " si-pane-browse";
       browse.pane.innerHTML = window.ClevertreeSiMarkdown.render(md);
       siRebaseUrls(browse.pane, origin + "/");
@@ -5052,9 +5087,9 @@
       if (!siPanesEl || !siTabsEl) return;
       var token = si.token;
       var ch = normalizeChannelName(opts.channel);
-      siLoadPolicy().then(function (policy) {
+      Promise.all([siLoadChannelInfo(ch), siLoadPolicy()]).then(function (res) {
         if (token !== si.token || state.destroyed) return;
-        var repo = siRepoForChannel(policy, ch);
+        var repo = res[0] || siRepoForChannel(res[1], ch);
         var path =
           opts.siMarkdownPath ||
           (repo && repo.si_markdown_path) ||
@@ -5547,9 +5582,9 @@
       if (!logAttrSelect) return;
       var cur = state.logAttr || "active";
       var optsHtml =
-        '<option value="active">This topic / page</option>' +
-        '<option value="all">All on channel</option>' +
-        '<option value="untagged">Untagged only</option>';
+        '<option value="active">' + esc(tr("log.attrActive")) + "</option>" +
+        '<option value="all">' + esc(tr("log.attrAll")) + "</option>" +
+        '<option value="untagged">' + esc(tr("log.attrUntagged")) + "</option>";
       var topics = (tagCfg && tagCfg.topics) || opts.topics || [];
       for (var i = 0; i < topics.length; i++) {
         var t = topics[i] || {};

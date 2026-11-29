@@ -10,6 +10,8 @@ Shared room chrome for web embed, full page, Relay side panel, and the Android A
 Shared UI copy lives under [`i18n/`](i18n/) (`en.json`, `he.json`, `index.json`). The loader is [`i18n.js`](i18n.js).
 
 - Auto-detect: browser/device locale (`navigator.languages` on web; system locale on Android/iOS) picks a known pack (e.g. Hebrew devices → `he` + RTL). Override with `?lang=he`, mount `{ lang }`, or `localStorage.clevertree.room.lang`.
+- Order: explicit `lang` → saved `clevertree.room.lang` → **page default** → browser/device locale → `en`.
+- Page default (e.g. a Hebrew landing page): `<meta name="clevertree:default-lang" content="he">`, mount `{ defaultLang: "he" }`, `?defaultLang=he` on `live.html` / `embed.html`, or Android/iOS `ClevertreeRoomConfig(defaultLang = "he")`. It only applies when the visitor has not picked a language.
 - Pack `meta.dir` drives RTL (Hebrew) without Hebrew-specific CSS branches.
 - Adding a language later: drop `i18n/{code}.json`, list it in `index.json`, run `node scripts/embed_room_i18n.js` (also run by sync scripts), sync assets — no Android/iOS API rewiring.
 - English remains the fallback for missing keys / unknown codes.

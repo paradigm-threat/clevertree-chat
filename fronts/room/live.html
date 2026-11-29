@@ -58,6 +58,7 @@
         var apiBase = q.get("api") || "https://api.clevertree.chat";
         var siOpenId = q.get("si") || "";
         var lang = q.get("lang") || q.get("locale") || "";
+        var defaultLang = q.get("defaultLang") || q.get("default_lang") || "";
         var dir = q.get("dir") || "";
         var theme = q.get("theme") || "";
         if (theme === "light" || theme === "dark") {
@@ -84,13 +85,16 @@
             tracked: q.get("tracked") === "1",
             tv: tv,
             lang: lang,
+            defaultLang: defaultLang,
             dir: dir,
             showGather: false,
             seedMessages: [],
           });
         }
         if (window.ClevertreeI18n && ClevertreeI18n.ensure) {
-          ClevertreeI18n.ensure({ lang: lang, dir: dir }).then(mountRoom).catch(mountRoom);
+          ClevertreeI18n.ensure({ lang: lang, defaultLang: defaultLang, dir: dir })
+            .then(mountRoom)
+            .catch(mountRoom);
         } else {
           mountRoom();
         }

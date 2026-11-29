@@ -24,6 +24,11 @@ data class ClevertreeRoomConfig(
     val tv: Boolean = false,
     /** BCP-47 language pack code (e.g. "he", "en"). Empty = auto-detect in the room. */
     val lang: String = "",
+    /**
+     * Default pack when [lang] is blank and the user has no saved room language
+     * (e.g. "he" for a Hebrew build). Replaces device-locale detection.
+     */
+    val defaultLang: String = "",
     /** Optional dir override ("rtl" | "ltr"). Empty = pack meta / auto. */
     val dir: String = "",
 ) {
@@ -59,8 +64,13 @@ data class ClevertreeRoomConfig(
         if (aiOpen) q["ai"] = "1"
         if (surface == "side") q["surface"] = "side"
         if (tv) q["tv"] = "1"
-        val resolvedLang = effectiveLang()
-        if (resolvedLang.isNotBlank()) q["lang"] = resolvedLang
+        val fallback = defaultLang.trim()
+        if (lang.isBlank() && fallback.isNotEmpty()) {
+            q["defaultLang"] = fallback
+        } else {
+            val resolvedLang = effectiveLang()
+            if (resolvedLang.isNotBlank()) q["lang"] = resolvedLang
+        }
         if (dir == "rtl" || dir == "ltr") q["dir"] = dir
         val query =
             q.entries.joinToString("&") { (k, v) ->

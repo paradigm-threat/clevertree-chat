@@ -138,6 +138,10 @@
     "menu.extensionId": "Extension id: {id}",
     "menu.passkeyRegisterFailed": "Could not register passkey.",
     "menu.passphraseFailed": "Could not set passphrase.",
+    "si.browse": "Browse",
+    "log.attrActive": "This topic / page",
+    "log.attrAll": "All on channel",
+    "log.attrUntagged": "Untagged only",
     "si.panel": "AI-organized findings",
     "si.tabs": "Findings tabs",
     "si.closeTabs": "Close all tabs",
@@ -186,6 +190,8 @@
     "media.pause": "⏸ Pause",
     "media.resume": "▶ Resume",
     "media.tapToPlay": "▶ Tap to play",
+    "carousel.empty": "Nothing here yet.",
+    "carousel.loadError": "Couldn't load the list.",
     "media.subtitles": "Subtitles",
     "media.copyLink": "Copy link",
     "media.getVlc": "Get VLC / Setup",
@@ -323,6 +329,10 @@
     "menu.extensionId": "מזהה תוסף: {id}",
     "menu.passkeyRegisterFailed": "לא ניתן לרשום מפתח גישה.",
     "menu.passphraseFailed": "לא ניתן להגדיר סיסמה.",
+    "si.browse": "עיון",
+    "log.attrActive": "הנושא / העמוד הזה",
+    "log.attrAll": "כל הערוץ",
+    "log.attrUntagged": "ללא תיוג בלבד",
     "si.panel": "ממצאים שאורגנו בבינה",
     "si.tabs": "לשוניות ממצאים",
     "si.closeTabs": "סגור את כל הלשוניות",
@@ -371,6 +381,8 @@
     "media.pause": "⏸ השהה",
     "media.resume": "▶ המשך",
     "media.tapToPlay": "▶ הקישו לניגון",
+    "carousel.empty": "אין כאן עדיין כלום.",
+    "carousel.loadError": "לא הצלחנו לטעון את הרשימה.",
     "media.subtitles": "כתוביות",
     "media.copyLink": "העתק קישור",
     "media.getVlc": "הורדת VLC / הגדרה",
@@ -621,26 +633,43 @@
     return "";
   }
 
+  var PAGE_DEFAULT_META = "clevertree:default-lang";
+
+  /** Page-level default from <meta name="clevertree:default-lang" content="he">. */
+  function readPageDefaultLang() {
+    try {
+      var doc = root.document || (typeof document !== "undefined" ? document : null);
+      if (!doc || !doc.querySelector) return "";
+      var meta = doc.querySelector('meta[name="' + PAGE_DEFAULT_META + '"]');
+      return normalizeCode(meta ? meta.getAttribute("content") : "");
+    } catch (e) {
+      return "";
+    }
+  }
+
   /**
    * Resolve active language:
-   * explicit mount/query → stored preference → browser/device locale → en
+   * explicit mount/query → stored preference → page default (mount
+   * defaultLang or meta clevertree:default-lang) → browser/device locale → en
    */
-  function resolveLang(explicit) {
+  function resolveLang(explicit, defaultLang) {
     var forced = normalizeCode(explicit);
     if (forced) return forced;
     var stored = readStoredLang();
     if (stored && packKnown(stored)) return stored;
+    var pageDefault = normalizeCode(defaultLang) || readPageDefaultLang();
+    if (pageDefault && packKnown(pageDefault)) return pageDefault;
     var browser = detectBrowserLang();
     if (browser) return browser;
     return "en";
   }
 
-  function detectLang(explicit) {
-    return resolveLang(explicit);
+  function detectLang(explicit, defaultLang) {
+    return resolveLang(explicit, defaultLang);
   }
 
-  function activate(lang, dirOverride) {
-    var code = resolveLang(lang);
+  function activate(lang, dirOverride, defaultLang) {
+    var code = resolveLang(lang, defaultLang);
     if (!packs[code] && code !== "en") {
       /* Unknown / not loaded yet — English until ensure() loads the pack. */
       if (!packs[code]) code = packs.en ? "en" : code;
@@ -679,7 +708,7 @@
     opts = opts || {};
     if (readyPromise) {
       return readyPromise.then(function () {
-        activate(opts.lang, opts.dir);
+        activate(opts.lang, opts.dir, opts.defaultLang);
         if (opts.applyDocument !== false) applyDocument();
         return api;
       });
@@ -707,7 +736,7 @@
               if (row && row.code) codes[normalizeCode(row.code)] = true;
             });
             codes.en = true;
-            var want = resolveLang(opts.lang);
+            var want = resolveLang(opts.lang, opts.defaultLang);
             if (want) codes[want] = true;
             return Promise.all(
               Object.keys(codes).map(function (code) {
@@ -725,7 +754,7 @@
             /* Offline / missing index: try en + resolved locale alone. */
             var base2 = opts.baseUrl || scriptBaseUrl();
             var jobs = ["en"];
-            var want = resolveLang(opts.lang);
+            var want = resolveLang(opts.lang, opts.defaultLang);
             if (want && want !== "en") jobs.push(want);
             return Promise.all(
               jobs.map(function (code) {
@@ -740,7 +769,7 @@
           });
       })
       .then(function () {
-        activate(opts.lang, opts.dir);
+        activate(opts.lang, opts.dir, opts.defaultLang);
         if (opts.applyDocument !== false) applyDocument();
         return api;
       });
@@ -780,7 +809,9 @@
       return activeDir;
     },
     normalizeCode: normalizeCode,
+    readPageDefaultLang: readPageDefaultLang,
     LANG_PREF_KEY: LANG_PREF_KEY,
+    PAGE_DEFAULT_META: PAGE_DEFAULT_META,
   };
 
   return api;

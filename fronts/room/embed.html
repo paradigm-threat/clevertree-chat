@@ -33,6 +33,7 @@
       (function () {
         var q = new URLSearchParams(location.search);
         var lang = q.get("lang") || q.get("locale") || "";
+        var defaultLang = q.get("defaultLang") || q.get("default_lang") || "";
         var dir = q.get("dir") || "";
         function mountRoom() {
           CleverTreeRoom.mount(document.getElementById("root"), {
@@ -47,6 +48,7 @@
             aiOpen: q.get("ai") === "1",
             tracked: q.get("tracked") === "1",
             lang: lang,
+            defaultLang: defaultLang,
             dir: dir,
             showGather: false,
             apiBase: q.get("api") || "https://api.clevertree.chat",
@@ -65,7 +67,9 @@
           });
         }
         if (window.ClevertreeI18n && ClevertreeI18n.ensure) {
-          ClevertreeI18n.ensure({ lang: lang, dir: dir }).then(mountRoom).catch(mountRoom);
+          ClevertreeI18n.ensure({ lang: lang, defaultLang: defaultLang, dir: dir })
+            .then(mountRoom)
+            .catch(mountRoom);
         } else {
           mountRoom();
         }

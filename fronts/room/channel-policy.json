@@ -46,7 +46,8 @@
       "default_channel": "#mp-general",
       "demo_allowlist": [
         "mp-general",
-        "ga-savannah-cat-rescue"
+        "ga-savannah-cat-rescue",
+        "il-general"
       ],
       "channels": {
         "mp-general": {
@@ -61,10 +62,34 @@
           "path": "/c/ga-savannah-cat-rescue",
           "si_markdown_path": "hooks/client/si/ga-savannah-cat-rescue/panel.md",
           "si_tickets_json": "hooks/client/si/ga-savannah-cat-rescue/tickets.json",
-          "si_default_poster": "hooks/client/si/ga-savannah-cat-rescue/default-ticket-cover.svg"
+          "si_default_poster": "hooks/client/si/ga-savannah-cat-rescue/default-ticket-cover.svg",
+          "region": "georgia"
+        },
+        "il-general": {
+          "irc_channel": "#il-general",
+          "title": "MyProblem Israel",
+          "region": "israel",
+          "lang": "he",
+          "path": "/il",
+          "si_markdown_path": "hooks/client/si/il-general/panel.md",
+          "si_tickets_json": "hooks/client/si/il-general/tickets.json"
         }
       },
-      "notes": "Craft channels: per-channel si_markdown_path on channel object; object-map channels resolved by siRepoForChannel."
+      "tip_repos": {
+        "georgia": {
+          "name": "myproblem-tickets-georgia",
+          "forge_url": "https://gitlab.com/clevertree/myproblem-tickets-georgia",
+          "visibility": "private",
+          "irc_prefix": "ga"
+        },
+        "israel": {
+          "name": "myproblem-tickets-israel",
+          "forge_url": "https://gitlab.com/clevertree/myproblem-tickets-israel",
+          "visibility": "private",
+          "irc_prefix": "il"
+        }
+      },
+      "notes": "Craft channels: per-channel si_markdown_path on channel object; object-map channels resolved by siRepoForChannel. Channel region -> tip_repos (private ticket SoT); SI panel files are public on myproblem.app. Server action channel_info returns the merged channel + repo record."
     },
     "public-web": {
       "default_channel": "#web",

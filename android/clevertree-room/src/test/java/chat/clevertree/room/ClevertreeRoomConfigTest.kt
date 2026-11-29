@@ -74,6 +74,20 @@ class ClevertreeRoomConfigTest {
     }
 
     @Test
+    fun assetUrl_defaultLangDefersToSavedPreference() {
+        val url = ClevertreeRoomConfig(defaultLang = "he").assetUrl()
+        assertTrue(url.contains("defaultLang=he"))
+        assertFalse(url.contains("&lang="))
+    }
+
+    @Test
+    fun assetUrl_explicitLangBeatsDefaultLang() {
+        val url = ClevertreeRoomConfig(lang = "en", defaultLang = "he").assetUrl()
+        assertTrue(url.contains("lang=en"))
+        assertFalse(url.contains("defaultLang="))
+    }
+
+    @Test
     fun assetUrl_autoDetectsDeviceLangWhenBlank() {
         val url = ClevertreeRoomConfig().assetUrl()
         val expected = ClevertreeRoomConfig().effectiveLang()

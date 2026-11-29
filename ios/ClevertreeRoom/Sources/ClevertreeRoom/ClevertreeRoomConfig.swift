@@ -15,6 +15,9 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
     public var surface: String
     /// BCP-47 language pack code (e.g. "he", "en"). Empty = auto-detect in the room.
     public var lang: String
+    /// Default pack when `lang` is empty and the user has no saved room language
+    /// (e.g. "he" for a Hebrew build). Replaces device-locale detection.
+    public var defaultLang: String
     /// Optional dir override ("rtl" | "ltr"). Empty = pack meta / auto.
     public var dir: String
 
@@ -40,6 +43,7 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
         aiOpen: Bool = false,
         surface: String = "embed",
         lang: String = "",
+        defaultLang: String = "",
         dir: String = ""
     ) {
         self.apiBase = apiBase
@@ -51,6 +55,7 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
         self.aiOpen = aiOpen
         self.surface = surface
         self.lang = lang
+        self.defaultLang = defaultLang
         self.dir = dir
     }
 
@@ -93,9 +98,15 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
         if surface == "side" {
             items.append(URLQueryItem(name: "surface", value: "side"))
         }
-        let resolvedLang = effectiveLang()
-        if !resolvedLang.isEmpty {
-            items.append(URLQueryItem(name: "lang", value: resolvedLang))
+        let fallback = defaultLang.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicit = lang.trimmingCharacters(in: .whitespacesAndNewlines)
+        if explicit.isEmpty && !fallback.isEmpty {
+            items.append(URLQueryItem(name: "defaultLang", value: fallback))
+        } else {
+            let resolvedLang = effectiveLang()
+            if !resolvedLang.isEmpty {
+                items.append(URLQueryItem(name: "lang", value: resolvedLang))
+            }
         }
         if dir == "rtl" || dir == "ltr" {
             items.append(URLQueryItem(name: "dir", value: dir))

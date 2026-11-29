@@ -427,6 +427,11 @@ def dispatch(
         }
     if action in {"channels", "list_channels"}:
         return 200, {"channels": list_known_channels()}
+    if action == "channel_info":
+        info = channel_info(str(payload.get("channel") or query.get("channel") or ""))
+        if info is None:
+            return 404, {"error": "unknown channel"}
+        return 200, info
     if action in {"replay", "advance", "play"}:
         return 400, {"error": "scripted demo actions removed; use live submit"}
 
@@ -1056,6 +1061,95 @@ def _dirty_topics(service: DebateService) -> list[str]:
     return sorted(set(found))
 
 
+_CHANNEL_META_KEYS = (
+    "title",
+    "path",
+    "lang",
+    "region",
+    "collection_id",
+    "si_markdown_path",
+    "si_tickets_json",
+    "si_default_poster",
+)
+
+
+def _load_channel_policy() -> dict:
+    import json
+
+    try:
+        data = json.loads((ROOT / "fronts" / "room" / "channel-policy.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def channel_info(channel: str, policy: dict | None = None) -> dict | None:
+    """Channel → repo record (the channel is the SoT for which repo backs it).
+
+    Returns the owning product repo, its hosts / site origin, per-channel SI
+    paths, and — for regional MyProblem channels — the private tip repo
+    (e.g. #il-general → myproblem-tickets-israel). None when unknown.
+    """
+    from clevertree_chat.irc_client import normalize_channel
+
+    ch = normalize_channel(channel or "")
+    if not ch:
+        return None
+    if policy is None:
+        policy = _load_channel_policy()
+    repos = policy.get("repos") if isinstance(policy, dict) else None
+    if not isinstance(repos, dict):
+        return None
+    for repo_key, repo in repos.items():
+        if not isinstance(repo, dict):
+            continue
+        channels = repo.get("channels")
+        meta: dict = {}
+        matched = False
+        if isinstance(channels, dict):
+            for key, row in channels.items():
+                if isinstance(row, dict):
+                    irc = normalize_channel(str(row.get("irc_channel") or f"#{key}"))
+                    if irc == ch:
+                        meta = row
+                        matched = True
+                        break
+                elif isinstance(row, str) and normalize_channel(row) == ch:
+                    matched = True
+                    break
+        elif isinstance(channels, list):
+            matched = any(isinstance(c, str) and normalize_channel(c) == ch for c in channels)
+        if not matched and normalize_channel(str(repo.get("default_channel") or "")) != ch:
+            continue
+        hosts = [str(h) for h in (repo.get("hosts") or []) if h]
+        out: dict = {
+            k: v
+            for k, v in repo.items()
+            if k not in {"channels", "tip_repos", "demo_allowlist", "notes"}
+        }
+        out.update(
+            {
+                "channel": ch,
+                "repo": repo_key,
+                "hosts": hosts,
+                "site_origin": f"https://{hosts[0]}" if hosts else "",
+            }
+        )
+        for key in _CHANNEL_META_KEYS:
+            if meta.get(key):
+                out[key] = meta[key]
+        if meta.get("title"):
+            out["seed_topic"] = meta["title"]
+        if meta:
+            out["channel_meta"] = meta
+        region = str(meta.get("region") or "")
+        tip_repos = repo.get("tip_repos") if isinstance(repo.get("tip_repos"), dict) else {}
+        if region and isinstance(tip_repos.get(region), dict):
+            out["tip_repo"] = dict(tip_repos[region])
+        return out
+    return None
+
+
 def list_known_channels() -> list[dict]:
     """IRC-style channel catalog for the room switcher (policy + craft + live logs)."""
     import json
@@ -1067,6 +1161,7 @@ def list_known_channels() -> list[dict]:
         "#pt": "Paradigm Threat",
         "#mp-general": "MyProblem general",
         "#ga-savannah-cat-rescue": "Savannah Cat Rescue",
+        "#il-general": "MyProblem Israel",
         "#songwalker": "SongWalker",
         "#snesology": "SNESology",
     }
@@ -1147,7 +1242,7 @@ def list_known_channels() -> list[dict]:
         pass
 
     # Stable order: policy defaults first, then alpha.
-    preferred = ["#web", "#pt", "#mp-general", "#ga-savannah-cat-rescue"]
+    preferred = ["#web", "#pt", "#mp-general", "#ga-savannah-cat-rescue", "#il-general"]
     ordered: list[dict] = []
     seen: set[str] = set()
     for ch in preferred:

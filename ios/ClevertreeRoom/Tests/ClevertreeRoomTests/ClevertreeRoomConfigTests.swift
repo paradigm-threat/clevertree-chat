@@ -57,6 +57,18 @@ final class ClevertreeRoomConfigTests: XCTestCase {
         XCTAssertEqual(ClevertreeRoomConfig.universalChannel, "#web")
     }
 
+    func testDefaultLangDefersToSavedPreference() {
+        let url = ClevertreeRoomConfig(defaultLang: "he").assetUrl()
+        XCTAssertTrue(url.contains("defaultLang=he"))
+        XCTAssertFalse(url.contains("&lang="))
+    }
+
+    func testExplicitLangBeatsDefaultLang() {
+        let url = ClevertreeRoomConfig(lang: "en", defaultLang: "he").assetUrl()
+        XCTAssertTrue(url.contains("lang=en"))
+        XCTAssertFalse(url.contains("defaultLang="))
+    }
+
     func testAssetUrlAutoDetectsDeviceLangWhenBlank() {
         let config = ClevertreeRoomConfig()
         let url = config.assetUrl()

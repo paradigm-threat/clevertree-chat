@@ -377,8 +377,8 @@ class IrcBridge:
 
 
 def _irc_wire_body(text: str, *, author: str = "") -> str:
-    """Body for IRC wire. Long SI replies become a ≤400-char teaser; full text stays in room log."""
-    from clevertree_chat.irc_client import IRC_PRIVMSG_SOFT_MAX
+    """Body for IRC wire. Long SI replies become a ≤400-byte teaser; full text stays in room log."""
+    from clevertree_chat.irc_client import IRC_PRIVMSG_SOFT_MAX, truncate_utf8
 
     raw = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     label = (author or "").strip()
@@ -390,15 +390,11 @@ def _irc_wire_body(text: str, *, author: str = "") -> str:
         if len(head) > 180:
             head = head[:177] + "…"
         teaser = f"{head} — Full steps in the room."
-        if len(teaser) > IRC_PRIVMSG_SOFT_MAX:
-            teaser = teaser[: IRC_PRIVMSG_SOFT_MAX - 3] + "…"
-        return teaser
+        return truncate_utf8(teaser, IRC_PRIVMSG_SOFT_MAX)
     body = " ".join(line.strip() for line in raw.split("\n") if line.strip())
     msg = f"<{label}> {body}" if label else body
-    if len(msg) > IRC_PRIVMSG_SOFT_MAX:
-        # Generic long posts: truncate on the wire (room keeps full via log/WS).
-        msg = msg[: IRC_PRIVMSG_SOFT_MAX - 3] + "…"
-    return msg
+    # Generic long posts: truncate on the wire (room keeps full via log/WS).
+    return truncate_utf8(msg, IRC_PRIVMSG_SOFT_MAX)
 
 
 def _fingerprint(topic: str, body: str) -> str:

@@ -88,6 +88,47 @@ store["clevertree.room.lang"] = "en";
 auto.activate("");
 assert.strictEqual(auto.lang, "en", "stored preference wins over navigator");
 
+/* Page default (Hebrew landing page): beats navigator, loses to stored pref. */
+const store2 = {};
+let metaContent = "he";
+const sandbox2 = {
+  self: {
+    navigator: { languages: ["en-US"], language: "en-US" },
+    localStorage: {
+      getItem: (k) => (k in store2 ? store2[k] : null),
+      setItem: (k, v) => {
+        store2[k] = String(v);
+      },
+    },
+    document: {
+      querySelector: (sel) =>
+        sel === 'meta[name="clevertree:default-lang"]' && metaContent
+          ? { getAttribute: () => metaContent }
+          : null,
+    },
+  },
+  console,
+};
+vm.createContext(sandbox2);
+vm.runInContext(i18nSrc, sandbox2);
+const page = sandbox2.self.ClevertreeI18n;
+page.activate("");
+assert.strictEqual(page.lang, "he", "meta clevertree:default-lang beats navigator");
+assert.strictEqual(page.dir, "rtl");
+metaContent = "";
+page.activate("", "", "he");
+assert.strictEqual(page.lang, "he", "mount defaultLang beats navigator");
+page.activate("");
+assert.strictEqual(page.lang, "en", "no page default → navigator");
+store2["clevertree.room.lang"] = "en";
+metaContent = "he";
+page.activate("", "", "he");
+assert.strictEqual(page.lang, "en", "stored preference beats page default");
+page.activate("he", "", "");
+assert.strictEqual(page.lang, "he", "explicit lang still wins");
+assert.ok(liveHtml.includes("defaultLang"), "live.html accepts ?defaultLang=");
+assert.ok(/opts\.defaultLang/.test(roomJs), "mount accepts defaultLang");
+
 /* Room uses tr() helper and loads i18n.js from shells. */
 assert.ok(/function tr\(/.test(roomJs), "room defines tr()");
 assert.ok(/i18nApi\(\)/.test(roomJs), "room reads ClevertreeI18n");

@@ -26,7 +26,9 @@ See [`fronts/room/channel-policy.json`](../fronts/room/channel-policy.json) and 
 - **Public web catch-all:** `#web` for every non-product site (extension default). Domain attribution `[[d:example.com]]` — not page path.
 - **SongWalker:** `#songwalker` (`songwalker.net`).
 - **SNESology:** `#snesology` (`snesology.org`).
-- **MyProblem public demo:** `#mp-general`; allowlist also `#ga-savannah-cat-rescue` (`/c/…`). See `channel-policy.json` `myproblem.demo_allowlist`.
+- **MyProblem public demo:** `#mp-general`; allowlist also `#ga-savannah-cat-rescue` (`/c/…`) and `#il-general` (Hebrew page [myproblem.app/il](https://myproblem.app/il)). See `channel-policy.json` `myproblem.demo_allowlist`.
+- **Regional repos:** channel `region` → `myproblem.tip_repos` (`ga` → `myproblem-tickets-georgia`, `il` → `myproblem-tickets-israel`). Clients ask the host `action=channel_info` for the channel's repo, SI panel paths, and tip repo; the bundled policy is only an offline fallback.
+- **Hebrew / UTF-8:** Ergo runs `enforce-utf8: true`; message text may be Hebrew. Channel names stay ASCII (`casemapping: ascii`). The bridge caps outbound PRIVMSG/TOPIC at 400 **bytes** (not characters) and decodes inbound per complete line, so multi-byte text is never split.
 - **MyProblem collections:** typically one channel per collection (`CRAFT_CHANNELS`).
 - Product sites use a **header corner chat** button (dock or extension side panel) — no in-article scrolled chat.
 

@@ -1496,7 +1496,8 @@
               self._render(data, url);
             },
             function () {
-              self.innerHTML = '<span class="ct-car-status">Couldn\'t load the list.</span>';
+              self.innerHTML = '<span class="ct-car-status"></span>';
+              self.firstChild.textContent = tr("carousel.loadError");
               self._loaded = false;
             }
           );
@@ -1506,7 +1507,8 @@
           var items = (data && data.items) || [];
           this.textContent = "";
           if (!items.length) {
-            this.innerHTML = '<span class="ct-car-status">Nothing here yet.</span>';
+            this.innerHTML = '<span class="ct-car-status"></span>';
+            this.firstChild.textContent = tr("carousel.empty");
             return;
           }
           var row = document.createElement("div");

@@ -14,8 +14,21 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-# Soft cap for outbound PRIVMSG (Ergo/IRCv3 hard ceiling ~512 bytes with prefix).
+# Soft cap for outbound PRIVMSG body, in UTF-8 bytes (Ergo/IRCv3 hard ceiling
+# ~512 bytes with prefix). Hebrew is 2 bytes per letter, so count bytes, not chars.
 IRC_PRIVMSG_SOFT_MAX = 400
+
+
+def truncate_utf8(text: str, max_bytes: int, ellipsis: str = "…") -> str:
+    """Trim text to at most max_bytes of UTF-8 without splitting a code point.
+
+    Ergo runs with enforce-utf8, so a line cut mid-character is dropped.
+    """
+    data = (text or "").encode("utf-8")
+    if len(data) <= max_bytes:
+        return text or ""
+    budget = max(0, max_bytes - len(ellipsis.encode("utf-8")))
+    return data[:budget].decode("utf-8", errors="ignore").rstrip() + ellipsis
 
 # Channel METADATA key: value is the msgid of the pinned PRIVMSG.
 PIN_MSGID_KEY = "clevertree/pin-msgid"
@@ -102,7 +115,7 @@ class IrcClient:
         self.on_metadata = on_metadata
         self.on_numeric = on_numeric
         self._sock: socket.socket | None = None
-        self._buf = ""
+        self._buf = b""
         self._ready = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -180,8 +193,7 @@ class IrcClient:
         body = (text or "").replace("\r", " ").replace("\n", " ").strip()
         if not body:
             return
-        if len(body) > IRC_PRIVMSG_SOFT_MAX:
-            body = body[: IRC_PRIVMSG_SOFT_MAX - 3] + "…"
+        body = truncate_utf8(body, IRC_PRIVMSG_SOFT_MAX)
         self.raw(f"PRIVMSG {ch} :{body}")
 
     def set_topic(self, channel: str, text: str) -> None:
@@ -190,6 +202,7 @@ class IrcClient:
         if not ch:
             return
         body = (text or "").replace("\r", " ").replace("\n", " ").strip()
+        body = truncate_utf8(body, IRC_PRIVMSG_SOFT_MAX)
         self.raw(f"TOPIC {ch} :{body}")
 
     def get_topic(self, channel: str) -> str:
@@ -224,12 +237,14 @@ class IrcClient:
                 chunk = sock.recv(4096)
                 if not chunk:
                     break
-                self._buf += chunk.decode("utf-8", errors="replace")
-                while "\n" in self._buf:
-                    line, self._buf = self._buf.split("\n", 1)
-                    if line.endswith("\r"):
-                        line = line[:-1]
-                    self._handle_line(line)
+                # Decode per complete line: a recv() boundary can split a
+                # multi-byte character (Hebrew, emoji) across two chunks.
+                self._buf += chunk
+                while b"\n" in self._buf:
+                    raw_line, self._buf = self._buf.split(b"\n", 1)
+                    if raw_line.endswith(b"\r"):
+                        raw_line = raw_line[:-1]
+                    self._handle_line(raw_line.decode("utf-8", errors="replace"))
             except Exception:
                 if self._stop.is_set():
                     break
@@ -459,6 +474,7 @@ def _split_irc(line: str) -> tuple[str, str, str]:
 CRAFT_CHANNELS: dict[str, str] = {
     "mp-general": "#mp-general",
     "ga-savannah-cat-rescue": "#ga-savannah-cat-rescue",
+    "il-general": "#il-general",
     "web": "#web",
     "songwalker": "#songwalker",
     "snesology": "#snesology",
