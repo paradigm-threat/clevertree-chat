@@ -226,7 +226,12 @@
     "affirm.defaultLabel": "I confirm",
     "affirm.ok": "OK",
     "affirm.continue": "Continue",
-    "affirm.tvConfirm": "Continue"
+    "affirm.tvConfirm": "Continue",
+    "channels.website": "Website channels",
+    "channels.other": "Other channels",
+    "tracked.label": "Problems",
+    "tracked.aria": "Tracked problems",
+    "channels.none": "No matching channels"
   },
   "he": {
     "meta": {
@@ -417,7 +422,12 @@
     "affirm.defaultLabel": "אני מאשר/ת",
     "affirm.ok": "אישור",
     "affirm.continue": "המשך",
-    "affirm.tvConfirm": "המשך"
+    "affirm.tvConfirm": "המשך",
+    "channels.website": "ערוצי האתר",
+    "channels.other": "ערוצים אחרים",
+    "tracked.label": "בעיות",
+    "tracked.aria": "בעיות במעקב",
+    "channels.none": "אין ערוצים תואמים"
   }
 };
 /* </embedded-packs> */

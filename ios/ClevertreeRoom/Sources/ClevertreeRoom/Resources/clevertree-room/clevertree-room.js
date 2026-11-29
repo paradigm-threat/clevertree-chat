@@ -507,7 +507,7 @@
       var next = resolved === "dark" ? "light" : "dark";
       btn.setAttribute(
         "aria-label",
-        next === "light" ? "Switch room to light theme" : "Switch room to dark theme"
+        next === "light" ? tr("theme.toLight") : tr("theme.toDark")
       );
       btn.title = btn.getAttribute("aria-label");
       btn.innerHTML = resolved === "dark" ? THEME_SUN : THEME_MOON;
@@ -2934,7 +2934,7 @@
       setAdvancedOpen(false);
       if (menuFab) {
         menuFab.setAttribute("aria-expanded", open ? "true" : "false");
-        menuFab.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+        menuFab.setAttribute("aria-label", open ? tr("room.closeMenu") : tr("room.openMenu"));
         menuFab.classList.toggle("open", open);
         menuFab.innerHTML = open ? ICON_CLOSE : ICON_MENU;
       }
@@ -3008,7 +3008,7 @@
       state.layoutMode = next;
       el.setAttribute("data-layout", next);
       if (bodyEl) bodyEl.setAttribute("data-layout", next);
-      if (layoutLabel) layoutLabel.textContent = LAYOUT_LABELS[next] || "Chat log";
+      if (layoutLabel) layoutLabel.textContent = LAYOUT_LABELS[next] || tr("layout.chat");
       if (layoutMenu) {
         var opts = layoutMenu.querySelectorAll("[data-layout]");
         for (var i = 0; i < opts.length; i++) {
@@ -3365,11 +3365,11 @@
         '" />' +
         "</div>";
       if (!parts.top.length && !parts.bottom.length) {
-        html += '<div class="channel-menu-empty">No matching channels</div>';
+        html += '<div class="channel-menu-empty">' + esc(tr("channels.none")) + "</div>";
       } else {
         if (parts.top.length) {
           html +=
-            '<div class="channel-menu-section-label">Website channels</div>';
+            '<div class="channel-menu-section-label">' + esc(tr("channels.website")) + '</div>';
           html += parts.top
             .map(function (row) {
               return channelOptionHtml(row, current);
@@ -3381,7 +3381,7 @@
         }
         if (parts.bottom.length) {
           html +=
-            '<div class="channel-menu-section-label">Other channels</div>';
+            '<div class="channel-menu-section-label">' + esc(tr("channels.other")) + '</div>';
           html += parts.bottom
             .map(function (row) {
               return channelOptionHtml(row, current);
@@ -5240,8 +5240,8 @@
     function renderTrackedProblemsHtml(list) {
       if (!list || !list.length) return "";
       var html =
-        '<div class="si-tracked" role="list" aria-label="Tracked problems">' +
-        '<p class="si-tracked-label">Problems</p>';
+        '<div class="si-tracked" role="list" aria-label="' + esc(tr("tracked.aria")) + '">' +
+        '<p class="si-tracked-label">' + esc(tr("tracked.label")) + '</p>';
       list.forEach(function (row) {
         var solved = String(row.status || "") === "solved";
         var check = solved

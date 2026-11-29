@@ -195,5 +195,10 @@
   "affirm.defaultLabel": "אני מאשר/ת",
   "affirm.ok": "אישור",
   "affirm.continue": "המשך",
-  "affirm.tvConfirm": "המשך"
+  "affirm.tvConfirm": "המשך",
+  "channels.website": "ערוצי האתר",
+  "channels.other": "ערוצים אחרים",
+  "tracked.label": "בעיות",
+  "tracked.aria": "בעיות במעקב",
+  "channels.none": "אין ערוצים תואמים"
 }
