@@ -106,5 +106,30 @@ class HebrewWireTests(unittest.TestCase):
         self.assertEqual(got, [":n!u@h PRIVMSG #il-general :שלום"])
 
 
+class CapNegotiationTests(unittest.TestCase):
+    def _client(self) -> tuple[IrcClient, list[str]]:
+        sent: list[str] = []
+        client = IrcClient.__new__(IrcClient)
+        client.caps = set()
+        client._cap_ls = set()
+        client._cap_done = False
+        client.raw = sent.append  # type: ignore[method-assign]
+        return client, sent
+
+    def test_prefixed_multiline_cap_ls_reaches_cap_end(self) -> None:
+        client, sent = self._client()
+        client._handle_line(":chat.example CAP * LS * :batch draft/metadata-2 echo-message")
+        self.assertEqual(sent, [], "wait for the final LS line")
+        client._handle_line(":chat.example CAP * LS :message-tags server-time")
+        self.assertEqual(len(sent), 1)
+        self.assertTrue(sent[0].startswith("CAP REQ :"))
+        for cap in ("message-tags", "server-time", "batch", "draft/metadata-2", "echo-message"):
+            self.assertIn(cap, sent[0])
+        client._handle_line(":chat.example CAP clevertree-si ACK :message-tags batch")
+        self.assertEqual(sent[-1], "CAP END")
+        self.assertTrue(client._cap_done)
+        self.assertIn("batch", client.caps)
+
+
 if __name__ == "__main__":
     unittest.main()

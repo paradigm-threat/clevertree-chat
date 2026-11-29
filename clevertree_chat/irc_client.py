@@ -122,6 +122,7 @@ class IrcClient:
         self._lock = threading.Lock()
         self.channels: set[str] = set()
         self.caps: set[str] = set()
+        self._cap_ls: set[str] = set()
         self._cap_done = False
         # channel -> topic text
         self.topics: dict[str, str] = {}
@@ -143,6 +144,8 @@ class IrcClient:
         self._ready.clear()
         self._cap_done = False
         self.caps.clear()
+        self._cap_ls.clear()
+        self._buf = b""
         # CAP first, then NICK/USER (Ergo accepts CAP before registration).
         self.raw("CAP LS 302")
         self.raw(f"NICK {self.nick}")
@@ -274,6 +277,10 @@ class IrcClient:
         nick = prefix.split("!", 1)[0]
         cmd_u = cmd.upper()
 
+        # Ergo sends ":server CAP * LS …"; registration waits for our CAP END.
+        if cmd_u == "CAP":
+            self._handle_cap("CAP " + rest)
+            return
         if cmd_u == "001":
             if not self._cap_done:
                 self.raw("CAP END")
@@ -353,10 +360,18 @@ class IrcClient:
             return
         sub = parts[2].upper()
         payload = parts[3] if len(parts) > 3 else ""
+        # CAP LS 302 may span lines: "CAP * LS * :a b" … then "CAP * LS :c d".
+        more = sub == "LS" and payload.startswith("* ")
+        if more:
+            payload = payload[2:]
         if payload.startswith(":"):
             payload = payload[1:]
         if sub == "LS":
-            available = set(payload.split())
+            self._cap_ls.update(payload.split())
+            if more:
+                return
+            available = set(self._cap_ls)
+            self._cap_ls.clear()
             want = [c for c in CAP_REQ if c in available or c.split("=")[0] in available]
             # Also match unprefixed metadata if advertised
             for a in available:
