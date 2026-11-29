@@ -850,7 +850,7 @@
       "</button>" +
       '<div class="layout-menu" data-role="layout-menu" role="listbox" aria-label="Layout modes" hidden>' +
       '<button type="button" class="layout-option" role="option" data-layout="chat">Chat log</button>' +
-      '<button type="button" class="layout-option" role="option" data-layout="si">SI panel</button>' +
+      '<button type="button" class="layout-option" role="option" data-layout="si">AI findings</button>' +
       '<button type="button" class="layout-option" role="option" data-layout="split">Split</button>' +
       "</div></div></div>" +
       '<div class="menu-section">' +
@@ -924,17 +924,30 @@
       '<button type="button" class="menu-action" data-role="ext-pref-reset">Reset external player choice</button>' +
       '<p class="menu-hint">Asks again which player to use for videos the browser cannot play.</p>' +
       "</div>" +
+      '<div class="menu-section" data-role="ext-open-section" hidden>' +
+      '<label class="menu-label">Browser extension</label>' +
+      '<button type="button" class="menu-action" data-role="ext-open-menu">Open Clevertree extension</button>' +
+      '<p class="menu-hint">Optional companion side panel. Does not hide this in-page room.</p>' +
+      "</div>" +
+      '<div class="menu-section" data-role="site-links-section">' +
+      '<label class="menu-label">About</label>' +
+      '<div class="menu-identity-actions">' +
+      '<a class="menu-action" href="/extension">Get the extension</a>' +
+      '<a class="menu-action" href="/dev">Dev brief</a>' +
+      '<a class="menu-action" href="/forest">Forest manifesto</a>' +
+      "</div>" +
+      "</div>" +
       '<p class="menu-hint" data-role="ext-id-diag" hidden></p>' +
       "</div></div></nav>" +
       '<div class="body" data-role="body" aria-label="' +
       title +
       '">' +
-      '<aside class="si-panel si-collapsed" data-role="si" aria-label="SI panel">' +
+      '<aside class="si-panel si-collapsed" data-role="si" aria-label="AI-organized findings">' +
       '<header class="si-rail-head" data-role="si-head">' +
       '<button type="button" class="menu-fab" data-role="menu-fab" aria-label="Open menu" aria-expanded="false" aria-controls="ct-room-drawer">' +
       ICON_MENU +
       "</button>" +
-      '<div class="si-tabs" data-role="si-tabs" role="tablist" aria-label="SI tabs" hidden>' +
+      '<div class="si-tabs" data-role="si-tabs" role="tablist" aria-label="Findings tabs" hidden>' +
       /* Last item in the tab scroller so it travels with the tabs. */
       '<button type="button" class="si-close-tabs" data-role="si-close-tabs" hidden aria-label="Close all tabs">' +
       ICON_CLOSE_ALL +
@@ -944,8 +957,8 @@
         ? '<p class="networker-mode-label" data-role="networker-mode-label">Networker</p>'
         : "") +
       '<div class="si-rail-actions" data-role="si-rail-actions">' +
-      /* Always visible: "Open Chat" when the extension is present, else
-       * "Hide chat" / "Show chat" toggles the chat stack. */
+      /* Always visible: Hide chat / Show chat. Extension presence never
+       * replaces this with Open Chat or hides the in-page room. */
       '<button type="button" class="si-ext-open" data-role="ext-open" data-mode="hide" aria-label="Hide chat" aria-expanded="true">' +
       "Hide chat" +
       "</button>" +
@@ -961,7 +974,7 @@
       '<div class="si-strip-body si-tab-panes" data-role="si-panes" hidden></div>' +
       '<div class="si-strip-body" data-role="ai-body"></div>' +
       "</aside>" +
-      '<div class="panel-gutter" data-role="gutter-si" role="separator" aria-orientation="vertical" aria-label="Resize SI panel" hidden></div>' +
+      '<div class="panel-gutter" data-role="gutter-si" role="separator" aria-orientation="vertical" aria-label="Resize findings panel" hidden></div>' +
       '<div class="chat-stack" data-role="chat-stack">' +
       '<main class="chat" data-role="chat">' +
       '<header class="chat-log-head" data-role="chat-log-head">' +
@@ -982,14 +995,20 @@
       ICON_CARET +
       "</button>" +
       '<div class="channel-menu" data-role="channel-menu" role="listbox" aria-label="IRC channels" hidden></div>' +
+      "</div>" +
+      '<div class="log-tools" data-role="log-tools">' +
+      '<input type="search" class="log-search" data-role="log-search" placeholder="Search log…" aria-label="Search chat history" autocomplete="off" />' +
+      '<select class="log-attr" data-role="log-attr" aria-label="Filter by attribution"></select>' +
       "</div></header>" +
       '<div class="history" data-role="history" role="log" tabindex="0" aria-label="Public IRC channel messages">' +
       '<div class="stream" data-role="stream"></div></div></main>' +
       '<footer class="composer" data-role="composer">' +
       '<div class="compose-inner">' +
       '<div class="composebox" data-role="composebox">' +
-      '<input type="text" class="nick-input" data-role="nick-input" maxlength="32" spellcheck="false" autocomplete="username" autocapitalize="off" enterkeyhint="done" aria-label="Name for IRC posts" placeholder="Name for IRC posts" />' +
-      '<textarea data-role="draft" aria-label="Message to public room" inputmode="text" enterkeyhint="send" autocomplete="off" autocorrect="on" placeholder="Help me with a problem… · Help me find something… · What\'s the latest news on something… · What\'s going on in town…"></textarea>' +
+      '<p class="compose-privacy" data-role="compose-privacy" role="note">This is a public conversation. Please do not share addresses, phone numbers, payment details or other sensitive information.</p>' +
+      '<input type="text" class="nick-input" data-role="nick-input" maxlength="32" spellcheck="false" autocomplete="username" autocapitalize="off" enterkeyhint="done" aria-label="Display name" placeholder="Your name (optional)" />' +
+      '<p class="compose-guest-hint" data-role="compose-guest-hint">You can post under any name. No account required.</p>' +
+      '<textarea data-role="draft" aria-label="Message to public room" inputmode="text" enterkeyhint="send" autocomplete="off" autocorrect="on" placeholder="What do you need help with?"></textarea>' +
       '<div class="pending-media" data-role="pending-media" hidden></div>' +
       '<div class="tools">' +
       '<input type="file" data-role="file-input" hidden accept="image/*,video/*,audio/*,.pdf,text/*,.txt,.md,.json,.csv,.xml,.yaml,.yml" />' +
@@ -1584,18 +1603,29 @@
       panelResize: null,
       topicText: "",
       ircChannel: opts.channel || "#web",
+      /** Log search query (REST / WS history filter). */
+      logQ: "",
+      /**
+       * Attribution filter:
+       * "active" = room context topic/domain (default),
+       * "all" = whole channel,
+       * "untagged",
+       * "t:<id>", "d:<host>", "c:<id>"
+       */
+      logAttr: "active",
+      logSearchTimer: null,
       pin: null,
       /* Flashback: live "N movies now showing" from index.json (not IRC pin names). */
       catalogSubtitle: "",
-      /* Extension owns chat: SI stays; in-page WS skipped. */
+      /* Legacy flag; auto-handoff removed — presence never hides in-page chat. */
       extHandoff: false,
       /* First-visit default: shown. Restored from CHAT_OPEN_KEY when the page
        * (not the extension side panel) hosts the room. */
       chatHidden: mode !== "sidepanel" && readChatOpenPref() === false,
       /* Chat lifecycle: true only while the WebSocket / catalog are running. */
       chatActive: false,
-      /* Page mode waits for the extension probe before touching the network. */
-      extResolved: mode === "sidepanel",
+      /* Ready immediately — no longer wait on extension ping before connecting. */
+      extResolved: true,
       reconnectTimer: null,
       nickDirty: false,
       maximized: false,
@@ -1859,17 +1889,18 @@
     var chatLogTitle = $(el, '[data-role="chat-log-title"]');
     var chatLogSub = $(el, '[data-role="chat-log-sub"]');
     var chatLogPin = $(el, '[data-role="chat-log-pin"]');
+    var logSearchInput = $(el, '[data-role="log-search"]');
+    var logAttrSelect = $(el, '[data-role="log-attr"]');
     var extOpenBtn = $(el, '[data-role="ext-open"]');
     /* Menu button lives in the SI rail header (not floating). */
     var FLASHBACK_PLACEHOLDER =
       "Where can I find a movie… · What do you recommend to watch… · I'd like to request a fan edit of a movie… · I'd like to submit a fan edit I made… · Please change the SI panel to show…";
-    var GENERIC_PLACEHOLDER =
-      "Help me with a problem… · Help me find something… · What's the latest news on something… · What's going on in town…";
+    var GENERIC_PLACEHOLDER = "What do you need help with?";
     /* Explicit opts.placeholder* only applies to the channel the room mounted on;
      * switching channels (e.g. #flashback → #web) must show that channel's prompt. */
     var MOUNT_CHANNEL = normalizeChannelName(opts && opts.channel);
     var PLACEHOLDER_EXPANDED = GENERIC_PLACEHOLDER;
-    var PLACEHOLDER_COLLAPSED = "Ask something…";
+    var PLACEHOLDER_COLLAPSED = "What do you need help with?";
     function applyChannelPlaceholders() {
       var ch = normalizeChannelName(opts && opts.channel);
       var onMount = ch === MOUNT_CHANNEL;
@@ -1884,7 +1915,7 @@
           ? "Ask for a film…"
           : explicit
             ? String(opts.placeholder).replace(/…$/, "…")
-            : "Ask something…");
+            : "What do you need help with?");
       if (draft) {
         var startExpanded =
           !composerEl || composerEl.classList.contains("composer-expanded");
@@ -2624,7 +2655,7 @@
     var ORIENT_KEY = "clevertree.room.orient";
     var LAYOUT_LABELS = {
       chat: "Chat log",
-      si: "SI panel",
+      si: "AI findings",
       split: "Split",
     };
 
@@ -2685,7 +2716,7 @@
           id = localStorage.getItem("clevertree.extension.id") || "";
         } catch (e2) {}
         extIdDiag.hidden = !id;
-        extIdDiag.textContent = id ? "Extension handoff id: " + id : "";
+        extIdDiag.textContent = id ? "Extension id: " + id : "";
       }
     }
 
@@ -3474,7 +3505,7 @@
         } catch (e2) {}
       }
       restartChat();
-      if (force && draft && !state.extHandoff) {
+      if (force && draft) {
         try {
           draft.focus();
         } catch (e3) {}
@@ -3500,29 +3531,22 @@
     }
 
     /* ---- Chat lifecycle (single place for all chat network activity) ----
-     * Chat is "wanted" only when: not destroyed, the extension probe has
-     * resolved, the extension is not handling chat, and the user has not
-     * hidden chat. startChat() opens the WebSocket + loads the channel
-     * catalog; stopChat() closes the socket and cancels reconnect timers.
-     * While stopped the room makes no chat requests at all. */
+     * Chat is "wanted" when not destroyed and the user has not hidden it.
+     * Extension presence never gates the in-page socket. startChat() opens
+     * the WebSocket + loads the channel catalog; stopChat() closes the
+     * socket and cancels reconnect timers. While stopped the room makes no
+     * chat requests at all. */
     function chatWanted() {
-      return (
-        !state.destroyed &&
-        !state.extHandoff &&
-        !state.chatHidden &&
-        !!state.extResolved
-      );
+      return !state.destroyed && !state.chatHidden && !!state.extResolved;
     }
 
-    /** User hid chat (no extension): chat-backed calls must stay quiet. */
+    /** User hid chat: chat-backed calls must stay quiet. */
     function chatOffByUser() {
-      return (
-        mode !== "sidepanel" && !state.extHandoff && !!state.chatHidden
-      );
+      return mode !== "sidepanel" && !!state.chatHidden;
     }
 
     function chatIdleLabel() {
-      return state.extHandoff ? "Extension chat" : "Chat hidden";
+      return "Chat hidden";
     }
 
     function startChat() {
@@ -3541,7 +3565,7 @@
     function stopChat() {
       state.chatActive = false;
       disconnectWs();
-      setConnUi(chatIdleLabel(), state.extHandoff ? "handoff" : "");
+      setConnUi(chatIdleLabel(), "");
     }
 
     /** Reconcile the socket with chatWanted(); safe to call any time. */
@@ -3557,19 +3581,10 @@
       else syncChatLifecycle();
     }
 
-    /* Rail button is always visible, left of Share:
-     *   extension present → "Open Chat" (hand off to the extension panel)
-     *   no extension      → "Hide chat" / "Show chat" (animated collapse). */
+    /* Rail button is always Hide chat / Show chat (never Open Chat). */
     function syncExtOpenBtn() {
       if (!extOpenBtn) return;
       extOpenBtn.hidden = false;
-      if (state.extHandoff) {
-        extOpenBtn.textContent = "Open Chat";
-        extOpenBtn.setAttribute("aria-label", "Open chat in Clevertree extension");
-        extOpenBtn.removeAttribute("aria-expanded");
-        extOpenBtn.setAttribute("data-mode", "open");
-        return;
-      }
       var hidden = !!state.chatHidden;
       extOpenBtn.textContent = hidden ? "Show chat" : "Hide chat";
       extOpenBtn.setAttribute("aria-label", hidden ? "Show chat" : "Hide chat");
@@ -3753,32 +3768,16 @@
     }
 
     function onExtOpenBtnClick() {
-      if (state.extHandoff) {
-        openExtensionChat();
-        return;
-      }
       setChatHidden(!state.chatHidden);
-      /* Persist only for the page (extension absent); never for side panel. */
+      /* Persist for page/embed hosts; never for the extension side panel. */
       if (mode !== "sidepanel") writeChatOpenPref(!state.chatHidden);
     }
 
-    function setExtHandoff(on) {
-      var next = !!on;
-      var was = !!state.extHandoff;
+    /** No-op stub kept so older callers / tests do not break if referenced. */
+    function setExtHandoff(_on) {
       state.extResolved = true;
-      if (was === next) {
-        syncChatLifecycle();
-        syncExtOpenBtn();
-        return;
-      }
-      state.extHandoff = next;
-      if (next) {
-        el.setAttribute("data-ext", "handoff");
-        setSiExpanded(true);
-        setComposerExpanded(false);
-      } else {
-        el.removeAttribute("data-ext");
-      }
+      state.extHandoff = false;
+      el.removeAttribute("data-ext");
       syncChatLifecycle();
       syncExtOpenBtn();
     }
@@ -3865,11 +3864,17 @@
       );
     }
 
-    function probeExtHandoff() {
+    /** Presence check only reveals the Advanced "Open extension" action. */
+    function syncExtOpenMenu(present) {
+      var section = $(el, '[data-role="ext-open-section"]');
+      if (section) section.hidden = !present;
+    }
+
+    function probeExtPresence() {
       if (mode === "sidepanel" || state.destroyed) return;
       function apply(present) {
         if (state.destroyed) return;
-        setExtHandoff(!!present);
+        syncExtOpenMenu(!!present);
       }
       var launcher = window.ClevertreeChatLauncher;
       if (launcher && typeof launcher.isExtensionPresent === "function") {
@@ -3892,16 +3897,23 @@
           onExtOpenBtnClick();
         };
       }
+      var extOpenMenuBtn = $(el, '[data-role="ext-open-menu"]');
+      if (extOpenMenuBtn) {
+        extOpenMenuBtn.onclick = function (ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          openExtensionChat();
+        };
+      }
       el.setAttribute("data-chat", state.chatHidden ? "hidden" : "shown");
       syncExtOpenBtn();
       if (mode === "sidepanel") return;
       function onExtMsg(ev) {
         var d = ev && ev.data;
         if (!d || d.source !== "clevertree-chat-extension") return;
-        if (d.type === "clevertree.extension.ready") probeExtHandoff();
+        if (d.type === "clevertree.extension.ready") probeExtPresence();
       }
       function onVis() {
-        if (document.visibilityState === "visible") probeExtHandoff();
+        if (document.visibilityState === "visible") probeExtPresence();
       }
       window.addEventListener("message", onExtMsg);
       document.addEventListener("visibilitychange", onVis);
@@ -4153,6 +4165,28 @@
         siteOrigin: opts.siteOrigin || "",
       }
     );
+
+    populateLogAttrSelect();
+    if (logSearchInput) {
+      logSearchInput.value = state.logQ || "";
+      logSearchInput.addEventListener("input", function () {
+        state.logQ = logSearchInput.value || "";
+        scheduleLogSearch();
+      });
+    }
+    if (logAttrSelect) {
+      logAttrSelect.addEventListener("change", function () {
+        state.logAttr = logAttrSelect.value || "active";
+        void fetchFilteredHistory();
+        sendIrcJoinFilters();
+      });
+    }
+    /* Default hydrate: active topic/domain on shared channels. */
+    if (activeTopicId() != null || activeDomain()) {
+      setTimeout(function () {
+        void fetchFilteredHistory();
+      }, 0);
+    }
 
     /* ---- SI tab strip: Browse + detail tabs (Flashback chat-first browsing) ----
      * Enabled when the channel is #flashback or channel-policy sets
@@ -4438,7 +4472,7 @@
       siRewriteShareUrl("browse");
     }
 
-    /** Short share URL: /chat?c={channel}&si={id} when on chat host; else ?si= on product hosts. */
+    /** Short share URL: /?c={channel}&si={id} on chat host; else ?si= on product hosts. */
     function siShareUrlFor(detailId) {
       var ch = siChannelKey();
       var id = String(detailId || "")
@@ -4454,7 +4488,8 @@
           host === "127.0.0.1" ||
           host === "localhost";
         if (onCt) {
-          var path = u.pathname.indexOf("/chat") === 0 ? "/chat" : u.pathname;
+          /* Chat-first home is `/`; legacy /chat still normalizes to `/`. */
+          var path = "/";
           var q = new URLSearchParams();
           q.set("c", ch);
           if (id) q.set("si", id);
@@ -5296,6 +5331,11 @@
             pinned: !!row.pinned,
           };
           if (typeof tsRaw === "number" && isFinite(tsRaw)) out.sentAt = tsRaw;
+          if (row.topic_id != null) out.topic_id = row.topic_id;
+          if (row.domain) out.domain = row.domain;
+          if (row.collection) out.collection = row.collection;
+          if (row.nd_group) out.nd_group = row.nd_group;
+          if (row.nd_post) out.nd_post = row.nd_post;
           return out;
         })
         .filter(function (m) {
@@ -5369,8 +5409,199 @@
     }
 
     /** Display rows = immutable server log + pending outbox (visual only). */
+    function activeTopicId() {
+      var ctx = opts.context || {};
+      if (ctx.topicId != null && ctx.topicId !== "") return Number(ctx.topicId);
+      if (opts.topicId != null && opts.topicId !== "") return Number(opts.topicId);
+      return null;
+    }
+
+    function activeDomain() {
+      var ctx = opts.context || {};
+      if (ctx.domain) return String(ctx.domain);
+      if (opts.domain) return String(opts.domain);
+      return "";
+    }
+
+    function historyApiBases() {
+      var out = [];
+      var mirrors = state.mirrors || opts.mirrors || [];
+      for (var i = 0; i < mirrors.length; i++) {
+        try {
+          var u = new URL(String(mirrors[i]));
+          if (u.protocol === "wss:") u.protocol = "https:";
+          else if (u.protocol === "ws:") u.protocol = "http:";
+          else continue;
+          u.pathname = "/chat/api/history";
+          u.search = "";
+          u.hash = "";
+          out.push(u.toString());
+        } catch (e) {}
+      }
+      var base = apiBase();
+      if (base) out.push(base.replace(/\/$/, "") + "/chat/api/history");
+      return out;
+    }
+
+    function currentHistoryFilters() {
+      var filters = {};
+      if (state.logQ) filters.q = state.logQ;
+      var mode = state.logAttr || "active";
+      if (mode === "all") {
+        /* no attribution constraint */
+      } else if (mode === "untagged") {
+        filters.untagged = "1";
+      } else if (mode.indexOf("t:") === 0) {
+        filters.topic_id = mode.slice(2);
+      } else if (mode.indexOf("d:") === 0) {
+        filters.domain = mode.slice(2);
+      } else if (mode.indexOf("c:") === 0) {
+        filters.collection = mode.slice(2);
+      } else if (mode === "active") {
+        var tid = activeTopicId();
+        var dom = activeDomain();
+        var ch = normalizeChannelName(opts.channel);
+        if (tid != null && !Number.isNaN(tid) && ch === "#pt") {
+          filters.topic_id = tid;
+        } else if (dom && (ch === "#web" || !ch)) {
+          filters.domain = dom;
+        } else if (tid != null && !Number.isNaN(tid)) {
+          filters.topic_id = tid;
+        } else if (dom) {
+          filters.domain = dom;
+        }
+      }
+      return filters;
+    }
+
+    function messageMatchesLogFilter(msg) {
+      if (!msg || !msg.text) return false;
+      var filters = currentHistoryFilters();
+      var q = String(filters.q || "")
+        .trim()
+        .toLowerCase();
+      if (q) {
+        var hay = (String(msg.text) + " " + String(msg.nick || "")).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      var tags = Tags.parseTags ? Tags.parseTags(msg.text) : [];
+      var topicId = msg.topic_id;
+      var domain = msg.domain;
+      var collection = msg.collection;
+      if (topicId == null || domain == null || collection == null) {
+        for (var i = 0; i < tags.length; i++) {
+          if (tags[i].kind === "t" && topicId == null && tags[i].topicId != null) {
+            topicId = tags[i].topicId;
+          }
+          if (tags[i].kind === "d" && !domain) domain = tags[i].domain;
+          if (tags[i].kind === "c" && !collection) collection = tags[i].collection;
+        }
+      }
+      if (filters.untagged) {
+        return topicId == null && !domain && !collection;
+      }
+      if (filters.topic_id != null && filters.topic_id !== "") {
+        return Number(topicId) === Number(filters.topic_id);
+      }
+      if (filters.domain) {
+        return String(domain || "").toLowerCase() === String(filters.domain).toLowerCase();
+      }
+      if (filters.collection) {
+        return String(collection || "") === String(filters.collection);
+      }
+      return true;
+    }
+
+    function populateLogAttrSelect() {
+      if (!logAttrSelect) return;
+      var cur = state.logAttr || "active";
+      var optsHtml =
+        '<option value="active">This topic / page</option>' +
+        '<option value="all">All on channel</option>' +
+        '<option value="untagged">Untagged only</option>';
+      var topics = (tagCfg && tagCfg.topics) || opts.topics || [];
+      for (var i = 0; i < topics.length; i++) {
+        var t = topics[i] || {};
+        var id = t.id;
+        if (id == null) continue;
+        var label = t.title || t.slug || "topic " + id;
+        optsHtml +=
+          '<option value="t:' +
+          esc(String(id)) +
+          '">Topic: ' +
+          esc(String(label)) +
+          "</option>";
+      }
+      var dom = activeDomain();
+      if (dom) {
+        optsHtml +=
+          '<option value="d:' + esc(dom) + '">Domain: ' + esc(dom) + "</option>";
+      }
+      logAttrSelect.innerHTML = optsHtml;
+      logAttrSelect.value = cur;
+      if (logAttrSelect.value !== cur) logAttrSelect.value = "active";
+    }
+
+    async function fetchFilteredHistory() {
+      var filters = currentHistoryFilters();
+      var channel = channelSlug();
+      var bases = historyApiBases();
+      var params = new URLSearchParams();
+      params.set("channel", channel);
+      params.set("limit", "100");
+      Object.keys(filters).forEach(function (k) {
+        if (filters[k] != null && filters[k] !== "") params.set(k, String(filters[k]));
+      });
+      for (var i = 0; i < bases.length; i++) {
+        try {
+          var url = bases[i] + (bases[i].indexOf("?") >= 0 ? "&" : "?") + params.toString();
+          var res = await fetch(url, { credentials: "omit", cache: "no-store" });
+          if (!res.ok) continue;
+          var data = await res.json();
+          var messages = data.messages || data.lines || [];
+          if (Array.isArray(messages)) {
+            hydrateHistory(messages, true);
+            return true;
+          }
+        } catch (e) {}
+      }
+      /* Fall back to client-side filter of whatever is already loaded. */
+      renderStream();
+      return false;
+    }
+
+    function scheduleLogSearch() {
+      if (state.logSearchTimer) clearTimeout(state.logSearchTimer);
+      state.logSearchTimer = setTimeout(function () {
+        state.logSearchTimer = null;
+        void fetchFilteredHistory();
+        sendIrcJoinFilters();
+      }, 280);
+    }
+
+    function sendIrcJoinFilters() {
+      if (!state.ws || state.ws.readyState !== 1) return;
+      var filters = currentHistoryFilters();
+      var payload = {
+        type: "join",
+        channel: opts.channel,
+        limit: 100,
+      };
+      Object.keys(filters).forEach(function (k) {
+        payload[k] = filters[k];
+      });
+      try {
+        state.ws.send(JSON.stringify(payload));
+      } catch (e) {}
+    }
+
     function displayRows() {
-      return (state.messages || []).concat(state.pendingOutbox || []);
+      var rows = (state.messages || []).concat(state.pendingOutbox || []);
+      var filtering =
+        !!(state.logQ && String(state.logQ).trim()) ||
+        (state.logAttr && state.logAttr !== "all");
+      if (!filtering) return rows;
+      return rows.filter(messageMatchesLogFilter);
     }
 
     function paintGroup(group, prefs) {
@@ -5445,7 +5676,14 @@
       var rows = displayRows();
       if (!rows.length) {
         stream.innerHTML =
-          '<div class="empty"><h2>Start the conversation.</h2><p>Ask a question or share what you know. Posts are public.</p></div>';
+          '<div class="empty">' +
+          "<h2>Ask for help.</h2>" +
+          "<p>Posts are public. Try one of these:</p>" +
+          '<ul class="empty-prompts">' +
+          "<li>Why does my garage outlet lose power when the lights turn off?</li>" +
+          "<li>How do I organize a neighborhood search for a lost pet?</li>" +
+          "<li>What should I check before calling a plumber about a slow drain?</li>" +
+          "</ul></div>";
         return;
       }
       var groups = groupMessagesForDisplay(rows, state.coalescePrefs);
@@ -6156,16 +6394,13 @@
         ws.onopen = function () {
           state.connected = true;
           setConnUi("IRC connected", "Mirror current");
+          sendIrcJoinFilters();
           if (typeof opts.onOpen === "function") opts.onOpen(ws);
         };
         ws.onclose = function () {
           if (state.ws !== ws) return;
           state.ws = null;
           state.connected = false;
-          if (state.extHandoff) {
-            setConnUi("Extension chat", "handoff");
-            return;
-          }
           if (!chatWanted() || !state.chatActive) {
             setConnUi(chatIdleLabel(), "");
             return;
@@ -6224,6 +6459,10 @@
             hydrateHistory(data.lines || data.chat_history || data, true);
             return;
           }
+          if (typ === "history_done") {
+            /* chat-edge filtered backlog finished; stream already has history:true lines */
+            return;
+          }
           if (typ === "media.review") {
             applyMediaReviewEvent(data);
             return;
@@ -6274,9 +6513,15 @@
                 line.body ||
                 comment.body ||
                 "",
-              time: data.time || line.ts || "",
+              time: data.time || line.ts || data.ts || "",
               sentAt: Date.now(),
             };
+            if (data.topic_id != null) msg.topic_id = data.topic_id;
+            if (data.domain) msg.domain = data.domain;
+            if (data.collection) msg.collection = data.collection;
+            if (data.nd_group) msg.nd_group = data.nd_group;
+            if (data.nd_post) msg.nd_post = data.nd_post;
+            if (data.history) msg.history = true;
             if (!msg.text) return;
             var clientId =
               data.client_id ||
@@ -6323,12 +6568,13 @@
         renderAiFindings({ tracked_problems: demo, exists: false });
       }
     });
+    wireExtPresence();
     if (mode === "sidepanel") {
       syncChatLifecycle();
     } else {
-      wireExtPresence();
       if (state.chatHidden) setConnUi(chatIdleLabel(), "");
-      probeExtHandoff();
+      else syncChatLifecycle();
+      probeExtPresence();
     }
     wireFullscreen();
 

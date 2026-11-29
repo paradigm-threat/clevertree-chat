@@ -41,6 +41,8 @@ INBOX_UPLOAD_PATHS = {
 # Static files Google (and anyone) may fetch. Everything else under ROOT is 404 —
 # including directory listings of scripts/, clevertree_chat/, infra/, etc.
 PUBLIC_STATIC_EXACT = {
+    "/",
+    "/index.html",
     "/styles.css",
     "/favicon.ico",
     "/icon-128x128.png",
@@ -48,13 +50,18 @@ PUBLIC_STATIC_EXACT = {
 }
 PUBLIC_STATIC_PREFIXES = (
     "/chat",
+    "/extension",
+    "/dev",
+    "/forest",
     "/fronts/",
     "/assets/",
+    "/downloads/",
 )
 
 ROBOTS_TXT = """\
 User-agent: *
 Disallow: /
+Allow: /
 Allow: /chat
 Allow: /fronts/
 Allow: /assets/
@@ -174,6 +181,9 @@ class ChatHandler(SimpleHTTPRequestHandler):
         if not self._is_public_static(path):
             self.send_error(404, "Not found")
             return
+        if path in ("/", "/index.html"):
+            self.path = "/index.html"
+            return super().do_GET()
         if path == "/chat" or path.startswith("/chat/"):
             self.path = "/chat/index.html"
             return super().do_GET()
@@ -202,7 +212,9 @@ class ChatHandler(SimpleHTTPRequestHandler):
         if not self._is_public_static(path):
             self.send_error(404, "Not found")
             return
-        if path == "/chat" or path.startswith("/chat/"):
+        if path in ("/", "/index.html"):
+            self.path = "/index.html"
+        elif path == "/chat" or path.startswith("/chat/"):
             self.path = "/chat/index.html"
         return super().do_HEAD()
 

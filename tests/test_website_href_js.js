@@ -84,18 +84,25 @@ assert(chatPage.includes("location.origin"), "local/api hosts use same-origin AP
 const manifest = JSON.parse(
   fs.readFileSync(path.join(__dirname, "../site.webmanifest"), "utf8"),
 );
-assert(manifest.start_url === "/chat/" || manifest.start_url === "/chat", "PWA start_url must be /chat");
+assert(manifest.start_url === "/" || manifest.start_url === "./", "PWA start_url must be / (chat-first home)");
 assert(manifest.display === "standalone", "PWA display standalone");
 
 const sw = fs.readFileSync(path.join(__dirname, "../sw.js"), "utf8");
-assert(sw.includes('"/chat/"') || sw.includes('"/chat"'), "SW precaches /chat");
+assert(sw.includes('"/"'), "SW precaches home room");
 assert(sw.includes("site.webmanifest"), "SW precaches manifest");
-assert(sw.includes("clevertree-shell-v3"), "SW cache bumped for room nick UI");
+assert(sw.includes("clevertree-shell-v4"), "SW cache bumped for chat-first home");
 assert(sw.includes('"/fronts/room/clevertree-room.js"'), "SW precaches room JS");
 assert(
   sw.includes('pathname.startsWith("/fronts/room/")'),
   "SW network-first for /fronts/room/ so nick UI updates ship"
 );
+
+const homePage = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
+assert(homePage.includes("room-root"), "home mounts room-root");
+assert(homePage.includes("CleverTreeRoom"), "home mounts CleverTreeRoom");
+assert(homePage.includes("page-room"), "home uses thin room chrome");
+assert(/q\.get\(["']c["']\)/.test(homePage) || homePage.includes('q.get("c")'), "home preserves ?c=");
+assert(homePage.includes("siOpenId") || homePage.includes('q.get("si")'), "home preserves ?si=");
 assert(
   !/nick:\s*["']you["']/.test(chatPage),
   "chat page must not hard-code nick you; room uses localStorage / composer"

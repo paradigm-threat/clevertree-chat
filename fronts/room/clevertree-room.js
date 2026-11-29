@@ -924,6 +924,19 @@
       '<button type="button" class="menu-action" data-role="ext-pref-reset">Reset external player choice</button>' +
       '<p class="menu-hint">Asks again which player to use for videos the browser cannot play.</p>' +
       "</div>" +
+      '<div class="menu-section" data-role="ext-open-section" hidden>' +
+      '<label class="menu-label">Browser extension</label>' +
+      '<button type="button" class="menu-action" data-role="ext-open-menu">Open Clevertree extension</button>' +
+      '<p class="menu-hint">Optional companion side panel. Does not hide this in-page room.</p>' +
+      "</div>" +
+      '<div class="menu-section" data-role="site-links-section">' +
+      '<label class="menu-label">About</label>' +
+      '<div class="menu-identity-actions">' +
+      '<a class="menu-action" href="/extension">Get the extension</a>' +
+      '<a class="menu-action" href="/dev">Dev brief</a>' +
+      '<a class="menu-action" href="/forest">Forest manifesto</a>' +
+      "</div>" +
+      "</div>" +
       '<p class="menu-hint" data-role="ext-id-diag" hidden></p>' +
       "</div></div></nav>" +
       '<div class="body" data-role="body" aria-label="' +
@@ -944,8 +957,8 @@
         ? '<p class="networker-mode-label" data-role="networker-mode-label">Networker</p>'
         : "") +
       '<div class="si-rail-actions" data-role="si-rail-actions">' +
-      /* Always visible: "Open Chat" when the extension is present, else
-       * "Hide chat" / "Show chat" toggles the chat stack. */
+      /* Always visible: Hide chat / Show chat. Extension presence never
+       * replaces this with Open Chat or hides the in-page room. */
       '<button type="button" class="si-ext-open" data-role="ext-open" data-mode="hide" aria-label="Hide chat" aria-expanded="true">' +
       "Hide chat" +
       "</button>" +
@@ -1604,15 +1617,15 @@
       pin: null,
       /* Flashback: live "N movies now showing" from index.json (not IRC pin names). */
       catalogSubtitle: "",
-      /* Extension owns chat: SI stays; in-page WS skipped. */
+      /* Legacy flag; auto-handoff removed — presence never hides in-page chat. */
       extHandoff: false,
       /* First-visit default: shown. Restored from CHAT_OPEN_KEY when the page
        * (not the extension side panel) hosts the room. */
       chatHidden: mode !== "sidepanel" && readChatOpenPref() === false,
       /* Chat lifecycle: true only while the WebSocket / catalog are running. */
       chatActive: false,
-      /* Page mode waits for the extension probe before touching the network. */
-      extResolved: mode === "sidepanel",
+      /* Ready immediately — no longer wait on extension ping before connecting. */
+      extResolved: true,
       reconnectTimer: null,
       nickDirty: false,
       maximized: false,
@@ -2703,7 +2716,7 @@
           id = localStorage.getItem("clevertree.extension.id") || "";
         } catch (e2) {}
         extIdDiag.hidden = !id;
-        extIdDiag.textContent = id ? "Extension handoff id: " + id : "";
+        extIdDiag.textContent = id ? "Extension id: " + id : "";
       }
     }
 
@@ -3492,7 +3505,7 @@
         } catch (e2) {}
       }
       restartChat();
-      if (force && draft && !state.extHandoff) {
+      if (force && draft) {
         try {
           draft.focus();
         } catch (e3) {}
@@ -3518,29 +3531,22 @@
     }
 
     /* ---- Chat lifecycle (single place for all chat network activity) ----
-     * Chat is "wanted" only when: not destroyed, the extension probe has
-     * resolved, the extension is not handling chat, and the user has not
-     * hidden chat. startChat() opens the WebSocket + loads the channel
-     * catalog; stopChat() closes the socket and cancels reconnect timers.
-     * While stopped the room makes no chat requests at all. */
+     * Chat is "wanted" when not destroyed and the user has not hidden it.
+     * Extension presence never gates the in-page socket. startChat() opens
+     * the WebSocket + loads the channel catalog; stopChat() closes the
+     * socket and cancels reconnect timers. While stopped the room makes no
+     * chat requests at all. */
     function chatWanted() {
-      return (
-        !state.destroyed &&
-        !state.extHandoff &&
-        !state.chatHidden &&
-        !!state.extResolved
-      );
+      return !state.destroyed && !state.chatHidden && !!state.extResolved;
     }
 
-    /** User hid chat (no extension): chat-backed calls must stay quiet. */
+    /** User hid chat: chat-backed calls must stay quiet. */
     function chatOffByUser() {
-      return (
-        mode !== "sidepanel" && !state.extHandoff && !!state.chatHidden
-      );
+      return mode !== "sidepanel" && !!state.chatHidden;
     }
 
     function chatIdleLabel() {
-      return state.extHandoff ? "Extension chat" : "Chat hidden";
+      return "Chat hidden";
     }
 
     function startChat() {
@@ -3559,7 +3565,7 @@
     function stopChat() {
       state.chatActive = false;
       disconnectWs();
-      setConnUi(chatIdleLabel(), state.extHandoff ? "handoff" : "");
+      setConnUi(chatIdleLabel(), "");
     }
 
     /** Reconcile the socket with chatWanted(); safe to call any time. */
@@ -3575,19 +3581,10 @@
       else syncChatLifecycle();
     }
 
-    /* Rail button is always visible, left of Share:
-     *   extension present → "Open Chat" (hand off to the extension panel)
-     *   no extension      → "Hide chat" / "Show chat" (animated collapse). */
+    /* Rail button is always Hide chat / Show chat (never Open Chat). */
     function syncExtOpenBtn() {
       if (!extOpenBtn) return;
       extOpenBtn.hidden = false;
-      if (state.extHandoff) {
-        extOpenBtn.textContent = "Open Chat";
-        extOpenBtn.setAttribute("aria-label", "Open chat in Clevertree extension");
-        extOpenBtn.removeAttribute("aria-expanded");
-        extOpenBtn.setAttribute("data-mode", "open");
-        return;
-      }
       var hidden = !!state.chatHidden;
       extOpenBtn.textContent = hidden ? "Show chat" : "Hide chat";
       extOpenBtn.setAttribute("aria-label", hidden ? "Show chat" : "Hide chat");
@@ -3771,32 +3768,16 @@
     }
 
     function onExtOpenBtnClick() {
-      if (state.extHandoff) {
-        openExtensionChat();
-        return;
-      }
       setChatHidden(!state.chatHidden);
-      /* Persist only for the page (extension absent); never for side panel. */
+      /* Persist for page/embed hosts; never for the extension side panel. */
       if (mode !== "sidepanel") writeChatOpenPref(!state.chatHidden);
     }
 
-    function setExtHandoff(on) {
-      var next = !!on;
-      var was = !!state.extHandoff;
+    /** No-op stub kept so older callers / tests do not break if referenced. */
+    function setExtHandoff(_on) {
       state.extResolved = true;
-      if (was === next) {
-        syncChatLifecycle();
-        syncExtOpenBtn();
-        return;
-      }
-      state.extHandoff = next;
-      if (next) {
-        el.setAttribute("data-ext", "handoff");
-        setSiExpanded(true);
-        setComposerExpanded(false);
-      } else {
-        el.removeAttribute("data-ext");
-      }
+      state.extHandoff = false;
+      el.removeAttribute("data-ext");
       syncChatLifecycle();
       syncExtOpenBtn();
     }
@@ -3883,11 +3864,17 @@
       );
     }
 
-    function probeExtHandoff() {
+    /** Presence check only reveals the Advanced "Open extension" action. */
+    function syncExtOpenMenu(present) {
+      var section = $(el, '[data-role="ext-open-section"]');
+      if (section) section.hidden = !present;
+    }
+
+    function probeExtPresence() {
       if (mode === "sidepanel" || state.destroyed) return;
       function apply(present) {
         if (state.destroyed) return;
-        setExtHandoff(!!present);
+        syncExtOpenMenu(!!present);
       }
       var launcher = window.ClevertreeChatLauncher;
       if (launcher && typeof launcher.isExtensionPresent === "function") {
@@ -3910,16 +3897,23 @@
           onExtOpenBtnClick();
         };
       }
+      var extOpenMenuBtn = $(el, '[data-role="ext-open-menu"]');
+      if (extOpenMenuBtn) {
+        extOpenMenuBtn.onclick = function (ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          openExtensionChat();
+        };
+      }
       el.setAttribute("data-chat", state.chatHidden ? "hidden" : "shown");
       syncExtOpenBtn();
       if (mode === "sidepanel") return;
       function onExtMsg(ev) {
         var d = ev && ev.data;
         if (!d || d.source !== "clevertree-chat-extension") return;
-        if (d.type === "clevertree.extension.ready") probeExtHandoff();
+        if (d.type === "clevertree.extension.ready") probeExtPresence();
       }
       function onVis() {
-        if (document.visibilityState === "visible") probeExtHandoff();
+        if (document.visibilityState === "visible") probeExtPresence();
       }
       window.addEventListener("message", onExtMsg);
       document.addEventListener("visibilitychange", onVis);
@@ -4478,7 +4472,7 @@
       siRewriteShareUrl("browse");
     }
 
-    /** Short share URL: /chat?c={channel}&si={id} when on chat host; else ?si= on product hosts. */
+    /** Short share URL: /?c={channel}&si={id} on chat host; else ?si= on product hosts. */
     function siShareUrlFor(detailId) {
       var ch = siChannelKey();
       var id = String(detailId || "")
@@ -4494,7 +4488,8 @@
           host === "127.0.0.1" ||
           host === "localhost";
         if (onCt) {
-          var path = u.pathname.indexOf("/chat") === 0 ? "/chat" : u.pathname;
+          /* Chat-first home is `/`; legacy /chat still normalizes to `/`. */
+          var path = "/";
           var q = new URLSearchParams();
           q.set("c", ch);
           if (id) q.set("si", id);
@@ -6406,10 +6401,6 @@
           if (state.ws !== ws) return;
           state.ws = null;
           state.connected = false;
-          if (state.extHandoff) {
-            setConnUi("Extension chat", "handoff");
-            return;
-          }
           if (!chatWanted() || !state.chatActive) {
             setConnUi(chatIdleLabel(), "");
             return;
@@ -6577,12 +6568,13 @@
         renderAiFindings({ tracked_problems: demo, exists: false });
       }
     });
+    wireExtPresence();
     if (mode === "sidepanel") {
       syncChatLifecycle();
     } else {
-      wireExtPresence();
       if (state.chatHidden) setConnUi(chatIdleLabel(), "");
-      probeExtHandoff();
+      else syncChatLifecycle();
+      probeExtPresence();
     }
     wireFullscreen();
 

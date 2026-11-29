@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * ADA contrast for the marketing /chat page room mount.
+ * ADA contrast for the chat-first home room mount.
  * Embed shell contrast lives in a11y-room-contrast.spec.ts.
  */
 
@@ -15,7 +15,7 @@ async function openChatRoom(page: Page, theme: "light" | "dark") {
       document.documentElement.setAttribute("data-theme", t);
     } catch (_) {}
   }, theme);
-  await page.goto("/chat");
+  await page.goto("/");
   const room = page.locator(".room, .ct-room").first();
   await expect(room).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-role="send"]')).toBeVisible({
@@ -65,11 +65,11 @@ async function expectNoSeriousContrast(page: Page, label: string) {
 test.describe("chat page room a11y contrast", () => {
   test("chat room meets WCAG AA contrast (light)", async ({ page }) => {
     await openChatRoom(page, "light");
-    await expectNoSeriousContrast(page, "light /chat room");
+    await expectNoSeriousContrast(page, "light / room");
   });
 
   test("chat room meets WCAG AA contrast (dark)", async ({ page }) => {
     await openChatRoom(page, "dark");
-    await expectNoSeriousContrast(page, "dark /chat room");
+    await expectNoSeriousContrast(page, "dark / room");
   });
 });

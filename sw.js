@@ -1,11 +1,7 @@
 /* Clevertree Chat PWA service worker */
-const SHELL_CACHE = "clevertree-shell-v3";
+const SHELL_CACHE = "clevertree-shell-v4";
 const SHELL_URLS = [
   "/",
-  "/chat/",
-  "/chat/flock-cameras",
-  "/try/",
-  "/w/",
   "/offline.html",
   "/site.webmanifest",
   "/android-chrome-192x192.png",
@@ -63,8 +59,7 @@ self.addEventListener("fetch", (event) => {
         .catch(async () => {
           return (
             (await caches.match(req)) ||
-            (await caches.match("/chat/")) ||
-            (await caches.match("/try/")) ||
+            (await caches.match("/")) ||
             (await caches.match("/offline.html")) ||
             Response.error()
           );

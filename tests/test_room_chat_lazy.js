@@ -153,9 +153,9 @@ async function main() {
       await ctx.close();
     }
 
-    // 6. Extension present (handoff): no in-page chat, no persisted effect.
+    // 6. Extension present: in-page chat still connects; rail stays Hide chat.
     {
-      const { ctx, net } = await newCtx(() => {
+      const { ctx } = await newCtx(() => {
         localStorage.setItem("clevertree.extension.id", "fakeextensionid");
         window.chrome = { runtime: { sendMessage: (id, msg, cb) => cb({ ok: true }) } };
       });
@@ -163,10 +163,19 @@ async function main() {
       await page.goto(live());
       await page.waitForSelector('[data-role="ext-open"]');
       await settle(page);
-      assert.strictEqual(await page.locator('[data-role="ext-open"]').getAttribute("data-mode"), "open");
-      assert.strictEqual(await wsCount(page), 0, "extension handoff: no in-page websocket");
-      assert.strictEqual(chatNet(net).length, 0, "extension handoff: no chat requests");
-      assert.strictEqual(await page.evaluate((k) => localStorage.getItem(k), KEY), null);
+      assert.strictEqual(
+        await page.locator('[data-role="ext-open"]').getAttribute("data-mode"),
+        "hide"
+      );
+      assert.strictEqual(
+        await page.locator('[data-role="ext-open"]').textContent(),
+        "Hide chat"
+      );
+      assert.strictEqual(await wsCount(page), 1, "extension present: in-page websocket still opens");
+      assert.strictEqual(
+        await page.evaluate(() => document.querySelector(".room")?.getAttribute("data-ext")),
+        null
+      );
       await ctx.close();
     }
 

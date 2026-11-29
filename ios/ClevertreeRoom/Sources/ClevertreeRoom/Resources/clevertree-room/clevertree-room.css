@@ -108,6 +108,40 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   max-height:min(calc(var(--room-viewport-height) * 0.5),360px);
   z-index:30;
 }
+.room .chat-log-head{
+  flex-wrap:wrap;
+}
+.room .log-tools{
+  flex:1 1 100%;
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  align-items:center;
+  margin-top:2px;
+}
+.room .log-search{
+  flex:1 1 140px;
+  min-width:120px;
+  min-height:32px;
+  border:1px solid var(--ct-control-border,#9eafa3);
+  border-radius:8px;
+  padding:4px 10px;
+  font:12px/1.3 var(--sans,system-ui,sans-serif);
+  background:var(--white);
+  color:var(--ink);
+  box-sizing:border-box;
+}
+.room .log-attr{
+  flex:0 1 160px;
+  min-height:32px;
+  border:1px solid var(--ct-control-border,#9eafa3);
+  border-radius:8px;
+  padding:4px 8px;
+  font:12px/1.3 var(--sans,system-ui,sans-serif);
+  background:var(--white);
+  color:var(--ink);
+  box-sizing:border-box;
+}
 /* Menu button sits in the SI rail header (not floating). */
 .room .menu-fab{
   position:relative;
@@ -625,6 +659,31 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 }
 .room .composer .tools{flex:none;margin-top:8px}
 .room .composer .pending-media{flex:none}
+.room .composer .composebox .compose-privacy{
+  margin:0 0 6px;
+  padding:6px 8px;
+  font:12px/1.4 var(--sans);
+  color:var(--amber);
+  background:var(--amberbg);
+  border-radius:6px;
+}
+.room .composer .composebox .compose-guest-hint{
+  margin:0 0 6px;
+  font:11px/1.35 var(--sans);
+  color:var(--muted);
+}
+.room .composer.composer-collapsed .composebox .compose-privacy,
+.room .composer.composer-collapsed .composebox .compose-guest-hint{
+  display:none;
+}
+.room .empty-prompts{
+  margin:10px 0 0;
+  padding-left:1.1rem;
+  color:var(--muted);
+  font-size:13px;
+  line-height:1.45;
+}
+.room .empty-prompts li{margin:0.35rem 0}
 .room .composer .composebox .nick-input{
   display:block;
   width:100%;
@@ -633,8 +692,8 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   border-bottom:1px solid var(--line);
   background:transparent;
   color:var(--ink);
-  font:12px/1.35 var(--sans);
-  padding:6px 2px 5px;
+  font:16px/1.35 var(--sans);
+  padding:8px 2px 6px;
   margin:0 0 4px;
   outline:none;
 }
@@ -662,10 +721,15 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   gap:6px;
   margin:8px 0;
 }
-.room .menu-action{
+.room .menu-action,
+.room a.menu-action{
   font-size:12px;
   padding:6px 8px;
   border:1px solid var(--line);
+  text-decoration:none;
+  color:inherit;
+  display:inline-flex;
+  align-items:center;
   border-radius:6px;
   background:var(--white);
   color:var(--ink);
@@ -1259,34 +1323,10 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   outline:3px solid #a57026;
   outline-offset:3px;
 }
-.room[data-ext="handoff"] .chat-stack,
-.room[data-ext="handoff"] .panel-gutter{
-  display:none!important;
-}
-.room[data-ext="handoff"] .si-panel,
-.room[data-ext="handoff"] .si-panel.si-collapsed,
-.room[data-ext="handoff"] .si-panel.si-expanded{
-  flex:1 1 auto!important;
-  width:100%!important;
-  max-width:none!important;
-  max-height:none!important;
-  min-height:0;
-}
-.room[data-ext="handoff"] .si-panel.si-collapsed .si-strip-body{
-  display:block;
-}
-.room[data-ext="handoff"] .si-panel.si-collapsed .si-tabs{
-  display:flex;
-}
-.room[data-ext="handoff"][data-chrome="row"] .si-panel.si-expanded{
-  flex:1 1 auto!important;
-  width:100%!important;
-}
-
 /*
- * Hide chat / Show chat (no extension). JS tweens px sizes with CSS
- * transitions (.chat-animating); these rules are the resting hidden state,
- * same footprint as extension handoff: SI fills the body, chat-stack gone.
+ * Hide chat / Show chat. JS tweens px sizes with CSS transitions
+ * (.chat-animating); these rules are the resting hidden state: SI fills
+ * the body, chat-stack gone.
  */
 .room[data-chat="hidden"]:not(.chat-animating) .chat-stack,
 .room[data-chat="hidden"]:not(.chat-animating) .panel-gutter{

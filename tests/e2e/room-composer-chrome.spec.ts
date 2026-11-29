@@ -595,7 +595,7 @@ test.describe("channel switch placeholder", () => {
     await page.locator('[data-role="channel-switch"]').click();
     await page.locator('[data-role="channel-menu"] [data-channel="#web"]').click();
     await expect(page.locator('[data-role="channel-tag"]')).toHaveText("#web");
-    await expect(draft).toHaveAttribute("placeholder", /Help me with a problem/);
+    await expect(draft).toHaveAttribute("placeholder", /What do you need help with/);
     await expect(draft).not.toHaveAttribute("placeholder", /Please change the SI panel/);
 
     /* And back: #web → #flashback restores the Flashback prompt. */

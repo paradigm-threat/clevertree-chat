@@ -2,12 +2,12 @@ import { expect, test } from "@playwright/test";
 
 /**
  * Durable room E2E against local chat_host (see playwright.config.ts webServer).
- * Marketing /chat mounts CleverTreeRoom (#web); board widget is retired.
+ * Marketing home (/) mounts CleverTreeRoom (#web); board widget is retired.
  * Sends go over WebSocket privmsg → host submit (not a composer HTTP POST).
  */
 test.describe("durable chat room", () => {
   test("room loads live; no Continue; post appears in history", async ({ page }) => {
-    await page.goto("/chat");
+    await page.goto("/");
     const room = page.locator(".room, .ct-room").first();
     await expect(room).toBeVisible({ timeout: 15_000 });
 
@@ -50,7 +50,7 @@ test.describe("durable chat room", () => {
         );
       } catch (_) {}
     });
-    await page.goto("/chat");
+    await page.goto("/");
     const room = page.locator(".room, .ct-room").first();
     await expect(room).toBeVisible({ timeout: 15_000 });
     const draft = room.locator('[data-role="draft"]');
@@ -104,7 +104,7 @@ test.describe("durable chat room", () => {
   });
 
   test("confirm dialog cancels without posting", async ({ page }) => {
-    await page.goto("/chat");
+    await page.goto("/");
     const room = page.locator(".room, .ct-room").first();
     await expect(room).toBeVisible({ timeout: 15_000 });
     const draft = room.locator('[data-role="draft"]');
@@ -143,7 +143,7 @@ test.describe("durable chat room", () => {
     page.on("request", (req) => {
       if (/\/api\/chat/.test(req.url())) chatApi.push(req.method() + " " + req.url());
     });
-    await page.goto("/chat");
+    await page.goto("/");
     const room = page.locator(".room, .ct-room").first();
     await expect(room).toBeVisible({ timeout: 15_000 });
     const toggle = room.locator('[data-role="ext-open"]');

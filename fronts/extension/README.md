@@ -8,8 +8,7 @@ MV3 side panel. **Debate board** = shared IRC room + SI panel. Works on **any we
 - Product hosts (e.g. paradigmthreat.net → `#pt`, myproblem.app → craft channels) via `channel-route.js`.
 - **Networker** (Gather / Track / Refresh) is **off by default**. Enable only in **Options**.
 - Theme: Options or room toggle; packs in `room/themes/` (system / light / dark).
-- **Exclusive surface with host sites:** pages may quiet-`ping` (`clevertree.chat.toggle` + `action: "ping"`) via `externally_connectable`. Ping must **not** open the side panel. When present, hosts (e.g. MyProblem) skip the in-page room WebSocket and show a single Open control that calls `action: "open"`. Fail-open if ping fails. No SharedWorker / SW-owned socket yet — each mounted room still owns its own WS.
-- **Full-page room handoff:** `live.html` / `CleverTreeRoom` (non-sidepanel) probes the same ping. When the extension is present, SI fills the page (`data-ext="handoff"`) and an **Open Chat** control stays in the SI rail head (right of tabs). Click opens/focuses the side panel with `channel` (+ optional `title`). Chrome does not reliably signal side-panel close, so the button stays visible.
+- **Quiet ping:** pages may `ping` (`clevertree.chat.toggle` + `action: "ping"`) via `externally_connectable` without opening the side panel. Clevertree room mounts use ping only to reveal Advanced → **Open Clevertree extension**; they do **not** hide in-page chat or stop the WebSocket. Host corner launchers may still prefer `action: "open"` when the user clicks Chat. Fail-open if ping fails. Each mounted room owns its own WS (page + panel may both be open).
 
 ## Load unpacked (ready to test)
 

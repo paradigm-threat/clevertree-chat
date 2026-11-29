@@ -3,23 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chat · Clevertree Chat</title>
-  <meta name="description" content="Live #web IRC room and SI panel for Clevertree Chat. One shared public room.">
-  <meta name="robots" content="noindex, nofollow">
+  <title>Clevertree Chat</title>
+  <meta name="description" content="Live public IRC room and SI panel for Clevertree Chat.">
+  <meta name="robots" content="noindex, follow">
   <meta name="theme-color" content="#F2F4EF">
-  <link rel="canonical" href="https://clevertree.chat/chat">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Clevertree Chat">
-  <meta property="og:title" content="Chat · Clevertree Chat">
-  <meta property="og:description" content="One shared #web room. IRC transcript + SI panel.">
-  <meta property="og:url" content="https://clevertree.chat/chat">
-  <meta property="og:image" content="https://clevertree.chat/images/og-default.jpg">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="https://clevertree.chat/images/og-default.jpg">
+  <link rel="canonical" href="https://clevertree.chat/">
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-  <link rel="manifest" href="/site.webmanifest">
   <script>
     try {
       var t = localStorage.getItem("ct-theme") || localStorage.getItem("clevertree.room.theme");
@@ -31,37 +21,26 @@
   <link rel="stylesheet" href="/fronts/room/tokens.css">
   <link rel="stylesheet" href="/fronts/room/clevertree-room.css">
 </head>
-<body class="page-chat">
+<body class="page-room">
+  <!-- Local API host + e2e still serve /chat; production Vercel 301s /chat → /. -->
   <a class="skip" href="#main">Skip to content</a>
-  <header class="site-head">
-    <div class="wrap nav">
+  <header class="site-head site-head-thin">
+    <div class="wrap nav nav-thin">
       <a class="wordmark" href="/">
         <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 79V21 M50 56L26 35 M26 35V23 M26 35H38 M50 43L73 22 M73 22H61 M73 22V34 M50 70L77 55 M77 55H65 M77 55V67" fill="none" stroke="currentColor" stroke-width="6.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>Clevertree Chat</span>
       </a>
-      <nav aria-label="Primary">
-        <a href="/chat" aria-current="page">Chat</a>
+      <nav class="nav-secondary" aria-label="Secondary">
         <a href="/extension">Extension</a>
         <a href="/dev">Dev</a>
+        <a href="/forest">Forest</a>
       </nav>
       <button type="button" class="theme" data-theme-toggle aria-label="Switch theme">◐</button>
     </div>
   </header>
-  <main id="main">
-    <div class="wrap chat-wrap">
-      <div class="chat-notice">
-        <span>Public IRC room <code class="mono">#web</code></span>
-        <a href="/">About Clevertree Chat</a>
-      </div>
-      <div id="room-root" class="chat-host-root" aria-label="Clevertree Chat room"></div>
-    </div>
+  <main id="main" class="room-main">
+    <div id="room-root" class="chat-host-root" aria-label="Clevertree Chat room"></div>
   </main>
-  <footer>
-    <div class="wrap foot">
-      <span>Clevertree Chat</span>
-      <a href="/forest">Forest manifesto</a>
-    </div>
-  </footer>
   <script src="/fronts/room/context-tags.js"></script>
   <script src="/fronts/room/channel-route.js"></script>
   <script src="/fronts/room/guest-nicks.js"></script>
@@ -72,13 +51,11 @@
       var root = document.getElementById("room-root");
       if (!root || !window.CleverTreeRoom) return;
       var q = new URLSearchParams(location.search);
-      /* Canonical share: /chat?c=flashback&si=slug */
       var channelRaw = q.get("c") || q.get("channel") || "web";
       var channel = String(channelRaw).trim();
       if (channel.charAt(0) !== "#") channel = "#" + channel;
       var siOpenId = q.get("si") || "";
       var title = q.get("title") || (channel === "#web" ? "Clevertree Chat" : "Clevertree");
-      // Marketing host needs the API origin; api host + local e2e stay same-origin.
       var h = location.hostname;
       var sameOrigin =
         h === "api.clevertree.chat" || h === "127.0.0.1" || h === "localhost";
@@ -94,13 +71,6 @@
       var prodWs =
         "wss://api.clevertree.chat/api/chat/ws?topic=" +
         encodeURIComponent(topic);
-      var notice = document.querySelector(".chat-notice span");
-      if (notice) {
-        notice.innerHTML =
-          "Public IRC room <code class=\"mono\">" +
-          channel.replace(/</g, "&lt;") +
-          "</code>";
-      }
       CleverTreeRoom.mount(root, {
         mode: "page",
         channel: channel,

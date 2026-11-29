@@ -3,6 +3,16 @@
   "trailingSlash": false,
   "redirects": [
     {
+      "source": "/chat",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/chat/",
+      "destination": "/",
+      "permanent": true
+    },
+    {
       "source": "/trees",
       "destination": "/forest",
       "permanent": true
@@ -14,57 +24,37 @@
     },
     {
       "source": "/try",
-      "destination": "/chat",
+      "destination": "/",
       "permanent": true
     },
     {
       "source": "/try/",
-      "destination": "/chat",
+      "destination": "/",
       "permanent": true
     },
     {
       "source": "/try/:path*",
-      "destination": "/chat",
+      "destination": "/",
       "permanent": true
     },
     {
       "source": "/w",
-      "destination": "/chat",
+      "destination": "/",
       "permanent": true
     },
     {
       "source": "/w/",
-      "destination": "/chat",
+      "destination": "/",
       "permanent": true
     },
     {
       "source": "/w/:path*",
-      "destination": "/chat",
+      "destination": "/",
       "permanent": true
     },
     {
-      "source": "/chat/flock-cameras",
-      "destination": "/chat",
-      "permanent": true
-    },
-    {
-      "source": "/chat/thc-legalization",
-      "destination": "/chat",
-      "permanent": true
-    },
-    {
-      "source": "/chat/5g",
-      "destination": "/chat",
-      "permanent": true
-    },
-    {
-      "source": "/chat/geoengineering",
-      "destination": "/chat",
-      "permanent": true
-    },
-    {
-      "source": "/chat/general",
-      "destination": "/chat",
+      "source": "/chat/:path*",
+      "destination": "/",
       "permanent": true
     },
     {

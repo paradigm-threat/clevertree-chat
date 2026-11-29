@@ -59,13 +59,20 @@ assert.ok(
   "flashback si_detail url_template"
 );
 
-/** Mirror siShareUrlFor rules for clevertree.chat hosts. */
+/** Mirror siShareUrlFor rules for clevertree.chat hosts (chat-first `/`). */
 function shareUrlFor(href, channelKey, detailId) {
   const u = new URL(href);
   const id = String(detailId || "")
     .replace(/^movie:/, "")
     .trim();
-  const pathName = u.pathname.indexOf("/chat") === 0 ? "/chat" : u.pathname;
+  const host = (u.hostname || "").toLowerCase();
+  const onCt =
+    host === "clevertree.chat" ||
+    host === "www.clevertree.chat" ||
+    host === "api.clevertree.chat" ||
+    host === "127.0.0.1" ||
+    host === "localhost";
+  const pathName = onCt ? "/" : u.pathname;
   const q = new URLSearchParams();
   q.set("c", channelKey);
   if (id) q.set("si", id);
@@ -77,17 +84,17 @@ const browse = shareUrlFor(
   "flashback",
   ""
 );
-assert.strictEqual(browse, "https://clevertree.chat/chat?c=flashback");
+assert.strictEqual(browse, "https://clevertree.chat/?c=flashback");
 assert.ok(!/[?&]si=/.test(browse), "browse share has no si=");
 
 const detail = shareUrlFor(
-  "https://clevertree.chat/fronts/room/live",
+  "https://clevertree.chat/?c=flashback",
   "flashback",
   "movie:boogie-nights-1997-the-dream"
 );
 assert.strictEqual(
   detail,
-  "https://clevertree.chat/fronts/room/live?c=flashback&si=boogie-nights-1997-the-dream"
+  "https://clevertree.chat/?c=flashback&si=boogie-nights-1997-the-dream"
 );
 assert.ok(/[?&]si=boogie-nights-1997-the-dream/.test(detail), "detail share includes si=");
 

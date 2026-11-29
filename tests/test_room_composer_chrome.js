@@ -116,40 +116,34 @@ assert.ok(
 );
 assert.ok(
   /data-role="ext-open"/.test(roomJs) &&
-    /Open Chat/.test(roomJs) &&
-    /data-ext/.test(roomJs) &&
-    /setExtHandoff/.test(roomJs) &&
-    /extensionOnly:\s*true/.test(roomJs) &&
-    /probeExtHandoff/.test(roomJs) &&
-    !/setExtPanelOpen/.test(roomJs) &&
-    !/Toggle Extension/.test(roomJs) &&
-    !/Chat lives in the Clevertree extension/.test(roomJs),
-  "extension handoff: Open Chat stays in SI rail whenever extension is present"
-);
-assert.ok(
-  /data-role="ext-open"/.test(roomJs) &&
-    !/data-role="ext-open"[^>]*\bhidden\b/.test(roomJs) &&
     /Hide chat/.test(roomJs) &&
     /Show chat/.test(roomJs) &&
     /setChatHidden/.test(roomJs) &&
     /onExtOpenBtnClick/.test(roomJs) &&
+    /probeExtPresence/.test(roomJs) &&
+    /ext-open-menu/.test(roomJs) &&
+    /Open Clevertree extension/.test(roomJs) &&
+    !/probeExtHandoff/.test(roomJs) &&
+    !/textContent = "Open Chat"/.test(roomJs) &&
+    !/setExtPanelOpen/.test(roomJs),
+  "extension coexistence: Hide/Show rail; Open extension only in Advanced menu"
+);
+assert.ok(
+  /data-role="ext-open"/.test(roomJs) &&
+    !/data-role="ext-open"[^>]*\bhidden\b/.test(roomJs) &&
     /chat-animating/.test(roomJs) &&
     /data-chat/.test(roomJs) &&
     /extOpenBtn\.onclick = function \(ev\)[\s\S]{0,160}stopPropagation/.test(roomJs) &&
     /transitionend/.test(roomJs),
-  "Open Chat button is always visible: Open Chat (ext) / Hide chat / Show chat"
+  "Hide/Show chat button is always visible in the SI rail"
 );
 assert.ok(
   /data-chat="hidden"/.test(roomCss) &&
     /\.chat-animating/.test(roomCss) &&
-    /prefers-reduced-motion/.test(roomCss),
-  "hide-chat CSS: resting hidden state + animating clip + reduced motion"
-);
-assert.ok(
-  /data-ext="handoff"/.test(roomCss) &&
+    /prefers-reduced-motion/.test(roomCss) &&
     /\.si-ext-open/.test(roomCss) &&
-    /chat-stack/.test(roomCss),
-  "handoff CSS must expand SI full-bleed and style Open Chat in the rail"
+    !/data-ext="handoff"/.test(roomCss),
+  "hide-chat CSS only; no auto-handoff full-bleed rules"
 );
 
 assert.ok(
