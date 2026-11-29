@@ -29,16 +29,21 @@ pt-bottom-overlay {
 
 pt-bottom-overlay .pt-bo {
   pointer-events: auto;
-  margin: 0 1rem 1rem;
+  width: fit-content;
+  max-width: calc(100% - 2rem);
+  margin: 0 1rem 1rem auto;
 }
 
 @media (min-width: 768px) {
   pt-bottom-overlay .pt-bo {
     margin: 0;
+    max-width: 100%;
   }
 }
 
 pt-bottom-overlay .pt-bo-panel {
+  width: fit-content;
+  max-width: 100%;
   background: rgba(15, 23, 42, 0.95);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -46,6 +51,13 @@ pt-bottom-overlay .pt-bo-panel {
   border-radius: 1rem;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
   overflow: hidden;
+}
+
+pt-bottom-overlay:has(.pt-bo-seek:not([hidden])) .pt-bo,
+pt-bottom-overlay:has(.pt-bo-settings-panel:not([hidden])) .pt-bo,
+pt-bottom-overlay:has(.pt-bo-seek:not([hidden])) .pt-bo-panel,
+pt-bottom-overlay:has(.pt-bo-settings-panel:not([hidden])) .pt-bo-panel {
+  width: 100%;
 }
 
 pt-bottom-overlay .pt-bo-row {

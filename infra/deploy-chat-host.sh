@@ -25,7 +25,8 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
 mkdir -p "$STAGE/api" "$STAGE/clevertree_chat/demos" "$STAGE/scripts" "$STAGE/chat" \
-  "$STAGE/fronts/snippet" "$STAGE/fronts/room" "$STAGE/fixtures/pt-review" "$STAGE/infra/linode" \
+  "$STAGE/fronts/snippet" "$STAGE/fronts/room" "$STAGE/fronts/site-chrome" \
+  "$STAGE/fixtures/pt-review" "$STAGE/infra/linode" \
   "$STAGE/assets"
 # Do not pack var/clevertree-live — durable SoT lives on the Linode host disk.
 
@@ -51,6 +52,12 @@ cp -a "$ROOT/fronts/room/themes/." "$STAGE/fronts/room/themes/" 2>/dev/null || t
 if [[ -d "$ROOT/fronts/room/i18n" ]]; then
   mkdir -p "$STAGE/fronts/room/i18n"
   cp -a "$ROOT/fronts/room/i18n/." "$STAGE/fronts/room/i18n/"
+fi
+# Portable PT bottom chrome (chat / AI / play dock).
+cp "$ROOT/fronts/site-chrome/"*.js "$ROOT/fronts/site-chrome/"*.css \
+  "$STAGE/fronts/site-chrome/" 2>/dev/null || true
+if [[ -f "$ROOT/fronts/site-chrome/README.md" ]]; then
+  cp "$ROOT/fronts/site-chrome/README.md" "$STAGE/fronts/site-chrome/"
 fi
 # Marketing chrome referenced by /chat (theme toggle, site shell).
 cp "$ROOT/assets/"*.css "$ROOT/assets/"*.js "$ROOT/assets/"*.svg \
