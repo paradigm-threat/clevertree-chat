@@ -433,16 +433,6 @@
 /* </embedded-packs> */
 
   if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
-  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
   var packs = Object.create(null);
   var registry = [];
   var activeLang = "en";

@@ -27,7 +27,15 @@
         null;
       if (api && typeof api.t === "function") return api.t(key, vars);
     } catch (e) {}
-    return String(key || "");
+    var fb =
+      (typeof self !== "undefined" && self.ClevertreeI18nFallback) ||
+      (typeof window !== "undefined" && window.ClevertreeI18nFallback) ||
+      null;
+    var k = String(key || "");
+    var val = fb && typeof fb[k] === "string" ? fb[k] : k;
+    return val.replace(/\{(\w+)\}/g, function (m, name) {
+      return vars && vars[name] != null ? String(vars[name]) : m;
+    });
   }
 
   var DOCK_KEY = "clevertree.chat.dock";

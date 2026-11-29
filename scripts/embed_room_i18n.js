@@ -35,7 +35,7 @@ const block =
 if (src.includes(markerStart) && src.includes(markerEnd)) {
   src = src.replace(
     /\/\* <embedded-packs> \*\/[\s\S]*?\/\* <\/embedded-packs> \*\//,
-    block
+    () => block
   );
 } else {
   src = src.replace(/"use strict";\n/, '"use strict";\n\n' + block + "\n");
@@ -49,7 +49,25 @@ if (
     'if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;\n  var packs = Object.create(null);'
   );
 }
+// Collapse repeated fallback lines left by older runs of this script.
+src = src.replace(
+  /(  if \(!builtins && typeof EMBEDDED_PACKS !== "undefined"\) builtins = EMBEDDED_PACKS;\n)+/,
+  "$1"
+);
 fs.writeFileSync(i18nJs, src);
+
+// English fallback inside clevertree-room.js for hosts that skip i18n.js.
+const roomJs = path.join(root, "fronts/room/clevertree-room.js");
+let roomSrc = fs.readFileSync(roomJs, "utf8");
+const enStart = "/* <embedded-en> */";
+const enEnd = "/* </embedded-en> */";
+if (!roomSrc.includes(enStart) || !roomSrc.includes(enEnd)) {
+  throw new Error("clevertree-room.js is missing the <embedded-en> markers");
+}
+const enBlock =
+  enStart + "\n  var EN_STRINGS = " + JSON.stringify(embedded.en || {}) + ";\n  " + enEnd;
+roomSrc = roomSrc.replace(/\/\* <embedded-en> \*\/[\s\S]*?\/\* <\/embedded-en> \*\//, () => enBlock);
+fs.writeFileSync(roomJs, roomSrc);
 console.log(
   "Embedded language packs into i18n.js:",
   Object.keys(embedded)

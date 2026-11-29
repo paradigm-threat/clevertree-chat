@@ -35,7 +35,12 @@
       var api = root && root.ClevertreeI18n;
       if (api && typeof api.t === "function") return api.t(key, vars);
     } catch (e) {}
-    return String(key || "");
+    var fb = root && root.ClevertreeI18nFallback;
+    var k = String(key || "");
+    var val = fb && typeof fb[k] === "string" ? fb[k] : k;
+    return val.replace(/\{(\w+)\}/g, function (m, name) {
+      return vars && vars[name] != null ? String(vars[name]) : m;
+    });
   }
 
   /* ------------------------------------------------------------------ */
