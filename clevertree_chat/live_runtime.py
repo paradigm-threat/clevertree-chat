@@ -1073,6 +1073,10 @@ _CHANNEL_META_KEYS = (
 )
 
 
+# Region-repo fields that a channel inherits unless its own entry overrides them.
+_REGION_SI_KEYS = ("si_markdown_path", "si_tickets_json", "si_default_poster", "si_detail")
+
+
 def _load_channel_policy() -> dict:
     import json
 
@@ -1135,6 +1139,15 @@ def channel_info(channel: str, policy: dict | None = None) -> dict | None:
                 "site_origin": f"https://{hosts[0]}" if hosts else "",
             }
         )
+        # SI cascade (later wins): product repo -> region repo -> collection/channel.
+        region = str(meta.get("region") or "")
+        tip_repos = repo.get("tip_repos") if isinstance(repo.get("tip_repos"), dict) else {}
+        tip = tip_repos.get(region) if region else None
+        if isinstance(tip, dict):
+            for key in _REGION_SI_KEYS:
+                if tip.get(key):
+                    out[key] = tip[key]
+            out["tip_repo"] = dict(tip)
         for key in _CHANNEL_META_KEYS:
             if meta.get(key):
                 out[key] = meta[key]
@@ -1142,10 +1155,6 @@ def channel_info(channel: str, policy: dict | None = None) -> dict | None:
             out["seed_topic"] = meta["title"]
         if meta:
             out["channel_meta"] = meta
-        region = str(meta.get("region") or "")
-        tip_repos = repo.get("tip_repos") if isinstance(repo.get("tip_repos"), dict) else {}
-        if region and isinstance(tip_repos.get(region), dict):
-            out["tip_repo"] = dict(tip_repos[region])
         return out
     return None
 

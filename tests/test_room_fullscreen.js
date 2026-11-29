@@ -35,7 +35,7 @@ function hostPage() {
     '<div style="height:1400px;background:#eee">tall article filler</div>' +
     '<div id="host" style="height:520px;margin:0 auto;max-width:900px"></div>' +
     '<div style="height:900px">more article</div>' +
-    ['context-tags', 'channel-route', 'guest-nicks', 'clevertree-room']
+    ['i18n', 'context-tags', 'channel-route', 'guest-nicks', 'clevertree-room']
       .map((n) => '<script src="file://' + roomDir + "/" + n + '.js"></script>')
       .join("") +
     "<script>window.__room=CleverTreeRoom.mount(document.getElementById('host'),{mode:'embed',channel:'#web'," +

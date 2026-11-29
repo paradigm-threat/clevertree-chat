@@ -70,26 +70,38 @@
           "title": "MyProblem Israel",
           "region": "israel",
           "lang": "he",
-          "path": "/il",
-          "si_markdown_path": "hooks/client/si/il-general/panel.md",
-          "si_tickets_json": "hooks/client/si/il-general/tickets.json"
+          "path": "/il"
         }
       },
       "tip_repos": {
         "georgia": {
+          "title": "MyProblem Georgia",
+          "description": "Georgia (USA) pilot: neighbors, helpers, and local businesses organize everyday help. Private ticket record in myproblem-tickets-georgia.",
+          "si_markdown_path": "hooks/client/si/ga/panel.md",
+          "collections": [
+            {
+              "id": "savannah-cat-rescue",
+              "channel": "#ga-savannah-cat-rescue",
+              "title": "Savannah Cat Rescue"
+            }
+          ],
           "name": "myproblem-tickets-georgia",
           "forge_url": "https://gitlab.com/clevertree/myproblem-tickets-georgia",
           "visibility": "private",
           "irc_prefix": "ga"
         },
         "israel": {
+          "title": "MyProblem Israel",
+          "description": "Israel pilot (Hebrew): free public help with its own organizing board, separate from Georgia. Private ticket record in myproblem-tickets-israel.",
+          "si_markdown_path": "hooks/client/si/il/panel.md",
+          "collections": [],
           "name": "myproblem-tickets-israel",
           "forge_url": "https://gitlab.com/clevertree/myproblem-tickets-israel",
           "visibility": "private",
           "irc_prefix": "il"
         }
       },
-      "notes": "Craft channels: per-channel si_markdown_path on channel object; object-map channels resolved by siRepoForChannel. Channel region -> tip_repos (private ticket SoT); SI panel files are public on myproblem.app. Server action channel_info returns the merged channel + repo record."
+      "notes": "SI panel cascade (later wins): defaults -> product repo -> region repo (tip_repos[region].si_*) -> collection/channel (channels[x].si_*). A channel with a region and no si_markdown_path of its own shows its region repo panel; a collection channel shows its own. Region -> tip_repos (private ticket SoT); SI panel files are public on myproblem.app. Server action channel_info returns the merged record (same cascade as siRepoForChannel)."
     },
     "public-web": {
       "default_channel": "#web",

@@ -4315,6 +4315,17 @@
                   merged[rk] = repo[rk];
                 }
               }
+              /* Cascade (later wins): product repo → region repo → collection/channel. */
+              var tipRepos = repo.tip_repos && typeof repo.tip_repos === "object" ? repo.tip_repos : {};
+              var tip = meta.region && tipRepos[meta.region] && typeof tipRepos[meta.region] === "object"
+                ? tipRepos[meta.region]
+                : null;
+              if (tip) {
+                ["si_markdown_path", "si_tickets_json", "si_default_poster", "si_detail"].forEach(function (f) {
+                  if (tip[f]) merged[f] = tip[f];
+                });
+                merged.tip_repo = tip;
+              }
               if (meta.si_markdown_path) merged.si_markdown_path = meta.si_markdown_path;
               if (meta.si_tickets_json) merged.si_tickets_json = meta.si_tickets_json;
               if (meta.si_default_poster) merged.si_default_poster = meta.si_default_poster;

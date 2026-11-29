@@ -26,7 +26,8 @@ class ChannelInfoTests(unittest.TestCase):
         self.assertEqual(info["site_origin"], "https://myproblem.app")
         self.assertEqual(info["lang"], "he")
         self.assertEqual(info["tip_repo"]["name"], "myproblem-tickets-israel")
-        self.assertEqual(info["si_markdown_path"], "hooks/client/si/il-general/panel.md")
+        self.assertEqual(info["si_markdown_path"], "hooks/client/si/il/panel.md")
+        self.assertEqual(info["tip_repo"]["collections"], [])
 
     def test_georgia_channel_keeps_its_own_repo_and_panel(self) -> None:
         ga = live_runtime.channel_info("ga-savannah-cat-rescue")
@@ -36,6 +37,44 @@ class ChannelInfoTests(unittest.TestCase):
         self.assertNotEqual(ga["si_markdown_path"], il["si_markdown_path"])
         self.assertEqual(ga["collection_id"], "savannah-cat-rescue")
         self.assertNotIn("collection_id", il)
+
+    def test_si_panel_cascade_region_then_collection(self) -> None:
+        policy = {
+            "repos": {
+                "mp": {
+                    "hosts": ["example.app"],
+                    "si_markdown_path": "product.md",
+                    "channels": {
+                        "xx-general": {"region": "xx"},
+                        "xx-group": {"region": "xx", "si_markdown_path": "group.md"},
+                        "plain": {},
+                    },
+                    "tip_repos": {"xx": {"si_markdown_path": "region.md", "name": "tips-xx"}},
+                }
+            }
+        }
+        general = live_runtime.channel_info("#xx-general", policy)
+        group = live_runtime.channel_info("#xx-group", policy)
+        plain = live_runtime.channel_info("#plain", policy)
+        assert general and group and plain
+        self.assertEqual(general["si_markdown_path"], "region.md")  # region beats product
+        self.assertEqual(group["si_markdown_path"], "group.md")  # collection beats region
+        self.assertEqual(plain["si_markdown_path"], "product.md")  # no region: product repo
+        self.assertEqual(group["tip_repo"]["name"], "tips-xx")
+
+    def test_region_repo_panels_exist_and_differ(self) -> None:
+        import json
+        from pathlib import Path
+
+        policy = live_runtime._load_channel_policy()
+        tips = policy["repos"]["myproblem"]["tip_repos"]
+        self.assertNotEqual(tips["georgia"]["si_markdown_path"], tips["israel"]["si_markdown_path"])
+        self.assertEqual([c["id"] for c in tips["georgia"]["collections"]], ["savannah-cat-rescue"])
+        self.assertEqual(tips["israel"]["collections"], [])
+        json.dumps(tips)
+        # Israel general inherits the region panel (no channel-level override).
+        il = policy["repos"]["myproblem"]["channels"]["il-general"]
+        self.assertNotIn("si_markdown_path", il)
 
     def test_repo_level_fields_flow_through(self) -> None:
         fb = live_runtime.channel_info("#flashback")
