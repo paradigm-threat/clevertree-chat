@@ -850,7 +850,7 @@
       "</button>" +
       '<div class="layout-menu" data-role="layout-menu" role="listbox" aria-label="Layout modes" hidden>' +
       '<button type="button" class="layout-option" role="option" data-layout="chat">Chat log</button>' +
-      '<button type="button" class="layout-option" role="option" data-layout="si">SI panel</button>' +
+      '<button type="button" class="layout-option" role="option" data-layout="si">AI findings</button>' +
       '<button type="button" class="layout-option" role="option" data-layout="split">Split</button>' +
       "</div></div></div>" +
       '<div class="menu-section">' +
@@ -929,12 +929,12 @@
       '<div class="body" data-role="body" aria-label="' +
       title +
       '">' +
-      '<aside class="si-panel si-collapsed" data-role="si" aria-label="SI panel">' +
+      '<aside class="si-panel si-collapsed" data-role="si" aria-label="AI-organized findings">' +
       '<header class="si-rail-head" data-role="si-head">' +
       '<button type="button" class="menu-fab" data-role="menu-fab" aria-label="Open menu" aria-expanded="false" aria-controls="ct-room-drawer">' +
       ICON_MENU +
       "</button>" +
-      '<div class="si-tabs" data-role="si-tabs" role="tablist" aria-label="SI tabs" hidden>' +
+      '<div class="si-tabs" data-role="si-tabs" role="tablist" aria-label="Findings tabs" hidden>' +
       /* Last item in the tab scroller so it travels with the tabs. */
       '<button type="button" class="si-close-tabs" data-role="si-close-tabs" hidden aria-label="Close all tabs">' +
       ICON_CLOSE_ALL +
@@ -961,7 +961,7 @@
       '<div class="si-strip-body si-tab-panes" data-role="si-panes" hidden></div>' +
       '<div class="si-strip-body" data-role="ai-body"></div>' +
       "</aside>" +
-      '<div class="panel-gutter" data-role="gutter-si" role="separator" aria-orientation="vertical" aria-label="Resize SI panel" hidden></div>' +
+      '<div class="panel-gutter" data-role="gutter-si" role="separator" aria-orientation="vertical" aria-label="Resize findings panel" hidden></div>' +
       '<div class="chat-stack" data-role="chat-stack">' +
       '<main class="chat" data-role="chat">' +
       '<header class="chat-log-head" data-role="chat-log-head">' +
@@ -992,8 +992,10 @@
       '<footer class="composer" data-role="composer">' +
       '<div class="compose-inner">' +
       '<div class="composebox" data-role="composebox">' +
-      '<input type="text" class="nick-input" data-role="nick-input" maxlength="32" spellcheck="false" autocomplete="username" autocapitalize="off" enterkeyhint="done" aria-label="Name for IRC posts" placeholder="Name for IRC posts" />' +
-      '<textarea data-role="draft" aria-label="Message to public room" inputmode="text" enterkeyhint="send" autocomplete="off" autocorrect="on" placeholder="Help me with a problem… · Help me find something… · What\'s the latest news on something… · What\'s going on in town…"></textarea>' +
+      '<p class="compose-privacy" data-role="compose-privacy" role="note">This is a public conversation. Please do not share addresses, phone numbers, payment details or other sensitive information.</p>' +
+      '<input type="text" class="nick-input" data-role="nick-input" maxlength="32" spellcheck="false" autocomplete="username" autocapitalize="off" enterkeyhint="done" aria-label="Display name" placeholder="Your name (optional)" />' +
+      '<p class="compose-guest-hint" data-role="compose-guest-hint">You can post under any name. No account required.</p>' +
+      '<textarea data-role="draft" aria-label="Message to public room" inputmode="text" enterkeyhint="send" autocomplete="off" autocorrect="on" placeholder="What do you need help with?"></textarea>' +
       '<div class="pending-media" data-role="pending-media" hidden></div>' +
       '<div class="tools">' +
       '<input type="file" data-role="file-input" hidden accept="image/*,video/*,audio/*,.pdf,text/*,.txt,.md,.json,.csv,.xml,.yaml,.yml" />' +
@@ -1880,13 +1882,12 @@
     /* Menu button lives in the SI rail header (not floating). */
     var FLASHBACK_PLACEHOLDER =
       "Where can I find a movie… · What do you recommend to watch… · I'd like to request a fan edit of a movie… · I'd like to submit a fan edit I made… · Please change the SI panel to show…";
-    var GENERIC_PLACEHOLDER =
-      "Help me with a problem… · Help me find something… · What's the latest news on something… · What's going on in town…";
+    var GENERIC_PLACEHOLDER = "What do you need help with?";
     /* Explicit opts.placeholder* only applies to the channel the room mounted on;
      * switching channels (e.g. #flashback → #web) must show that channel's prompt. */
     var MOUNT_CHANNEL = normalizeChannelName(opts && opts.channel);
     var PLACEHOLDER_EXPANDED = GENERIC_PLACEHOLDER;
-    var PLACEHOLDER_COLLAPSED = "Ask something…";
+    var PLACEHOLDER_COLLAPSED = "What do you need help with?";
     function applyChannelPlaceholders() {
       var ch = normalizeChannelName(opts && opts.channel);
       var onMount = ch === MOUNT_CHANNEL;
@@ -1901,7 +1902,7 @@
           ? "Ask for a film…"
           : explicit
             ? String(opts.placeholder).replace(/…$/, "…")
-            : "Ask something…");
+            : "What do you need help with?");
       if (draft) {
         var startExpanded =
           !composerEl || composerEl.classList.contains("composer-expanded");
@@ -2641,7 +2642,7 @@
     var ORIENT_KEY = "clevertree.room.orient";
     var LAYOUT_LABELS = {
       chat: "Chat log",
-      si: "SI panel",
+      si: "AI findings",
       split: "Split",
     };
 
@@ -5680,7 +5681,14 @@
       var rows = displayRows();
       if (!rows.length) {
         stream.innerHTML =
-          '<div class="empty"><h2>Start the conversation.</h2><p>Ask a question or share what you know. Posts are public.</p></div>';
+          '<div class="empty">' +
+          "<h2>Ask for help.</h2>" +
+          "<p>Posts are public. Try one of these:</p>" +
+          '<ul class="empty-prompts">' +
+          "<li>Why does my garage outlet lose power when the lights turn off?</li>" +
+          "<li>How do I organize a neighborhood search for a lost pet?</li>" +
+          "<li>What should I check before calling a plumber about a slow drain?</li>" +
+          "</ul></div>";
         return;
       }
       var groups = groupMessagesForDisplay(rows, state.coalescePrefs);

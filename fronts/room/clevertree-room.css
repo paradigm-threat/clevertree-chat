@@ -659,6 +659,31 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 }
 .room .composer .tools{flex:none;margin-top:8px}
 .room .composer .pending-media{flex:none}
+.room .composer .composebox .compose-privacy{
+  margin:0 0 6px;
+  padding:6px 8px;
+  font:12px/1.4 var(--sans);
+  color:var(--amber);
+  background:var(--amberbg);
+  border-radius:6px;
+}
+.room .composer .composebox .compose-guest-hint{
+  margin:0 0 6px;
+  font:11px/1.35 var(--sans);
+  color:var(--muted);
+}
+.room .composer.composer-collapsed .composebox .compose-privacy,
+.room .composer.composer-collapsed .composebox .compose-guest-hint{
+  display:none;
+}
+.room .empty-prompts{
+  margin:10px 0 0;
+  padding-left:1.1rem;
+  color:var(--muted);
+  font-size:13px;
+  line-height:1.45;
+}
+.room .empty-prompts li{margin:0.35rem 0}
 .room .composer .composebox .nick-input{
   display:block;
   width:100%;
@@ -667,8 +692,8 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   border-bottom:1px solid var(--line);
   background:transparent;
   color:var(--ink);
-  font:12px/1.35 var(--sans);
-  padding:6px 2px 5px;
+  font:16px/1.35 var(--sans);
+  padding:8px 2px 6px;
   margin:0 0 4px;
   outline:none;
 }

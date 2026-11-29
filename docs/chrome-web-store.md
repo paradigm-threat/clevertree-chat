@@ -14,8 +14,8 @@ Unpacked zip download already ships from [clevertree.chat/extension](https://cle
 | Field | Text |
 |-------|------|
 | **Name** | Clevertree Chat |
-| **Summary** | Public IRC debate board on any website — shared #web room, SI panel for curation. |
-| **Description** | Opens a side panel Clevertree Chat room for the site you are on. Non-product sites join the shared #web IRC channel with domain attribution (never page path). Product sites (e.g. Paradigm Threat) use their repo channel. The SI panel shows batch-curated workspace output (Groq/Bedrock). Networker tools stay in Options, off by default. |
+| **Summary** | Public help chat on any website — side panel room plus AI-organized findings. Optional Networker gather. |
+| **Description** | Opens a Clevertree Chat side panel for the site you are on. Ask for help or share advice in a public room. AI organizes findings (it does not vote or pick winners). On MyProblem and similar product sites you join the product channel; elsewhere you join the shared public room with domain attribution only (never the page path). Optional Networker tools live in Options (off by default) so people who already help in neighborhood groups can gather visible posts into a private scrubbed queue—never auto-post. Developer preview until this Store listing is approved; the website room at myproblem.app stays available without the extension. |
 | **Category** | Social / Productivity |
 | **Language** | English |
 
