@@ -138,7 +138,9 @@ assert.ok(/nickInitials/.test(roomJs) && /\\p\{L\}/.test(roomJs), "Hebrew-safe i
 assert.ok(liveHtml.includes("i18n.js"), "live.html loads i18n.js");
 assert.ok(liveHtml.includes("ClevertreeI18n.ensure"), "live awaits packs");
 assert.ok(indexHtml.includes("i18n.js"), "home loads i18n.js");
-assert.ok(/lang:\s*lang/.test(indexHtml) || indexHtml.includes("lang: lang"), "home passes lang");
+const roomMountJs = fs.readFileSync(path.join(__dirname, "..", "assets", "room-mount.js"), "utf8");
+assert.ok(indexHtml.includes("/assets/room-mount.js"), "home loads room-mount.js");
+assert.ok(/lang:\s*lang/.test(roomMountJs), "home passes lang");
 
 /* Pack key parity: he covers every en string key. */
 const enKeys = Object.keys(en).filter((k) => k !== "meta");

@@ -36,7 +36,7 @@
         <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 79V21 M50 56L26 35 M26 35V23 M26 35H38 M50 43L73 22 M73 22H61 M73 22V34 M50 70L77 55 M77 55H65 M77 55V67" fill="none" stroke="currentColor" stroke-width="6.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>Clevertree Chat</span>
       </a>
-      <nav class="nav-secondary-page" aria-label="Secondary">
+      <nav class="nav-primary" aria-label="Primary">
         <a href="/">Room</a>
         <a href="/extension">Extension</a>
         <a href="/dev" aria-current="page">Dev</a>
@@ -46,7 +46,7 @@
     </div>
   </header>
   <main id="main">
-    <section class="wrap prose section">
+    <section class="wrap prose">
       <span class="kicker">BUILDER BRIEF</span>
       <h1>Mount the room.<br>Keep the backbone.</h1>
       <p class="lead">Clevertree Chat is independent infrastructure: a shared IRC transcript and an optional SI panel in one reusable shell.</p>
@@ -81,16 +81,37 @@
         <li>Mount notes: <a href="https://github.com/paradigm-threat/clevertree-chat/blob/main/docs/myproblem.md">docs/myproblem.md</a></li>
       </ul>
 
-      <p style="margin-top:2rem">
+      <p class="cta">
         <a class="button primary" href="/">View room host →</a>
-        <a class="button secondary" href="https://github.com/paradigm-threat/clevertree-chat" style="margin-left:0.5rem">GitHub</a>
+        <a class="button secondary" href="https://github.com/paradigm-threat/clevertree-chat">GitHub</a>
       </p>
     </section>
   </main>
-  <footer>
-    <div class="wrap foot">
-      <span>Clevertree Chat</span>
-      <a href="/forest">Forest manifesto</a>
+  <footer class="site-foot">
+    <div class="wrap foot-grid">
+      <div class="foot-brand">
+        <strong>Clevertree Chat</strong>
+        <p>A public room with an SI panel. People speak; SI curates. It never votes or takes sides.</p>
+      </div>
+      <nav class="foot-col" aria-label="Use">
+        <p class="foot-title">Use</p>
+        <a href="/#room">Public room</a>
+        <a href="/extension">Extension</a>
+        <a href="/downloads/clevertree-chat-extension.zip">Download .zip</a>
+      </nav>
+      <nav class="foot-col" aria-label="Build">
+        <p class="foot-title">Build</p>
+        <a href="/dev">Dev brief</a>
+        <a href="https://github.com/paradigm-threat/clevertree-chat">GitHub</a>
+        <a href="https://gitlab.com/clevertree/clevertree-chat">GitLab</a>
+        <a href="https://api.clevertree.chat/chat">API host</a>
+      </nav>
+      <nav class="foot-col" aria-label="Rooms">
+        <p class="foot-title">Rooms</p>
+        <a href="https://myproblem.app">MyProblem</a>
+        <a href="https://flashbackrepository.org">Flashback</a>
+        <a href="/forest">Forest manifesto</a>
+      </nav>
     </div>
   </footer>
   <script src="/assets/site.js"></script>

@@ -1,5 +1,5 @@
 /* Clevertree Chat PWA service worker */
-const SHELL_CACHE = "clevertree-shell-v4";
+const SHELL_CACHE = "clevertree-shell-v5";
 const SHELL_URLS = [
   "/",
   "/offline.html",
@@ -11,6 +11,11 @@ const SHELL_URLS = [
   "/fronts/snippet/clevertree-outbox.js",
   "/fronts/room/clevertree-room.js",
   "/fronts/room/clevertree-room.css",
+  "/fronts/room/i18n.js",
+  "/assets/theme.css",
+  "/assets/site.css",
+  "/assets/site.js",
+  "/assets/room-mount.js",
   "/js/site-theme.js",
   "/js/site-nav.js",
   "/js/site-pwa.js",
@@ -68,8 +73,9 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Room UI ships often (nick/identity); always prefer network then refresh cache.
-  if (url.pathname.startsWith("/fronts/room/")) {
+  // Room UI and site chrome ship together with page HTML; prefer network so a
+  // new page never pairs with stale CSS/JS from the cache.
+  if (url.pathname.startsWith("/fronts/room/") || url.pathname.startsWith("/assets/")) {
     event.respondWith(
       fetch(req)
         .then((res) => {

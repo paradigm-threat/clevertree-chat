@@ -27,6 +27,8 @@
   </script>
   <link rel="stylesheet" href="/assets/theme.css">
   <link rel="stylesheet" href="/assets/site.css">
+  <link rel="stylesheet" href="/fronts/room/tokens.css">
+  <link rel="stylesheet" href="/fronts/room/clevertree-room.css">
 </head>
 <body class="page-extension">
   <a class="skip" href="#main">Skip to content</a>
@@ -36,7 +38,7 @@
         <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 79V21 M50 56L26 35 M26 35V23 M26 35H38 M50 43L73 22 M73 22H61 M73 22V34 M50 70L77 55 M77 55H65 M77 55V67" fill="none" stroke="currentColor" stroke-width="6.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>Clevertree Chat</span>
       </a>
-      <nav class="nav-secondary-page" aria-label="Secondary">
+      <nav class="nav-primary" aria-label="Primary">
         <a href="/">Room</a>
         <a href="/extension" aria-current="page">Extension</a>
         <a href="/dev">Dev</a>
@@ -46,95 +48,85 @@
     </div>
   </header>
   <main id="main">
-    <section class="wrap extension-hero">
-      <div>
-        <span class="kicker">CHROME SIDE PANEL · v0.3.9</span>
-        <h1>Keep the room<br>beside the web.</h1>
-        <p>Open Clevertree Chat on any website. Ordinary sites share <code>#web</code>, with a domain chip for context. Product sites can mount their own channel. First send without a name mints a forest guest nick (soft-claim); lock it with a passphrase when you want it reserved.</p>
-        <div class="cta">
-          <a class="button primary" href="/downloads/clevertree-chat-extension.zip" download="clevertree-chat-extension.zip">Download .zip</a>
-          <a class="button secondary" href="#unpacked">Load unpacked ↓</a>
-        </div>
-        <small class="install-note">Chrome Web Store listing is optional — load unpacked works today. Networker stays in Options, off by default. Same zip on <a href="https://myproblem.app/extension">myproblem.app/extension</a>.</small>
+    <section class="wrap page-hero">
+      <span class="kicker">Chrome side panel · v0.3.9</span>
+      <h1>Keep the room beside the web.</h1>
+      <p class="lead">This is the room the extension opens. Try it right here, then keep it in your browser's side panel on any website.</p>
+      <div class="cta">
+        <a class="button primary" href="/downloads/clevertree-chat-extension.zip" download="clevertree-chat-extension.zip">Download .zip</a>
+        <a class="button secondary" href="#unpacked">Load unpacked ↓</a>
       </div>
-      <div class="browser">
-        <div class="browser-top"><span>● ● ●</span><span>example.org</span></div>
-        <div class="browser-body">
-          <div class="web-page">
-            <div class="skeleton"></div>
-            <div class="skeleton short"></div>
-            <div class="web-block"></div>
-          </div>
-          <div class="side-host">
-            <div class="domain"><code>example.org</code><small>Shared room</small></div>
-            <section class="room preview" aria-label="Room interface preview">
-              <header class="room-top">
-                <span class="room-brand">
-                  <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 79V21 M50 56L26 35 M26 35V23 M26 35H38 M50 43L73 22 M73 22H61 M73 22V34 M50 70L77 55 M77 55H65 M77 55V67" fill="none" stroke="currentColor" stroke-width="6.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                  <b>Clevertree Chat</b>
-                </span>
-                <div class="room-tools">
-                  <button type="button" data-theme-toggle aria-label="Switch theme">◐</button>
-                  <button type="button" data-investigate disabled>Investigate</button>
-                  <button type="button" data-panel aria-expanded="true" aria-label="Toggle SI panel">▥ <span>SI</span></button>
-                </div>
-              </header>
-              <div class="panes">
-                <section class="irc">
-                  <div class="pane-head">
-                    <div><strong class="mono">#web</strong><small>Public room</small></div>
-                    <span class="status">○ Room preview</span>
-                  </div>
-                  <div class="transcript">
-                    <div class="empty">
-                      <h3>Welcome to #web</h3>
-                      <p>Public conversation appears here.</p>
-                    </div>
-                  </div>
-                  <div class="composer">
-                    <textarea placeholder="Message #web…" disabled></textarea>
-                    <div class="composer-foot">
-                      <small>Messages are public.</small>
-                      <button type="button" disabled aria-label="Send">↑</button>
-                    </div>
-                  </div>
-                </section>
-                <aside class="si">
-                  <div class="pane-head"><div><strong>SI panel</strong><small>Curated from the conversation</small></div></div>
-                  <div class="si-body">
-                    <h3>Waiting for conversation</h3>
-                    <p>SI organizes public messages over time. It does not take sides.</p>
-                  </div>
-                </aside>
-              </div>
-            </section>
-          </div>
+    </section>
+    <section class="wrap room-section" id="room" aria-label="Live room">
+      <div id="room-root" class="room-frame" data-channel="web" aria-label="Clevertree Chat room"></div>
+    </section>
+    <section class="wrap section" aria-labelledby="what-title">
+      <h2 id="what-title">What the extension does</h2>
+      <div class="cards">
+        <div class="card">
+          <h3>One room on any site</h3>
+          <p>Ordinary websites share <code>#web</code>, with a domain chip for context. Product sites map to their own channel.</p>
+        </div>
+        <div class="card">
+          <h3>No account needed</h3>
+          <p>Your first message without a name gets a forest guest nick. Lock it with a passphrase when you want it reserved.</p>
+        </div>
+        <div class="card">
+          <h3>Networker stays opt-in</h3>
+          <p>Networker tools live in Options and are off by default. The same zip is on <a href="https://myproblem.app/extension">myproblem.app/extension</a>.</p>
         </div>
       </div>
     </section>
-
-    <section class="band" id="unpacked">
-      <div class="wrap split">
+    <section class="wrap section" id="unpacked" aria-labelledby="install-title">
+      <div class="split">
         <div>
-          <span class="kicker">INSTALLATION</span>
-          <h2>Load unpacked.</h2>
+          <span class="kicker">Installation</span>
+          <h2 id="install-title">Load unpacked.</h2>
+          <small class="install-note">A Chrome Web Store listing is optional; loading unpacked works today.</small>
         </div>
         <ol class="install-steps">
           <li>Download and unzip <a href="/downloads/clevertree-chat-extension.zip">clevertree-chat-extension.zip</a>.</li>
           <li>Open <code>chrome://extensions</code> (or <code>edge://extensions</code>).</li>
-          <li>Enable Developer mode → <strong>Load unpacked</strong> → select the <code>clevertree-chat-extension</code> folder.</li>
-          <li>Or from this repo: sync room assets (<code>bash scripts/sync_extension_room.sh</code>) then load <code>fronts/extension</code>.</li>
+          <li>Enable Developer mode, choose <strong>Load unpacked</strong>, and select the <code>clevertree-chat-extension</code> folder.</li>
+          <li>Or from this repo: sync room assets (<code>bash scripts/sync_extension_room.sh</code>), then load <code>fronts/extension</code>.</li>
           <li>Pin Clevertree Chat and open the side panel from the toolbar.</li>
         </ol>
       </div>
     </section>
   </main>
-  <footer>
-    <div class="wrap foot">
-      <span>Clevertree Chat</span>
-      <a href="/forest">Forest manifesto</a>
+  <footer class="site-foot">
+    <div class="wrap foot-grid">
+      <div class="foot-brand">
+        <strong>Clevertree Chat</strong>
+        <p>A public room with an SI panel. People speak; SI curates. It never votes or takes sides.</p>
+      </div>
+      <nav class="foot-col" aria-label="Use">
+        <p class="foot-title">Use</p>
+        <a href="/#room">Public room</a>
+        <a href="/extension">Extension</a>
+        <a href="/downloads/clevertree-chat-extension.zip">Download .zip</a>
+      </nav>
+      <nav class="foot-col" aria-label="Build">
+        <p class="foot-title">Build</p>
+        <a href="/dev">Dev brief</a>
+        <a href="https://github.com/paradigm-threat/clevertree-chat">GitHub</a>
+        <a href="https://gitlab.com/clevertree/clevertree-chat">GitLab</a>
+        <a href="https://api.clevertree.chat/chat">API host</a>
+      </nav>
+      <nav class="foot-col" aria-label="Rooms">
+        <p class="foot-title">Rooms</p>
+        <a href="https://myproblem.app">MyProblem</a>
+        <a href="https://flashbackrepository.org">Flashback</a>
+        <a href="/forest">Forest manifesto</a>
+      </nav>
     </div>
   </footer>
+  <script src="/fronts/room/context-tags.js"></script>
+  <script src="/fronts/room/channel-route.js"></script>
+  <script src="/fronts/room/guest-nicks.js"></script>
+  <script src="/fronts/room/i18n.js"></script>
+  <script src="/fronts/room/clevertree-room.js"></script>
   <script src="/assets/site.js"></script>
+  <script src="/assets/room-mount.js"></script>
 </body>
 </html>

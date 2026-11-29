@@ -90,7 +90,8 @@ assert(manifest.display === "standalone", "PWA display standalone");
 const sw = fs.readFileSync(path.join(__dirname, "../sw.js"), "utf8");
 assert(sw.includes('"/"'), "SW precaches home room");
 assert(sw.includes("site.webmanifest"), "SW precaches manifest");
-assert(sw.includes("clevertree-shell-v4"), "SW cache bumped for chat-first home");
+assert(sw.includes("clevertree-shell-v5"), "SW cache bumped for framed-room site chrome");
+assert(sw.includes('url.pathname.startsWith("/assets/")'), "SW network-first for site chrome assets");
 assert(sw.includes('"/fronts/room/clevertree-room.js"'), "SW precaches room JS");
 assert(
   sw.includes('pathname.startsWith("/fronts/room/")'),
@@ -99,10 +100,19 @@ assert(
 
 const homePage = fs.readFileSync(path.join(__dirname, "../index.html"), "utf8");
 assert(homePage.includes("room-root"), "home mounts room-root");
-assert(homePage.includes("CleverTreeRoom"), "home mounts CleverTreeRoom");
-assert(homePage.includes("page-room"), "home uses thin room chrome");
-assert(/q\.get\(["']c["']\)/.test(homePage) || homePage.includes('q.get("c")'), "home preserves ?c=");
-assert(homePage.includes("siOpenId") || homePage.includes('q.get("si")'), "home preserves ?si=");
+assert(homePage.includes("clevertree-room.js"), "home loads the room script");
+assert(homePage.includes("/assets/room-mount.js"), "home mounts the room via room-mount.js");
+assert(homePage.includes('class="room-frame"'), "home frames the live room");
+const mountJs = fs.readFileSync(path.join(__dirname, "../assets/room-mount.js"), "utf8");
+assert(mountJs.includes('q.get("c")'), "room mount preserves ?c=");
+assert(mountJs.includes('q.get("si")'), "room mount preserves ?si=");
+const extPage = fs.readFileSync(path.join(__dirname, "../extension/index.html"), "utf8");
+assert(extPage.includes("room-root") && extPage.includes("/assets/room-mount.js"), "extension page shows the live room");
+assert(!extPage.includes('class="browser"') && !extPage.includes("Room interface preview"), "extension page has no mock UI image");
+for (const p of ["index.html", "extension/index.html", "dev/index.html", "forest/index.html"]) {
+  const html = fs.readFileSync(path.join(__dirname, "..", p), "utf8");
+  assert(html.includes('class="nav-primary"') && html.includes('class="site-foot"'), p + " uses the shared header and footer");
+}
 assert(
   !/nick:\s*["']you["']/.test(chatPage),
   "chat page must not hard-code nick you; room uses localStorage / composer"

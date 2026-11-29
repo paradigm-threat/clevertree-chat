@@ -47,15 +47,16 @@
   <link rel="stylesheet" href="/fronts/room/tokens.css">
   <link rel="stylesheet" href="/fronts/room/clevertree-room.css">
 </head>
-<body class="page-room">
+<body class="page-home">
   <a class="skip" href="#main">Skip to content</a>
-  <header class="site-head site-head-thin">
-    <div class="wrap nav nav-thin">
-      <a class="wordmark" href="/" aria-current="page">
+  <header class="site-head">
+    <div class="wrap nav">
+      <a class="wordmark" href="/">
         <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 79V21 M50 56L26 35 M26 35V23 M26 35H38 M50 43L73 22 M73 22H61 M73 22V34 M50 70L77 55 M77 55H65 M77 55V67" fill="none" stroke="currentColor" stroke-width="6.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span>Clevertree Chat</span>
       </a>
-      <nav class="nav-secondary" aria-label="Secondary">
+      <nav class="nav-primary" aria-label="Primary">
+        <a href="/" aria-current="page">Room</a>
         <a href="/extension">Extension</a>
         <a href="/dev">Dev</a>
         <a href="/forest">Forest</a>
@@ -63,67 +64,66 @@
       <button type="button" class="theme" data-theme-toggle aria-label="Switch theme">◐</button>
     </div>
   </header>
-  <main id="main" class="room-main">
-    <div id="room-root" class="chat-host-root" aria-label="Clevertree Chat room"></div>
+  <main id="main">
+    <section class="wrap page-hero">
+      <span class="kicker">Public room · #web</span>
+      <h1>A public room. A clearer conversation.</h1>
+      <p class="lead">Talk with anyone, no account needed. The SI panel organizes what people say into topics and findings, and never votes or takes sides.</p>
+    </section>
+    <section class="wrap room-section" id="room" aria-label="Live room">
+      <div id="room-root" class="room-frame" data-channel="web" aria-label="Clevertree Chat room"></div>
+    </section>
+    <section class="wrap section" aria-labelledby="how-title">
+      <h2 id="how-title">How the room works</h2>
+      <div class="cards">
+        <div class="card">
+          <h3>People speak</h3>
+          <p>Every message lands in a shared IRC room. Post under any name; a passphrase reserves your nick when you want it.</p>
+        </div>
+        <div class="card">
+          <h3>SI curates</h3>
+          <p>Claims are queued as they appear and filed after a batch pass. The SI panel keeps the map fair and organized; people alone supply preference.</p>
+        </div>
+        <div class="card">
+          <h3>Take it anywhere</h3>
+          <p>The <a href="/extension">browser extension</a> keeps this room beside any website. Product sites like <a href="https://myproblem.app">MyProblem</a> and <a href="https://flashbackrepository.org">Flashback</a> mount their own channels.</p>
+        </div>
+      </div>
+    </section>
   </main>
+  <footer class="site-foot">
+    <div class="wrap foot-grid">
+      <div class="foot-brand">
+        <strong>Clevertree Chat</strong>
+        <p>A public room with an SI panel. People speak; SI curates. It never votes or takes sides.</p>
+      </div>
+      <nav class="foot-col" aria-label="Use">
+        <p class="foot-title">Use</p>
+        <a href="/#room">Public room</a>
+        <a href="/extension">Extension</a>
+        <a href="/downloads/clevertree-chat-extension.zip">Download .zip</a>
+      </nav>
+      <nav class="foot-col" aria-label="Build">
+        <p class="foot-title">Build</p>
+        <a href="/dev">Dev brief</a>
+        <a href="https://github.com/paradigm-threat/clevertree-chat">GitHub</a>
+        <a href="https://gitlab.com/clevertree/clevertree-chat">GitLab</a>
+        <a href="https://api.clevertree.chat/chat">API host</a>
+      </nav>
+      <nav class="foot-col" aria-label="Rooms">
+        <p class="foot-title">Rooms</p>
+        <a href="https://myproblem.app">MyProblem</a>
+        <a href="https://flashbackrepository.org">Flashback</a>
+        <a href="/forest">Forest manifesto</a>
+      </nav>
+    </div>
+  </footer>
   <script src="/fronts/room/context-tags.js"></script>
   <script src="/fronts/room/channel-route.js"></script>
   <script src="/fronts/room/guest-nicks.js"></script>
   <script src="/fronts/room/i18n.js"></script>
   <script src="/fronts/room/clevertree-room.js"></script>
   <script src="/assets/site.js"></script>
-  <script>
-    (function () {
-      var root = document.getElementById("room-root");
-      if (!root || !window.CleverTreeRoom) return;
-      var q = new URLSearchParams(location.search);
-      /* Canonical share: /?c=flashback&si=slug (legacy /chat?… redirects here). */
-      var channelRaw = q.get("c") || q.get("channel") || "web";
-      var channel = String(channelRaw).trim();
-      if (channel.charAt(0) !== "#") channel = "#" + channel;
-      var siOpenId = q.get("si") || "";
-      var lang = q.get("lang") || q.get("locale") || "";
-      var dir = q.get("dir") || "";
-      var title = q.get("title") || (channel === "#web" ? "Clevertree Chat" : "Clevertree");
-      var h = location.hostname;
-      var sameOrigin =
-        h === "api.clevertree.chat" || h === "127.0.0.1" || h === "localhost";
-      var API = sameOrigin ? location.origin : "https://api.clevertree.chat";
-      var topic = channel.replace(/^#/, "");
-      var wsProto = location.protocol === "https:" ? "wss:" : "ws:";
-      var localWs =
-        wsProto +
-        "//" +
-        location.host +
-        "/api/chat/ws?topic=" +
-        encodeURIComponent(topic);
-      var prodWs =
-        "wss://api.clevertree.chat/api/chat/ws?topic=" +
-        encodeURIComponent(topic);
-      function mountRoom() {
-        CleverTreeRoom.mount(root, {
-          mode: "page",
-          channel: channel,
-          title: title,
-          context: {},
-          showNetworker: false,
-          apiBase: API,
-          aiOpen: !!siOpenId || channel.toLowerCase() === "#flashback",
-          siOpenId: siOpenId,
-          lang: lang,
-          dir: dir,
-          wsUrl: sameOrigin ? localWs : prodWs,
-          mirrors: sameOrigin
-            ? [localWs]
-            : [prodWs, "wss://pub1.relaygateway.net/chat/ws?topic=" + encodeURIComponent(topic)]
-        });
-      }
-      if (window.ClevertreeI18n && ClevertreeI18n.ensure) {
-        ClevertreeI18n.ensure({ lang: lang, dir: dir }).then(mountRoom).catch(mountRoom);
-      } else {
-        mountRoom();
-      }
-    })();
-  </script>
+  <script src="/assets/room-mount.js"></script>
 </body>
 </html>
