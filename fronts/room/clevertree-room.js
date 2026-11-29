@@ -1055,17 +1055,6 @@
       esc(tr("menu.externalPlayerHint")) +
       "</p>" +
       "</div>" +
-      '<div class="menu-section" data-role="ext-open-section" hidden>' +
-      '<label class="menu-label">' +
-      esc(tr("menu.extension")) +
-      "</label>" +
-      '<button type="button" class="menu-action" data-role="ext-open-menu">' +
-      esc(tr("menu.extensionOpen")) +
-      "</button>" +
-      '<p class="menu-hint">' +
-      esc(tr("menu.extensionHint")) +
-      "</p>" +
-      "</div>" +
       '<div class="menu-section" data-role="site-links-section">' +
       '<label class="menu-label">' +
       esc(tr("menu.about")) +
@@ -1082,12 +1071,11 @@
       "</a>" +
       "</div>" +
       "</div>" +
-      '<p class="menu-hint" data-role="ext-id-diag" hidden></p>' +
       "</div></div></nav>" +
       '<div class="body" data-role="body" aria-label="' +
       title +
       '">' +
-      '<aside class="si-panel si-collapsed" data-role="si" aria-label="' +
+      '<aside class="si-panel si-expanded" data-role="si" data-expanded="true" aria-label="' +
       esc(tr("si.panel")) +
       '">' +
       '<header class="si-rail-head" data-role="si-head">' +
@@ -1873,7 +1861,6 @@
     var affirmSwitch = $(el, '[data-role="affirm-disabled-switch"]');
     var extPrefSection = $(el, '[data-role="ext-pref-section"]');
     var extPrefResetBtn = $(el, '[data-role="ext-pref-reset"]');
-    var extIdDiag = $(el, '[data-role="ext-id-diag"]');
     var passkeyRegisterBtn = $(el, '[data-role="passkey-register"]');
     var passkeyLoginBtn = $(el, '[data-role="passkey-login"]');
     var nickPassphraseInput = $(el, '[data-role="nick-passphrase"]');
@@ -2236,13 +2223,12 @@
     /**
      * Mobile (portrait + phone landscape): smooth push/expand tween.
      * Desktop (≥900px): instant class swap — columns stay user-sized.
+     * The SI panel stays open at every width. Hide chat and the layout
+     * menu are how the user closes a column.
      */
     function setChromeState(nextSi, nextComposer) {
-      nextSi = !!nextSi;
+      nextSi = true;
       nextComposer = !!nextComposer;
-      /* Desktop / phone-landscape row: SI body stays open (resizable column).
-       * Portrait stack may still collapse SI to the header rail. */
-      if (isLandscapeChrome()) nextSi = true;
       var siSame = !aiPanel || state.siExpanded === nextSi;
       var coSame =
         !composerEl ||
@@ -2367,11 +2353,6 @@
           : !!(aiPanel && aiPanel.classList.contains("si-expanded")),
         on
       );
-    }
-
-    /** Row chrome (landscape phone + desktop): composer stays full-size. */
-    function keepComposerOpenInRow() {
-      return isLandscapeChrome() || isDesktopChrome();
     }
 
     function tvFocusableSelector() {
@@ -2576,31 +2557,18 @@
     }
 
     function focusComposer() {
-      /* Focus in the user gesture first (IME), then expand chrome. */
+      /* Focus in the user gesture first (IME), then keep both columns open. */
       holdComposer(CHROME_MS + 600);
       suppressHistoryCollapse(CHROME_MS + 280);
       try {
         if (draft && document.activeElement !== draft) draft.focus();
       } catch (e) {}
-      if (keepComposerOpenInRow()) {
-        var siOn =
-          state.siExpanded != null
-            ? !!state.siExpanded
-            : !!(aiPanel && aiPanel.classList.contains("si-expanded"));
-        setChromeState(siOn, true);
-      } else {
-        setChromeState(false, true);
-      }
+      setChromeState(true, true);
     }
 
     function focusSi() {
       if (state.holdComposerOpen && !tvMode) return;
-      /* Landscape/desktop: open SI without shrinking the composer column. */
-      if (keepComposerOpenInRow()) {
-        setChromeState(true, true);
-      } else {
-        setChromeState(true, false);
-      }
+      setChromeState(true, true);
       if (tvMode) {
         try {
           var aeSi = document.activeElement;
@@ -2619,24 +2587,9 @@
       }
     }
 
-    function collapseChrome(opts) {
-      var force = !!(opts && opts.force);
-      /* Keep draft open while focused (hold covers pre-focus IME race). */
-      if (!force && draft && document.activeElement === draft) {
-        return;
-      }
-      if (force && draft && document.activeElement === draft) {
-        try {
-          draft.blur();
-        } catch (e) {}
-      }
-      releaseComposerHold();
-      /* Landscape/desktop: blur is fine; never minimize the composer column. */
-      if (keepComposerOpenInRow()) {
-        setChromeState(false, true);
-        return;
-      }
-      setChromeState(false, false);
+    function collapseChrome() {
+      /* Scrolling or clicking the log does not close the SI panel or the
+       * composer. Hide chat and the layout menu are the user controls. */
     }
 
     /**
@@ -2860,7 +2813,7 @@
       localStorage.removeItem("clevertree.room.composerExpanded");
     } catch (e) {}
     setComposerExpanded(true);
-    setSiExpanded(isLandscapeChrome() || !!opts.aiOpen || tvMode);
+    setSiExpanded(true);
     if (tvMode) {
       releaseComposerHold();
       try {
@@ -2927,14 +2880,6 @@
         hasPref = !!localStorage.getItem(EXT_PREF_LS);
       } catch (e) {}
       if (extPrefSection) extPrefSection.hidden = !hasPref;
-      if (extIdDiag) {
-        var id = "";
-        try {
-          id = localStorage.getItem("clevertree.extension.id") || "";
-        } catch (e2) {}
-        extIdDiag.hidden = !id;
-        extIdDiag.textContent = id ? tr("menu.extensionId", { id: id }) : "";
-      }
     }
 
     function setAdvancedOpen(open) {
@@ -3072,12 +3017,8 @@
           opts[i].setAttribute("aria-selected", active ? "true" : "false");
         }
       }
-      if (next === "chat") {
-        setSiExpanded(false);
-      } else {
-        setSiExpanded(true);
-        if (next === "si") setComposerExpanded(false);
-      }
+      setSiExpanded(true);
+      if (next === "si") setComposerExpanded(false);
       try {
         localStorage.setItem(LAYOUT_KEY, next);
       } catch (e) {}
@@ -3999,114 +3940,7 @@
       syncExtOpenBtn();
     }
 
-    function extKnownIds() {
-      var ids = [];
-      try {
-        var stored = localStorage.getItem("clevertree.extension.id");
-        if (stored) ids.push(stored);
-      } catch (e) {}
-      try {
-        var meta = document.querySelector(
-          'meta[name="clevertree-extension-id"]'
-        );
-        if (meta && meta.content && ids.indexOf(meta.content) < 0) {
-          ids.unshift(meta.content);
-        }
-      } catch (e2) {}
-      return ids;
-    }
-
-    function probeExtMessage(payload, cb) {
-      if (
-        typeof chrome === "undefined" ||
-        !chrome.runtime ||
-        !chrome.runtime.sendMessage
-      ) {
-        cb(false);
-        return;
-      }
-      var ids = extKnownIds();
-      if (!ids.length) {
-        cb(false);
-        return;
-      }
-      var tried = 0;
-      function next() {
-        if (tried >= ids.length) {
-          cb(false);
-          return;
-        }
-        var id = ids[tried++];
-        try {
-          chrome.runtime.sendMessage(id, payload, function (res) {
-            if (chrome.runtime.lastError || !res || !res.ok) {
-              next();
-              return;
-            }
-            try {
-              localStorage.setItem("clevertree.extension.id", id);
-            } catch (e3) {}
-            cb(true, res);
-          });
-        } catch (e4) {
-          next();
-        }
-      }
-      next();
-    }
-
-    function openExtensionChat() {
-      var titleText =
-        (chatLogTitle && chatLogTitle.textContent) || opts.title || "";
-      var openOpts = {
-        url: typeof location !== "undefined" ? location.href : "",
-        channel: opts.channel,
-        title: titleText,
-        extensionOnly: true,
-      };
-      var launcher = window.ClevertreeChatLauncher;
-      if (launcher && typeof launcher.open === "function") {
-        launcher.open(openOpts);
-        return;
-      }
-      probeExtMessage(
-        {
-          type: "clevertree.chat.toggle",
-          action: "open",
-          url: openOpts.url,
-          channel: openOpts.channel,
-          title: openOpts.title,
-        },
-        function () {}
-      );
-    }
-
-    /** Presence check only reveals the Advanced "Open extension" action. */
-    function syncExtOpenMenu(present) {
-      var section = $(el, '[data-role="ext-open-section"]');
-      if (section) section.hidden = !present;
-    }
-
-    function probeExtPresence() {
-      if (mode === "sidepanel" || state.destroyed) return;
-      function apply(present) {
-        if (state.destroyed) return;
-        syncExtOpenMenu(!!present);
-      }
-      var launcher = window.ClevertreeChatLauncher;
-      if (launcher && typeof launcher.isExtensionPresent === "function") {
-        launcher.isExtensionPresent(apply);
-        return;
-      }
-      probeExtMessage(
-        { type: "clevertree.chat.toggle", action: "ping" },
-        function (ok) {
-          apply(!!ok);
-        }
-      );
-    }
-
-    function wireExtPresence() {
+    function wireChatToggle() {
       if (extOpenBtn) {
         extOpenBtn.onclick = function (ev) {
           /* Do not bubble to the SI shell click (focusSi → chrome tween). */
@@ -4114,28 +3948,8 @@
           onExtOpenBtnClick();
         };
       }
-      var extOpenMenuBtn = $(el, '[data-role="ext-open-menu"]');
-      if (extOpenMenuBtn) {
-        extOpenMenuBtn.onclick = function (ev) {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          openExtensionChat();
-        };
-      }
       el.setAttribute("data-chat", state.chatHidden ? "hidden" : "shown");
       syncExtOpenBtn();
-      if (mode === "sidepanel") return;
-      function onExtMsg(ev) {
-        var d = ev && ev.data;
-        if (!d || d.source !== "clevertree-chat-extension") return;
-        if (d.type === "clevertree.extension.ready") probeExtPresence();
-      }
-      function onVis() {
-        if (document.visibilityState === "visible") probeExtPresence();
-      }
-      window.addEventListener("message", onExtMsg);
-      document.addEventListener("visibilitychange", onVis);
-      state._onExtReady = onExtMsg;
-      state._onExtVis = onVis;
     }
 
     /* ---- Full screen (right of Share) ----
@@ -6785,13 +6599,12 @@
         renderAiFindings({ tracked_problems: demo, exists: false });
       }
     });
-    wireExtPresence();
+    wireChatToggle();
     if (mode === "sidepanel") {
       syncChatLifecycle();
     } else {
       if (state.chatHidden) setConnUi(chatIdleLabel(), "");
       else syncChatLifecycle();
-      probeExtPresence();
     }
     wireFullscreen();
 
@@ -7188,14 +7001,6 @@
         window.removeEventListener("ct-affirm-change", onAffirmStorage);
         if (state.siCleanup) state.siCleanup();
         stopCapture();
-        if (state._onExtReady) {
-          window.removeEventListener("message", state._onExtReady);
-          state._onExtReady = null;
-        }
-        if (state._onExtVis) {
-          document.removeEventListener("visibilitychange", state._onExtVis);
-          state._onExtVis = null;
-        }
         if (state.holdComposerTimer) {
           clearTimeout(state.holdComposerTimer);
           state.holdComposerTimer = null;

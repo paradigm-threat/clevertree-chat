@@ -28,12 +28,14 @@ Sync copies into MyProblem at `public/chat-room/` after room UI changes (include
 
 ## Lazy chat (Hide / Show chat)
 
-The rail button toggles **Hide chat** / **Show chat**. The choice persists in `localStorage["clevertree.room.chatOpen.v1"]` (global, not per channel): `"1"` shown, `"0"` hidden, unset = first visit (default: shown). Extension install does **not** change this — presence never auto-hides the in-page room.
+The room opens with the chat log, the composer, and the SI panel all visible. The page does not detect the browser extension and does not hide either column because an extension is installed.
+
+The rail button toggles **Hide chat** / **Show chat**. That is the user's choice. It persists in `localStorage["clevertree.room.chatOpen.v1"]` (global, not per channel): `"1"` shown, `"0"` hidden, unset = first visit (default: shown). Hiding chat leaves the SI panel in place.
 
 - All chat network activity goes through one lifecycle (`startChat` / `stopChat` / `syncChatLifecycle`, `chatWanted()` in `clevertree-room.js`): the WebSocket, channel catalog (`/api/chat` `channels`), and reconnect timers run only while chat is shown.
-- Hidden on load = the room shows only the SI panel and makes **zero** chat requests until the user clicks Show chat. Hiding closes the socket and cancels reconnects; showing again reconnects fresh.
+- Hidden on load = the room shows the SI panel and makes **zero** chat requests until the user clicks Show chat. Hiding closes the socket and cancels reconnects; showing again reconnects fresh.
 - Name edits while hidden stay local (`clevertree.nick`) and are filed with the server on the next Show chat.
-- Optional: Advanced → **Open Clevertree extension** opens the side panel without clearing the in-page room. The extension side panel (`surface=side`) ignores the page hide/show key.
+- The extension side panel (`surface=side`) ignores the page hide/show key. The in-page launcher always opens the in-page room.
 
 ## Full screen button
 

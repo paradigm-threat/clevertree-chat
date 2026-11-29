@@ -40,7 +40,10 @@ if (src.includes(markerStart) && src.includes(markerEnd)) {
 } else {
   src = src.replace(/"use strict";\n/, '"use strict";\n\n' + block + "\n");
 }
-if (!src.includes("builtins = builtins || EMBEDDED_PACKS")) {
+if (
+  !src.includes("builtins = builtins || EMBEDDED_PACKS") &&
+  !src.includes('typeof EMBEDDED_PACKS !== "undefined"')
+) {
   src = src.replace(
     "var packs = Object.create(null);",
     'if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;\n  var packs = Object.create(null);'

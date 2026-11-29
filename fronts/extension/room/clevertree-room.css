@@ -964,7 +964,7 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
     max-width:72%;
     align-self:stretch;
   }
-  /* Never hide SI body/tabs in row chrome — portrait stack still collapses. */
+  /* SI body stays visible. Hide chat removes the log column, not this panel. */
   .room[data-chrome="row"] .si-panel.si-collapsed .si-strip-body{
     display:block;
   }

@@ -71,9 +71,9 @@ assert.ok(
   "swipes bind to SI/composer shells only — not scrolling history"
 );
 assert.ok(
-  /function keepComposerOpenInRow\s*\(/.test(roomJs) &&
-    /keepComposerOpenInRow\(\)/.test(roomJs),
-  "landscape/desktop must keep composer open when chrome collapses"
+  /function collapseChrome\(\)\s*\{[\s\S]{0,240}user controls/.test(roomJs) &&
+    /nextSi = true/.test(roomJs),
+  "log interaction does not close the composer or the SI panel"
 );
 assert.ok(
   /function normalizeMirrors\s*\(/.test(roomJs) &&
@@ -107,8 +107,8 @@ assert.ok(
 );
 assert.ok(
   /data-chrome="row"\] \.si-panel\.si-collapsed \.si-strip-body/.test(roomCss) &&
-    /isLandscapeChrome\(\)\) nextSi = true/.test(roomJs),
-  "row/desktop must keep SI body visible (no header-only collapse)"
+    /nextSi = true/.test(roomJs),
+  "SI panel stays open at every width"
 );
 assert.ok(
   /data-role="chat-stack"/.test(roomJs),
@@ -120,13 +120,13 @@ assert.ok(
     /rail\.showChat/.test(roomJs) &&
     /setChatHidden/.test(roomJs) &&
     /onExtOpenBtnClick/.test(roomJs) &&
-    /probeExtPresence/.test(roomJs) &&
-    /ext-open-menu/.test(roomJs) &&
-    /menu\.extensionOpen/.test(roomJs) &&
+    !/probeExtPresence/.test(roomJs) &&
+    !/ext-open-menu/.test(roomJs) &&
     !/probeExtHandoff/.test(roomJs) &&
     !/textContent = "Open Chat"/.test(roomJs) &&
-    !/setExtPanelOpen/.test(roomJs),
-  "extension coexistence: Hide/Show rail; Open extension only in Advanced menu"
+    !/setExtPanelOpen/.test(roomJs) &&
+    !/chrome\.runtime\.sendMessage/.test(roomJs),
+  "Hide/Show rail is the user control; the page does not detect the extension"
 );
 assert.ok(
   /data-role="ext-open"/.test(roomJs) &&

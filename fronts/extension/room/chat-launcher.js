@@ -1,6 +1,6 @@
 /**
  * Header / corner chat button + fullscreen (or dockable) in-page panel.
- * Prefers Chrome extension side panel when present.
+ * Always opens the in-page room. Does not detect or message the extension.
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -30,9 +30,7 @@
     return String(key || "");
   }
 
-  var EXT_IDS = [];
   var DOCK_KEY = "clevertree.chat.dock";
-  var MSG_TYPE = "clevertree.chat.toggle";
   var VALID_DOCKS = ["fullscreen", "right", "left", "bottom", "top"];
 
   var state = {
@@ -42,40 +40,7 @@
     host: null,
     btn: null,
     opts: {},
-    extId: "",
   };
-
-  function rememberExtId(id) {
-    if (!id) return;
-    state.extId = id;
-    if (EXT_IDS.indexOf(id) < 0) EXT_IDS.unshift(id);
-    try {
-      localStorage.setItem("clevertree.extension.id", id);
-    } catch (e) {}
-  }
-
-  function knownExtIds() {
-    var ids = EXT_IDS.slice();
-    try {
-      var stored = localStorage.getItem("clevertree.extension.id");
-      if (stored && ids.indexOf(stored) < 0) ids.unshift(stored);
-    } catch (e) {}
-    try {
-      var meta = document.querySelector('meta[name="clevertree-extension-id"]');
-      if (meta && meta.content && ids.indexOf(meta.content) < 0) {
-        ids.unshift(meta.content);
-      }
-    } catch (e2) {}
-    return ids;
-  }
-
-  try {
-    window.addEventListener("message", function (ev) {
-      var d = ev && ev.data;
-      if (!d || d.source !== "clevertree-chat-extension") return;
-      if (d.type === "clevertree.extension.ready" && d.id) rememberExtId(d.id);
-    });
-  } catch (e) {}
 
   function readDock() {
     try {
@@ -89,56 +54,6 @@
     try {
       localStorage.setItem(DOCK_KEY, d);
     } catch (e) {}
-  }
-
-  function probeExtension(payload, cb) {
-    if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.sendMessage) {
-      cb(false);
-      return;
-    }
-    var tried = 0;
-    var ids = knownExtIds();
-    if (!ids.length) {
-      cb(false);
-      return;
-    }
-    function next() {
-      if (tried >= ids.length) {
-        cb(false);
-        return;
-      }
-      var id = ids[tried++];
-      try {
-        chrome.runtime.sendMessage(id, payload, function (res) {
-          if (chrome.runtime.lastError || !res || !res.ok) {
-            next();
-            return;
-          }
-          rememberExtId(id);
-          cb(true, res);
-        });
-      } catch (e) {
-        next();
-      }
-    }
-    next();
-  }
-
-  /**
-   * Quiet presence check (action: ping). Does not open the side panel.
-   * Returns a Promise<boolean>; optional callback supported.
-   */
-  function isExtensionPresent(cb) {
-    return new Promise(function (resolve) {
-      probeExtension({ type: MSG_TYPE, action: "ping" }, function (ok) {
-        if (typeof cb === "function") {
-          try {
-            cb(!!ok);
-          } catch (e) {}
-        }
-        resolve(!!ok);
-      });
-    });
   }
 
   function ensureShell(opts) {
@@ -263,42 +178,21 @@
   function open(opts) {
     opts = Object.assign({}, state.opts || {}, opts || {});
     state.opts = opts;
-    var payload = {
-      type: MSG_TYPE,
-      action: "open",
-      url: opts.url || location.href,
-      topicId: opts.topicId,
-      channel: opts.channel,
-    };
-    probeExtension(payload, function (ok) {
-      if (ok) {
-        state.open = true;
-        syncBtn();
-        return;
-      }
-      // Site stub mode: never open a second in-page dock / WS.
-      if (opts.extensionOnly) {
-        state.open = false;
-        syncBtn();
-        return;
-      }
-      state.dock = opts.dock || readDock();
-      var host = ensureShell(opts);
-      host.setAttribute("data-dock", state.dock);
-      host.hidden = false;
-      document.documentElement.classList.add("ct-chat-open");
-      document.addEventListener("keydown", onKeydown);
-      mountRoom(opts);
-      state.open = true;
-      syncBtn();
-      try {
-        host.querySelector('[data-role="close"]').focus();
-      } catch (e) {}
-    });
+    state.dock = opts.dock || readDock();
+    var host = ensureShell(opts);
+    host.setAttribute("data-dock", state.dock);
+    host.hidden = false;
+    document.documentElement.classList.add("ct-chat-open");
+    document.addEventListener("keydown", onKeydown);
+    mountRoom(opts);
+    state.open = true;
+    syncBtn();
+    try {
+      host.querySelector('[data-role="close"]').focus();
+    } catch (e) {}
   }
 
   function close() {
-    probeExtension({ type: MSG_TYPE, action: "close" }, function () {});
     if (state.host) state.host.hidden = true;
     document.documentElement.classList.remove("ct-chat-open");
     document.removeEventListener("keydown", onKeydown);
@@ -410,7 +304,5 @@
     close: close,
     toggle: toggle,
     isOpen: isOpen,
-    isExtensionPresent: isExtensionPresent,
-    MSG_TYPE: MSG_TYPE,
   };
 });

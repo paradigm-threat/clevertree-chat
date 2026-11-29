@@ -60,12 +60,9 @@ test.describe("room composer chrome", () => {
     await openRoom(page);
     const composer = page.locator('[data-role="composer"]');
     const draft = page.locator('[data-role="draft"]');
-    const history = page.locator('[data-role="history"]');
 
-    await history.click({ position: { x: 24, y: 40 } });
-    await expect
-      .poll(async () => (await composerExpanded(page)).expanded)
-      .toBe(false);
+    await expect(composer).toHaveClass(/composer-expanded/);
+    await expect(page.locator('[data-role="si"]')).toHaveClass(/si-expanded/);
 
     const flicker = await page.evaluate(async () => {
       const el = document.querySelector('[data-role="composer"]');
@@ -102,21 +99,23 @@ test.describe("room composer chrome", () => {
     await expect(draft).toBeFocused();
   });
 
-  test("typing keeps composer expanded; history click still collapses", async ({
+  test("typing and history clicks keep composer and SI open", async ({
     page,
   }) => {
     await openRoom(page);
     const composer = page.locator('[data-role="composer"]');
     const draft = page.locator('[data-role="draft"]');
     const history = page.locator('[data-role="history"]');
+    const si = page.locator('[data-role="si"]');
+
+    await expect(si).toHaveClass(/si-expanded/);
+    await expect(composer).toHaveClass(/composer-expanded/);
 
     await history.click({ position: { x: 24, y: 40 } });
-    await expect
-      .poll(async () => (await composerExpanded(page)).expanded)
-      .toBe(false);
+    await expect(si).toHaveClass(/si-expanded/);
+    await expect(composer).toHaveClass(/composer-expanded/);
 
     await draft.click();
-    await expect(composer).toHaveClass(/composer-expanded/);
     await draft.type("hello from chrome regression", { delay: 15 });
     await page.waitForTimeout(350);
     expect(await composerExpanded(page)).toMatchObject({
@@ -124,12 +123,12 @@ test.describe("room composer chrome", () => {
       data: "true",
     });
     await expect(draft).toBeFocused();
+    await expect(si).toHaveClass(/si-expanded/);
 
     await history.click({ position: { x: 24, y: 40 } });
-    await expect
-      .poll(async () => (await composerExpanded(page)).expanded)
-      .toBe(false);
-    await expect(composer).toHaveClass(/composer-collapsed/);
+    await expect(composer).toHaveClass(/composer-expanded/);
+    await expect(si).toHaveClass(/si-expanded/);
+    await expect(page.locator('[data-role="ai-body"]')).toBeVisible();
   });
 
   test("composebox click expands and remains expanded after delay", async ({
@@ -141,9 +140,8 @@ test.describe("room composer chrome", () => {
     const history = page.locator('[data-role="history"]');
 
     await history.click({ position: { x: 24, y: 40 } });
-    await expect
-      .poll(async () => (await composerExpanded(page)).expanded)
-      .toBe(false);
+    await expect(composer).toHaveClass(/composer-expanded/);
+    await expect(page.locator('[data-role="si"]')).toHaveClass(/si-expanded/);
 
     await box.click();
     await expect(composer).toHaveClass(/composer-expanded/);
@@ -444,9 +442,8 @@ test.describe("room composer chrome", () => {
     const si = page.locator('[data-role="si"]');
 
     await history.click({ position: { x: 24, y: 40 } });
-    await expect
-      .poll(async () => (await composerExpanded(page)).expanded)
-      .toBe(false);
+    await expect(si).toHaveClass(/si-expanded/);
+    await expect(composer).toHaveClass(/composer-expanded/);
 
     const siBox = await si.boundingBox();
     expect(siBox).toBeTruthy();
@@ -461,14 +458,10 @@ test.describe("room composer chrome", () => {
         si.evaluate((el) => el.classList.contains("si-expanded"))
       )
       .toBe(true);
-    await expect(composer).toHaveClass(/composer-collapsed/);
+    await expect(composer).toHaveClass(/composer-expanded/);
 
     await history.click({ position: { x: 24, y: 40 } });
-    await expect
-      .poll(async () =>
-        si.evaluate((el) => el.classList.contains("si-collapsed"))
-      )
-      .toBe(true);
+    await expect(si).toHaveClass(/si-expanded/);
 
     const coBox = await composer.boundingBox();
     expect(coBox).toBeTruthy();
@@ -481,7 +474,7 @@ test.describe("room composer chrome", () => {
     await expect
       .poll(async () => (await composerExpanded(page)).expanded)
       .toBe(true);
-    await expect(si).toHaveClass(/si-collapsed/);
+    await expect(si).toHaveClass(/si-expanded/);
   });
 
   test("landscape: opening SI keeps composer expanded", async ({ page }) => {
