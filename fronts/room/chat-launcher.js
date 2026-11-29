@@ -263,7 +263,7 @@
       "html.ct-chat-open,html.ct-chat-open body{overflow:hidden!important;}" +
       ".ct-chat-fab{position:fixed;z-index:2147483000;right:1rem;bottom:1rem;width:3rem;height:3rem;border-radius:999px;border:1px solid var(--border, #879c8b);background:var(--mint, var(--commons, #285c46));color:var(--ink-on-accent, #fff);font:600 0.85rem/1 system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 24px #00000033}" +
       ".ct-chat-fab.is-open{filter:brightness(0.9)}" +
-      /* In-page overlay (not browser F11). !important beats host preflight/resets. */ +
+      // In-page overlay (not browser F11). !important beats host preflight/resets.
       ".ct-chat-dock{position:fixed!important;z-index:2147482900!important;display:flex!important;flex-direction:column;background:var(--canvas, #f2f4ef);border:1px solid var(--border, #c5d0c5);box-shadow:0 12px 40px #00000040;color:var(--text, var(--ink, #23352b));box-sizing:border-box;margin:0!important}" +
       '.ct-chat-dock[data-dock="fullscreen"]{inset:0!important;top:0!important;right:0!important;bottom:0!important;left:0!important;width:100vw!important;height:100dvh!important;max-width:none!important;max-height:none!important;border:0;border-radius:0}' +
       '.ct-chat-dock[data-dock="right"]{top:0!important;right:0!important;bottom:0!important;left:auto!important;width:min(420px,100vw)!important;height:auto!important}' +
