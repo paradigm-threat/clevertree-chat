@@ -11,6 +11,8 @@ if [[ ! -d "$SRC" ]]; then
   exit 1
 fi
 
+node "${ROOT}/scripts/embed_room_i18n.js"
+
 rm -rf "$DEST"
 mkdir -p "$DEST/themes"
 
@@ -31,6 +33,7 @@ FILES=(
   guest-nicks.json
   stream-playback.js
   tracked-problems.demo.json
+  i18n.js
 )
 
 for f in "${FILES[@]}"; do
@@ -43,6 +46,11 @@ done
 
 if [[ -d "$SRC/themes" ]]; then
   cp -a "$SRC/themes/." "$DEST/themes/"
+fi
+
+if [[ -d "$SRC/i18n" ]]; then
+  mkdir -p "$DEST/i18n"
+  cp -a "$SRC/i18n/." "$DEST/i18n/"
 fi
 
 COUNT="$(find "$DEST" -type f | wc -l | tr -d ' ')"

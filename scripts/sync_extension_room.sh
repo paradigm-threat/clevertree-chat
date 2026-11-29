@@ -6,6 +6,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/fronts/room"
 DST="$ROOT/fronts/extension/room"
+# Keep offline-bootable packs in i18n.js aligned with i18n/*.json
+node "$ROOT/scripts/embed_room_i18n.js"
 
 mkdir -p "$DST/themes"
 cp "$SRC/tokens.css" "$SRC/clevertree-room.css" "$SRC/clevertree-room.js" \
@@ -14,6 +16,7 @@ cp "$SRC/tokens.css" "$SRC/clevertree-room.css" "$SRC/clevertree-room.js" \
   "$SRC/media-controller.js" "$SRC/ct-builtins.js" \
   "$SRC/guest-nicks.js" "$SRC/guest-nicks.json" \
   "$SRC/tracked-problems.demo.json" "$SRC/stream-playback.js" \
+  "$SRC/i18n.js" \
   "$DST/"
 # keep live/embed HTML (script tags) in sync when present under extension room
 for html in live.html embed.html; do
@@ -22,6 +25,8 @@ for html in live.html embed.html; do
   fi
 done
 cp -a "$SRC/themes/." "$DST/themes/"
+mkdir -p "$DST/i18n"
+cp -a "$SRC/i18n/." "$DST/i18n/"
 echo "Synced $SRC → $DST"
 
 CAPTURE="${ROOT}/../myproblem/extensions/capture"

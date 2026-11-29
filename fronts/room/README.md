@@ -5,6 +5,15 @@ Shared room chrome for web embed, full page, Relay side panel, and the Android A
 - **Demo embed:** [`embed.html`](embed.html) (seed messages)
 - **Production / APK shell:** [`live.html`](live.html) — query `channel`, `api`, `title`, `collection`, `topic`, `theme`, `ai` (no seeds)
 
+## Language packs (Hebrew + English)
+
+Shared UI copy lives under [`i18n/`](i18n/) (`en.json`, `he.json`, `index.json`). The loader is [`i18n.js`](i18n.js).
+
+- Pass `lang` / optional `dir` on mount or via `?lang=he` on [`live.html`](live.html).
+- Pack `meta.dir` drives RTL (Hebrew) without Hebrew-specific CSS branches.
+- Adding a language later: drop `i18n/{code}.json`, list it in `index.json`, run `node scripts/embed_room_i18n.js` (also run by sync scripts), sync assets — no Android/iOS API rewiring.
+- English remains the fallback for missing keys / unknown codes.
+
 ## Themes (independent of host)
 
 Swappable packs under [`themes/`](themes/) (IRC-client style — base + light + dark; more packs later):

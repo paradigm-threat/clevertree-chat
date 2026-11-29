@@ -12,6 +12,18 @@ const path = require("path");
 
 const BUILTINS = path.join(__dirname, "../fronts/room/ct-builtins.js");
 const MEDIA = path.join(__dirname, "../fronts/room/media-controller.js");
+const I18N = path.join(__dirname, "../fronts/room/i18n.js");
+
+async function loadRoomScripts(page) {
+  await page.addScriptTag({ path: I18N });
+  await page.evaluate(async () => {
+    if (window.ClevertreeI18n && ClevertreeI18n.ensure) {
+      await ClevertreeI18n.ensure({ lang: "en", applyDocument: false });
+    }
+  });
+  await page.addScriptTag({ path: MEDIA });
+  await page.addScriptTag({ path: BUILTINS });
+}
 
 /* ---------------- Part 1: Node (helpers + markdown) ---------------- */
 
@@ -131,8 +143,7 @@ async function browserPart() {
 
     async function open(page, { tv = false } = {}) {
       await page.goto(ORIGIN + "/");
-      await page.addScriptTag({ path: MEDIA });
-      await page.addScriptTag({ path: BUILTINS });
+      await loadRoomScripts(page);
       if (tv) await page.evaluate(() => document.documentElement.setAttribute("data-tv", "1"));
     }
     const mount = (page, html) =>
@@ -195,8 +206,7 @@ async function browserPart() {
 
     /* 2. persistence across reload + per-key isolation */
     await page.reload();
-    await page.addScriptTag({ path: MEDIA });
-    await page.addScriptTag({ path: BUILTINS });
+    await loadRoomScripts(page);
     await mount(page, VID("a") + VID("b"));
     assert.strictEqual(await page.locator('ct-affirm[key="a"]').getAttribute("data-state"), "revealed");
     assert.strictEqual(await page.locator('ct-affirm[key="a"] .ct-affirm-card').count(), 0, "no card when acked");
@@ -324,8 +334,7 @@ async function browserPart() {
     assert.strictEqual(await tvPage.locator('ct-affirm[key="t3"]').getAttribute("data-state"), "revealed");
     // Relaunch: still no cover.
     await tvPage.reload();
-    await tvPage.addScriptTag({ path: MEDIA });
-    await tvPage.addScriptTag({ path: BUILTINS });
+    await loadRoomScripts(tvPage);
     await mount(tvPage, VID("t4"));
     assert.strictEqual(await tvPage.locator(".ct-affirm-card").count(), 0);
     // Turning the opt-out off restores covers.

@@ -72,6 +72,8 @@ val syncRoomAssets by tasks.registering(Copy::class) {
             "guest-nicks.json",
             "stream-playback.js",
             "tracked-problems.demo.json",
+            "i18n.js",
+            "i18n/**",
             "themes/**",
         )
     }

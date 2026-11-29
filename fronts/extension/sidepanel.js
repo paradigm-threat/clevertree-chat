@@ -444,6 +444,17 @@
         networkerDisabled: !!override.networkerDisabled,
         apiBase: API_BASE,
         wsUrl: wsFor(channel),
+        lang: (function () {
+          try {
+            return (
+              localStorage.getItem("clevertree.room.lang") ||
+              (navigator.language || "").split("-")[0] ||
+              ""
+            );
+          } catch (eLang) {
+            return "";
+          }
+        })(),
         nick: (function () {
           try {
             return localStorage.getItem("clevertree.nick") || "";
@@ -489,7 +500,19 @@
         mountOpts.title = title;
         mountOpts.wsUrl = wsFor(channel);
       }
-      api = CleverTreeRoom.mount(root, mountOpts);
+      function doMount() {
+        api = CleverTreeRoom.mount(root, mountOpts);
+      }
+      if (window.ClevertreeI18n && ClevertreeI18n.ensure) {
+        ClevertreeI18n.ensure({
+          lang: mountOpts.lang || "",
+          dir: mountOpts.dir || "",
+        })
+          .then(doMount)
+          .catch(doMount);
+      } else {
+        doMount();
+      }
     } catch (err) {
       fail((err && err.message) || String(err));
     }

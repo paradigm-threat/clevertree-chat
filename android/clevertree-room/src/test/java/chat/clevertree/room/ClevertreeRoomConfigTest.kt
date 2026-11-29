@@ -39,6 +39,8 @@ class ClevertreeRoomConfigTest {
                 aiOpen = true,
                 surface = "side",
                 tv = true,
+                lang = "he",
+                dir = "rtl",
             ).assetUrl()
 
         assertTrue(url.contains("collection=demo-col"))
@@ -47,6 +49,8 @@ class ClevertreeRoomConfigTest {
         assertTrue(url.contains("ai=1"))
         assertTrue(url.contains("surface=side"))
         assertTrue(url.contains("tv=1"))
+        assertTrue(url.contains("lang=he"))
+        assertTrue(url.contains("dir=rtl"))
     }
 
     @Test

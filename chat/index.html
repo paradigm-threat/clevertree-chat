@@ -44,6 +44,7 @@
   <script src="/fronts/room/context-tags.js"></script>
   <script src="/fronts/room/channel-route.js"></script>
   <script src="/fronts/room/guest-nicks.js"></script>
+  <script src="/fronts/room/i18n.js"></script>
   <script src="/fronts/room/clevertree-room.js"></script>
   <script src="/assets/site.js"></script>
   <script>
@@ -55,6 +56,8 @@
       var channel = String(channelRaw).trim();
       if (channel.charAt(0) !== "#") channel = "#" + channel;
       var siOpenId = q.get("si") || "";
+      var lang = q.get("lang") || q.get("locale") || "";
+      var dir = q.get("dir") || "";
       var title = q.get("title") || (channel === "#web" ? "Clevertree Chat" : "Clevertree");
       var h = location.hostname;
       var sameOrigin =
@@ -71,20 +74,29 @@
       var prodWs =
         "wss://api.clevertree.chat/api/chat/ws?topic=" +
         encodeURIComponent(topic);
-      CleverTreeRoom.mount(root, {
-        mode: "page",
-        channel: channel,
-        title: title,
-        context: {},
-        showNetworker: false,
-        apiBase: API,
-        aiOpen: !!siOpenId || channel.toLowerCase() === "#flashback",
-        siOpenId: siOpenId,
-        wsUrl: sameOrigin ? localWs : prodWs,
-        mirrors: sameOrigin
-          ? [localWs]
-          : [prodWs, "wss://pub1.relaygateway.net/chat/ws?topic=" + encodeURIComponent(topic)]
-      });
+      function mountRoom() {
+        CleverTreeRoom.mount(root, {
+          mode: "page",
+          channel: channel,
+          title: title,
+          context: {},
+          showNetworker: false,
+          apiBase: API,
+          aiOpen: !!siOpenId || channel.toLowerCase() === "#flashback",
+          siOpenId: siOpenId,
+          lang: lang,
+          dir: dir,
+          wsUrl: sameOrigin ? localWs : prodWs,
+          mirrors: sameOrigin
+            ? [localWs]
+            : [prodWs, "wss://pub1.relaygateway.net/chat/ws?topic=" + encodeURIComponent(topic)]
+        });
+      }
+      if (window.ClevertreeI18n && ClevertreeI18n.ensure) {
+        ClevertreeI18n.ensure({ lang: lang, dir: dir }).then(mountRoom).catch(mountRoom);
+      } else {
+        mountRoom();
+      }
     })();
   </script>
 </body>

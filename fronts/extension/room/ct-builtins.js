@@ -30,6 +30,14 @@
 })(typeof self !== "undefined" ? self : this, function (root) {
   "use strict";
 
+  function tr(key, vars) {
+    try {
+      var api = root && root.ClevertreeI18n;
+      if (api && typeof api.t === "function") return api.t(key, vars);
+    } catch (e) {}
+    return String(key || "");
+  }
+
   /* ------------------------------------------------------------------ */
   /* Shared helpers                                                     */
   /* ------------------------------------------------------------------ */
@@ -989,15 +997,25 @@
       '<button type="button" class="ct-btn secondary ct-ext-toggle" data-ct="ext-toggle"' +
       ' aria-haspopup="menu" aria-expanded="false" aria-controls="' +
       uid +
-      '-menu">Open externally ▾</button>' +
+      '-menu">' +
+      tr("media.openExternallyMenu") +
+      "</button>" +
       "</div>" +
       '<div class="ct-ext-menu" id="' +
       uid +
-      '-menu" role="menu" aria-label="Open externally" hidden>' +
+      '-menu" role="menu" aria-label="' +
+      tr("media.openExternally") +
+      '" hidden>' +
       itemsHtml +
-      '<button type="button" class="ct-ext-item" role="menuitem" tabindex="-1" data-act="copy">Copy link</button>' +
-      '<a class="ct-ext-item" role="menuitem" tabindex="-1" data-act="setup" target="_blank" rel="noopener noreferrer">Get VLC / Setup</a>' +
-      '<label class="ct-ext-remember"><input type="checkbox" data-ct="ext-remember"> <span>Always open this way next time</span></label>' +
+      '<button type="button" class="ct-ext-item" role="menuitem" tabindex="-1" data-act="copy">' +
+      tr("media.copyLink") +
+      "</button>" +
+      '<a class="ct-ext-item" role="menuitem" tabindex="-1" data-act="setup" target="_blank" rel="noopener noreferrer">' +
+      tr("media.getVlc") +
+      "</a>" +
+      '<label class="ct-ext-remember"><input type="checkbox" data-ct="ext-remember"> <span>' +
+      tr("media.alwaysOpen") +
+      "</span></label>" +
       '<button type="button" class="ct-ext-item ct-ext-clear" role="menuitem" tabindex="-1" data-act="clear" hidden></button>' +
       "</div>" +
       '<p class="ct-ext-fb" data-ct="ext-fb" role="status" aria-live="polite"></p>';
@@ -1069,7 +1087,7 @@
       } else {
         primary.hidden = true;
         primary.removeAttribute("data-mode");
-        toggle.textContent = "Open externally ▾";
+        toggle.textContent = tr("media.openExternallyMenu");
         toggle.removeAttribute("aria-label");
         toggle.removeAttribute("title");
         clearBtn.hidden = true;
@@ -1223,32 +1241,34 @@
 
     /* ---------- ct-affirm (cover children until confirmed) ---------- */
     if (!customElements.get("ct-affirm")) {
-      var AFFIRM_COPY = {
-        movie: {
-          title: "Confirm ownership",
-          body: "Confirm you own a legal copy of the original film before you play this edit.",
-          label: "I own a legal copy of the original film",
-          confirm: "OK",
-          tvConfirm: "I own it, continue",
-          tvNote: "Saved for all movies on this device. Change in Settings.",
-        },
-        photo: {
-          title: "Confirm to view",
-          body: "These photos stay hidden until you confirm you want to view them.",
-          label: "I want to view these photos",
-          confirm: "OK",
-          tvConfirm: "Show photos",
-          tvNote: "Saved for all photos on this device. Change in Settings.",
-        },
-        def: {
-          title: "Please confirm",
-          body: "Confirm to continue.",
-          label: "I confirm",
-          confirm: "Continue",
-          tvConfirm: "Confirm and continue",
-          tvNote: "Saved for everything on this device. Change in Settings.",
-        },
-      };
+      function affirmCopy() {
+        return {
+          movie: {
+            title: tr("affirm.movieTitleAlt"),
+            body: tr("affirm.movieBodyAlt"),
+            label: tr("affirm.movieLabelAlt"),
+            confirm: tr("affirm.ok"),
+            tvConfirm: tr("affirm.movieTvConfirm"),
+            tvNote: tr("affirm.movieTvNote"),
+          },
+          photo: {
+            title: tr("affirm.photoTitleAlt"),
+            body: tr("affirm.photoBody"),
+            label: tr("affirm.photoLabelAlt"),
+            confirm: tr("affirm.ok"),
+            tvConfirm: tr("affirm.photoTvConfirm"),
+            tvNote: tr("affirm.photoTvNote"),
+          },
+          def: {
+            title: tr("affirm.defaultTitle"),
+            body: tr("affirm.defaultBodyAlt"),
+            label: tr("affirm.defaultLabel"),
+            confirm: tr("affirm.continue"),
+            tvConfirm: tr("affirm.defaultTvConfirm"),
+            tvNote: tr("affirm.defaultTvNote"),
+          },
+        };
+      }
       var affirmSeq = 0;
 
       class CtAffirm extends HTMLElement {
@@ -1334,7 +1354,8 @@
         }
         _copy() {
           var kind = String(this.getAttribute("kind") || "").toLowerCase();
-          return AFFIRM_COPY[kind] || AFFIRM_COPY.def;
+          var copy = affirmCopy();
+          return copy[kind] || copy.def;
         }
         _cover() {
           if (this._card) return;
@@ -1627,7 +1648,9 @@
             '<button type="button" class="ct-btn secondary" data-ct="fs" hidden aria-label="Fullscreen">⛶</button>' +
             (label ? '<span class="ct-label">' + esc(label) + "</span>" : "") +
             "</div>" +
-            '<span class="ct-hint" data-ct="hint" hidden>Your browser blocked autoplay — tap Play.</span>' +
+            '<span class="ct-hint" data-ct="hint" hidden>' +
+            tr("media.autoplayBlocked") +
+            "</span>" +
             '<div class="ct-ext-slot" data-ct="ext"></div>' +
             '<div class="ct-player" data-ct="player"></div>';
           this._btn = this.querySelector('[data-ct="play"]');
@@ -1677,12 +1700,15 @@
         _sync() {
           if (!this._btn) return;
           var st = this._mine();
-          var label = "▶ Play";
-          if (st && st.playing) label = "⏸ Pause";
-          else if (st && st.needsPlay) label = "▶ Tap to play";
-          else if (st) label = "▶ Resume";
+          var label = tr("media.play");
+          if (st && st.playing) label = tr("media.pause");
+          else if (st && st.needsPlay) label = tr("media.tapToPlay");
+          else if (st) label = tr("media.resume");
           this._btn.textContent = label;
           this._hint.hidden = !(st && st.needsPlay);
+          if (this._hint) {
+            this._hint.textContent = tr("media.autoplayBlocked");
+          }
           this._fs.hidden = !(st && st.kind === "video");
           this._syncExt(st);
         }
@@ -1721,7 +1747,7 @@
                   if (!src) return null;
                   return {
                     src: src,
-                    label: t.label || "Subtitles",
+                    label: t.label || tr("media.subtitles"),
                     lang: t.lang || t.srclang || "en",
                     default: !!(t.default || t.isDefault),
                   };
@@ -1734,7 +1760,7 @@
             .split(",")
             .map(function (s) {
               var src = resolveUrl(s.trim(), this);
-              return src ? { src: src, label: "Subtitles", lang: "en" } : null;
+              return src ? { src: src, label: tr("media.subtitles"), lang: "en" } : null;
             }, this)
             .filter(Boolean);
         }

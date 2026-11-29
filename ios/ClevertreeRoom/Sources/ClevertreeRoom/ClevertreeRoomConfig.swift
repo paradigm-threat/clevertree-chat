@@ -13,6 +13,10 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
     public var theme: String
     public var aiOpen: Bool
     public var surface: String
+    /// BCP-47 language pack code (e.g. "he", "en"). Empty = auto-detect in the room.
+    public var lang: String
+    /// Optional dir override ("rtl" | "ltr"). Empty = pack meta / auto.
+    public var dir: String
 
     public static let defaultApiBase = "https://api.clevertree.chat"
     /// Universal room — same IRC channel as https://clevertree.chat/chat.
@@ -34,7 +38,9 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
         topic: String = "",
         theme: String = "",
         aiOpen: Bool = false,
-        surface: String = "embed"
+        surface: String = "embed",
+        lang: String = "",
+        dir: String = ""
     ) {
         self.apiBase = apiBase
         self.channel = channel
@@ -44,6 +50,8 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
         self.theme = theme
         self.aiOpen = aiOpen
         self.surface = surface
+        self.lang = lang
+        self.dir = dir
     }
 
     /// Relative asset path under the bundled room directory.
@@ -73,6 +81,12 @@ public struct ClevertreeRoomConfig: Equatable, Sendable {
         }
         if surface == "side" {
             items.append(URLQueryItem(name: "surface", value: "side"))
+        }
+        if !lang.isEmpty {
+            items.append(URLQueryItem(name: "lang", value: lang))
+        }
+        if dir == "rtl" || dir == "ltr" {
+            items.append(URLQueryItem(name: "dir", value: dir))
         }
         return items
     }

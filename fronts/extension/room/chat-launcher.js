@@ -19,6 +19,17 @@
 })(typeof self !== "undefined" ? self : this, function (Room, Route, Tags) {
   "use strict";
 
+  function tr(key, vars) {
+    try {
+      var api =
+        (typeof self !== "undefined" && self.ClevertreeI18n) ||
+        (typeof window !== "undefined" && window.ClevertreeI18n) ||
+        null;
+      if (api && typeof api.t === "function") return api.t(key, vars);
+    } catch (e) {}
+    return String(key || "");
+  }
+
   var EXT_IDS = [];
   var DOCK_KEY = "clevertree.chat.dock";
   var MSG_TYPE = "clevertree.chat.toggle";
@@ -137,18 +148,32 @@
     host.setAttribute("data-dock", state.dock);
     host.setAttribute("role", "dialog");
     host.setAttribute("aria-modal", "true");
-    host.setAttribute("aria-label", "Public help chat");
+    host.setAttribute("aria-label", tr("launcher.dockAria"));
     host.hidden = true;
     host.innerHTML =
       '<div class="ct-chat-dock-bar">' +
-      '<span class="ct-chat-dock-title">Clevertree Chat</span>' +
+      '<span class="ct-chat-dock-title">' +
+      tr("launcher.dockTitle") +
+      "</span>" +
       '<div class="ct-chat-dock-actions">' +
-      '<button type="button" data-dock-pos="fullscreen" title="Fullscreen">⛶</button>' +
-      '<button type="button" data-dock-pos="left" title="Dock left">◂</button>' +
-      '<button type="button" data-dock-pos="right" title="Dock right">▸</button>' +
-      '<button type="button" data-dock-pos="bottom" title="Dock bottom">▾</button>' +
-      '<button type="button" data-dock-pos="top" title="Dock top">▴</button>' +
-      '<button type="button" data-role="close" aria-label="Close chat">×</button>' +
+      '<button type="button" data-dock-pos="fullscreen" title="' +
+      tr("launcher.fullscreen") +
+      '">⛶</button>' +
+      '<button type="button" data-dock-pos="left" title="' +
+      tr("launcher.dockLeft") +
+      '">◂</button>' +
+      '<button type="button" data-dock-pos="right" title="' +
+      tr("launcher.dockRight") +
+      '">▸</button>' +
+      '<button type="button" data-dock-pos="bottom" title="' +
+      tr("launcher.dockBottom") +
+      '">▾</button>' +
+      '<button type="button" data-dock-pos="top" title="' +
+      tr("launcher.dockTop") +
+      '">▴</button>' +
+      '<button type="button" data-role="close" aria-label="' +
+      tr("launcher.close") +
+      '">×</button>' +
       "</div></div>" +
       '<div class="ct-chat-dock-body" data-role="room"></div>';
     document.body.appendChild(host);
@@ -293,9 +318,9 @@
       if (state.btn.getAttribute("data-ct-chat-toggle") === "1") {
         state.btn.setAttribute(
           "aria-label",
-          state.open ? "Close chat" : "Open chat"
+          state.open ? tr("launcher.close") : tr("launcher.open")
         );
-        state.btn.title = state.open ? "Close chat" : "Chat";
+        state.btn.title = state.open ? tr("launcher.close") : tr("launcher.chat");
       }
     }
     try {
@@ -345,8 +370,8 @@
       el = document.createElement("button");
       el.type = "button";
       el.className = "ct-chat-fab";
-      el.textContent = "Chat";
-      el.setAttribute("aria-label", "Open Clevertree Chat");
+      el.textContent = tr("launcher.chat");
+      el.setAttribute("aria-label", tr("launcher.open"));
       el.setAttribute("data-ct-chat-toggle", "1");
       document.body.appendChild(el);
     }

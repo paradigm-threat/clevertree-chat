@@ -42,6 +42,7 @@
     <script src="context-tags.js"></script>
     <script src="channel-route.js"></script>
     <script src="guest-nicks.js"></script>
+    <script src="i18n.js"></script>
     <script src="clevertree-room.js"></script>
     <script src="chat-launcher.js"></script>
     <script>
@@ -56,6 +57,8 @@
         var topic = q.get("topic") || "";
         var apiBase = q.get("api") || "https://api.clevertree.chat";
         var siOpenId = q.get("si") || "";
+        var lang = q.get("lang") || q.get("locale") || "";
+        var dir = q.get("dir") || "";
         var theme = q.get("theme") || "";
         if (theme === "light" || theme === "dark") {
           document.documentElement.setAttribute("data-theme", theme);
@@ -65,23 +68,32 @@
           document.documentElement.setAttribute("data-tv", "1");
         }
         var aiOpen = q.get("ai") === "1" || !!siOpenId || channel.toLowerCase() === "#flashback";
-        CleverTreeRoom.mount(document.getElementById("root"), {
-          mode: q.get("surface") === "side" ? "sidepanel" : "embed",
-          channel: channel,
-          title: title,
-          collectionId: collection,
-          apiBase: apiBase,
-          context: {
-            collection: collection,
-            topic: topic,
-          },
-          aiOpen: aiOpen,
-          siOpenId: siOpenId,
-          tracked: q.get("tracked") === "1",
-          tv: tv,
-          showGather: false,
-          seedMessages: [],
-        });
+        function mountRoom() {
+          CleverTreeRoom.mount(document.getElementById("root"), {
+            mode: q.get("surface") === "side" ? "sidepanel" : "embed",
+            channel: channel,
+            title: title,
+            collectionId: collection,
+            apiBase: apiBase,
+            context: {
+              collection: collection,
+              topic: topic,
+            },
+            aiOpen: aiOpen,
+            siOpenId: siOpenId,
+            tracked: q.get("tracked") === "1",
+            tv: tv,
+            lang: lang,
+            dir: dir,
+            showGather: false,
+            seedMessages: [],
+          });
+        }
+        if (window.ClevertreeI18n && ClevertreeI18n.ensure) {
+          ClevertreeI18n.ensure({ lang: lang, dir: dir }).then(mountRoom).catch(mountRoom);
+        } else {
+          mountRoom();
+        }
       })();
     </script>
   </body>

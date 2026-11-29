@@ -116,13 +116,13 @@ assert.ok(
 );
 assert.ok(
   /data-role="ext-open"/.test(roomJs) &&
-    /Hide chat/.test(roomJs) &&
-    /Show chat/.test(roomJs) &&
+    /rail\.hideChat/.test(roomJs) &&
+    /rail\.showChat/.test(roomJs) &&
     /setChatHidden/.test(roomJs) &&
     /onExtOpenBtnClick/.test(roomJs) &&
     /probeExtPresence/.test(roomJs) &&
     /ext-open-menu/.test(roomJs) &&
-    /Open Clevertree extension/.test(roomJs) &&
+    /menu\.extensionOpen/.test(roomJs) &&
     !/probeExtHandoff/.test(roomJs) &&
     !/textContent = "Open Chat"/.test(roomJs) &&
     !/setExtPanelOpen/.test(roomJs),

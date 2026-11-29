@@ -21,6 +21,10 @@ data class ClevertreeRoomConfig(
     val surface: String = "embed",
     /** Android TV / leanback: enables D-pad nav + dictate bridge in the room UI. */
     val tv: Boolean = false,
+    /** BCP-47 language pack code (e.g. "he", "en"). Empty = auto-detect in the room. */
+    val lang: String = "",
+    /** Optional dir override ("rtl" | "ltr"). Empty = pack meta / auto. */
+    val dir: String = "",
 ) {
     /** Asset path under `assets/` (no leading slash). */
     fun assetPath(): String = ASSET_LIVE_HTML
@@ -40,6 +44,8 @@ data class ClevertreeRoomConfig(
         if (aiOpen) q["ai"] = "1"
         if (surface == "side") q["surface"] = "side"
         if (tv) q["tv"] = "1"
+        if (lang.isNotBlank()) q["lang"] = lang.trim()
+        if (dir == "rtl" || dir == "ltr") q["dir"] = dir
         val query =
             q.entries.joinToString("&") { (k, v) ->
                 "${enc(k)}=${enc(v)}"

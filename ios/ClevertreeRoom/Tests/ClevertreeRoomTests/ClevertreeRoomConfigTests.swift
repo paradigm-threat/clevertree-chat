@@ -29,7 +29,9 @@ final class ClevertreeRoomConfigTests: XCTestCase {
             topic: "2",
             theme: "dark",
             aiOpen: true,
-            surface: "side"
+            surface: "side",
+            lang: "he",
+            dir: "rtl"
         ).assetUrl()
 
         XCTAssertTrue(url.contains("collection=demo-col"))
@@ -37,6 +39,8 @@ final class ClevertreeRoomConfigTests: XCTestCase {
         XCTAssertTrue(url.contains("theme=dark"))
         XCTAssertTrue(url.contains("ai=1"))
         XCTAssertTrue(url.contains("surface=side"))
+        XCTAssertTrue(url.contains("lang=he"))
+        XCTAssertTrue(url.contains("dir=rtl"))
     }
 
     func testAssetUrlIgnoresInvalidTheme() {

@@ -1464,3 +1464,67 @@ body.ct-room-page .room.ct-room-maximized.ct-room-maximized{
 .room.ct-room-maximized .history{
   overscroll-behavior:contain;
 }
+
+/* ---- RTL (language packs with meta.dir=rtl, e.g. Hebrew) ---- */
+.room[dir="rtl"],
+.room[data-dir="rtl"]{
+  text-align:start;
+}
+.room[dir="rtl"] .menu-brand small,
+.room[data-dir="rtl"] .menu-brand small{
+  margin-left:0;
+  margin-inline-start:3px;
+}
+.room[dir="rtl"] .si-strip-body .ai-pairs ul,
+.room[data-dir="rtl"] .si-strip-body .ai-pairs ul,
+.room[dir="rtl"] .si-pane ul,
+.room[data-dir="rtl"] .si-pane ul{
+  padding-left:0;
+  padding-inline-start:1.1em;
+}
+.room[dir="rtl"] .si-pane blockquote,
+.room[data-dir="rtl"] .si-pane blockquote{
+  padding-left:0;
+  padding-inline-start:10px;
+  border-left:0;
+  border-inline-start:3px solid var(--line);
+}
+.room[dir="rtl"] .botmsg .content,
+.room[data-dir="rtl"] .botmsg .content{
+  border-left-color:transparent;
+  border-inline-start:3px solid color-mix(in srgb,var(--green) 45%,var(--line));
+}
+.room[dir="rtl"] .menu-disclosure,
+.room[dir="rtl"] .menu-field,
+.room[dir="rtl"] .menu-switch-text,
+.room[dir="rtl"] .menu-hint,
+.room[dir="rtl"] .compose-privacy,
+.room[dir="rtl"] .compose-guest-hint,
+.room[data-dir="rtl"] .menu-disclosure,
+.room[data-dir="rtl"] .menu-field,
+.room[data-dir="rtl"] .menu-switch-text,
+.room[data-dir="rtl"] .menu-hint,
+.room[data-dir="rtl"] .compose-privacy,
+.room[data-dir="rtl"] .compose-guest-hint{
+  text-align:start;
+}
+.room[dir="rtl"] textarea[data-role="draft"],
+.room[dir="rtl"] .nick-input,
+.room[dir="rtl"] .menu-input,
+.room[dir="rtl"] .log-search,
+.room[data-dir="rtl"] textarea[data-role="draft"],
+.room[data-dir="rtl"] .nick-input,
+.room[data-dir="rtl"] .menu-input,
+.room[data-dir="rtl"] .log-search{
+  text-align:start;
+  unicode-bidi:plaintext;
+}
+.room[dir="rtl"] .msg .meta,
+.room[data-dir="rtl"] .msg .meta{
+  direction:rtl;
+}
+.room[dir="rtl"] .pending-mark,
+.room[data-dir="rtl"] .pending-mark{
+  margin-left:0;
+  margin-inline-start:6px;
+}

@@ -1,0 +1,717 @@
+/**
+ * Clevertree room i18n — language packs under ./i18n/{code}.json
+ *
+ * Future languages: add i18n/{code}.json + entry in i18n/index.json, sync assets.
+ * No platform rewiring required.
+ */
+(function (root, factory) {
+  var builtins = null;
+  if (typeof module === "object" && module.exports) {
+    try {
+      builtins = {
+        index: require("./i18n/index.json"),
+        en: require("./i18n/en.json"),
+        he: require("./i18n/he.json"),
+      };
+    } catch (e) {
+      builtins = null;
+    }
+    module.exports = factory(root, builtins);
+  } else {
+    root.ClevertreeI18n = factory(root, null);
+  }
+})(typeof self !== "undefined" ? self : this, function (root, builtins) {
+  "use strict";
+
+/* <embedded-packs> */
+  var EMBEDDED_PACKS = {
+  "index": [
+    {
+      "code": "en",
+      "dir": "ltr",
+      "name": "English"
+    },
+    {
+      "code": "he",
+      "dir": "rtl",
+      "name": "עברית"
+    }
+  ],
+  "en": {
+    "meta": {
+      "lang": "en",
+      "dir": "ltr",
+      "name": "English"
+    },
+    "room.publicTitle": "Public room",
+    "room.menu": "Room menu",
+    "room.closeMenu": "Close menu",
+    "room.openMenu": "Open menu",
+    "room.connecting": "Connecting…",
+    "room.switching": "Switching…",
+    "room.connected": "IRC connected",
+    "room.reconnecting": "Reconnecting…",
+    "room.offline": "Offline",
+    "room.offlineDemo": "Offline (demo)",
+    "room.chatHidden": "Chat hidden",
+    "room.mirrorCurrent": "Mirror current",
+    "room.mirrorN": "mirror {n}",
+    "room.noMirror": "no mirror",
+    "room.wsError": "ws error",
+    "room.loading": "Loading…",
+    "room.loadFailed": "Couldn't load details.",
+    "room.close": "Close",
+    "room.aiTag": "ROOM AI",
+    "room.anon": "anon",
+    "room.expandReply": "Expand full reply",
+    "room.soundOn": "Sound on",
+    "room.sharedImage": "Shared image",
+    "room.revealImage": "Show image after AI review",
+    "room.revealVideo": "Show video after AI review",
+    "room.mediaHidden": "Hidden — not cleared for this channel",
+    "room.mediaCovered": "Covered until AI review — click to peek",
+    "room.mediaCoveredMuted": "Covered until AI review — click to peek (muted)",
+    "room.filePdf": "PDF",
+    "room.fileText": "Text file",
+    "room.fileGeneric": "File",
+    "room.sending": "Sending",
+    "room.notDelivered": "Not delivered",
+    "room.deliveredIn": "Delivered in {sec}",
+    "layout.label": "Layout",
+    "layout.mode": "Layout mode",
+    "layout.modes": "Layout modes",
+    "layout.chat": "Chat log",
+    "layout.si": "AI findings",
+    "layout.split": "Split",
+    "theme.label": "Theme",
+    "theme.toggle": "Toggle room theme",
+    "theme.toLight": "Switch room to light theme",
+    "theme.toDark": "Switch room to dark theme",
+    "nick.label": "Name",
+    "nick.prefix": "Nick:",
+    "nick.locked": "Locked",
+    "nick.change": "Change name",
+    "nick.placeholder": "Your name",
+    "nick.composerPlaceholder": "Your name (optional)",
+    "nick.composerLabel": "Display name",
+    "nick.guestHint": "You can post under any name. No account required.",
+    "nick.enterFirst": "Enter a nick first.",
+    "nick.lockedByOther": "That nick is locked by someone else.",
+    "nick.saveFailed": "Could not save nick.",
+    "nick.saved": "Nick saved.",
+    "nick.filedSuffix": "Nick filed as {nick} (suffix).",
+    "nick.unreachable": "Could not reach server to save nick.",
+    "menu.advanced": "Advanced",
+    "menu.confirmations": "Confirmations",
+    "menu.affirmSkip": "Skip ownership / content confirmations (this device)",
+    "menu.affirmHint": "Turning this off restores the confirmations before movies and other covered content play.",
+    "menu.identity": "Identity security",
+    "menu.identityHint": "Free to chat under any name. A passkey protects your nick across browsers. IRC account (SASL) comes later.",
+    "menu.passkeyRegister": "Register passkey",
+    "menu.passkeyLogin": "Sign in with passkey",
+    "menu.passphraseLabel": "Nick passphrase (optional)",
+    "menu.passphrasePlaceholder": "Set or reclaim",
+    "menu.passphraseLock": "Lock with passphrase",
+    "menu.passphraseReclaim": "Reclaim nick",
+    "menu.posts": "Posts",
+    "menu.coalesceAria": "How successive posts appear",
+    "menu.coalesceNormal": "Normal (each line separate)",
+    "menu.coalesceCombined": "Combined (one section, keep lines)",
+    "menu.coalesceParagraph": "Combined paragraph",
+    "menu.coalesceGap": "Gap (minutes)",
+    "menu.coalesceHint": "Visual only — server history stays untouched. Gap applies when combining.",
+    "menu.orientation": "Orientation",
+    "menu.orientationAria": "Board orientation",
+    "menu.orientLeft": "Left",
+    "menu.orientRight": "Right",
+    "menu.orientHint": "Menu + SI share a side; chat log and draft stack on the opposite side.",
+    "menu.externalPlayer": "External player",
+    "menu.externalPlayerReset": "Reset external player choice",
+    "menu.externalPlayerHint": "Asks again which player to use for videos the browser cannot play.",
+    "menu.extension": "Browser extension",
+    "menu.extensionOpen": "Open Clevertree extension",
+    "menu.extensionHint": "Optional companion side panel. Does not hide this in-page room.",
+    "menu.about": "About",
+    "menu.getExtension": "Get the extension",
+    "menu.devBrief": "Dev brief",
+    "menu.forest": "Forest manifesto",
+    "menu.extensionId": "Extension id: {id}",
+    "menu.passkeyRegisterFailed": "Could not register passkey.",
+    "menu.passphraseFailed": "Could not set passphrase.",
+    "si.panel": "AI-organized findings",
+    "si.tabs": "Findings tabs",
+    "si.closeTabs": "Close all tabs",
+    "si.resize": "Resize findings panel",
+    "si.share": "Share link",
+    "si.fullscreen": "Full screen",
+    "si.enterFullscreen": "Enter full screen",
+    "si.exitFullscreen": "Exit full screen",
+    "networker.label": "Networker",
+    "networker.disabled": "Networker mode disabled. Site not recognized as a social network.",
+    "rail.hideChat": "Hide chat",
+    "rail.showChat": "Show chat",
+    "chat.channels": "List channels",
+    "chat.channelMenu": "IRC channels",
+    "chat.searchLog": "Search log…",
+    "chat.searchAria": "Search chat history",
+    "chat.filterAttr": "Filter by attribution",
+    "chat.history": "Public IRC channel messages",
+    "chat.searchChannels": "Search channels…",
+    "chat.searchChannelsAria": "Search channels",
+    "composer.privacy": "This is a public conversation. Please do not share addresses, phone numbers, payment details or other sensitive information.",
+    "composer.draftAria": "Message to public room",
+    "composer.placeholder.generic": "What do you need help with?",
+    "composer.placeholder.flashback": "Where can I find a movie… · What do you recommend to watch… · I'd like to request a fan edit of a movie… · I'd like to submit a fan edit I made… · Please change the SI panel to show…",
+    "composer.placeholder.flashbackShort": "Ask for a film…",
+    "composer.attach": "Attach file",
+    "composer.recordAudio": "Record audio",
+    "composer.recordVideo": "Record video",
+    "composer.stopRecord": "Stop recording",
+    "composer.send": "Send",
+    "launcher.chat": "Chat",
+    "launcher.open": "Open Clevertree Chat",
+    "launcher.close": "Close chat",
+    "launcher.dockTitle": "Clevertree Chat",
+    "launcher.dockAria": "Public help chat",
+    "launcher.fullscreen": "Fullscreen",
+    "launcher.dockLeft": "Dock left",
+    "launcher.dockRight": "Dock right",
+    "launcher.dockBottom": "Dock bottom",
+    "launcher.dockTop": "Dock top",
+    "media.openExternally": "Open externally",
+    "media.openExternallyMenu": "Open externally ▾",
+    "media.playbackFailed": "Playback failed in your browser",
+    "media.autoplayBlocked": "Your browser blocked autoplay — tap Play.",
+    "media.play": "▶ Play",
+    "media.pause": "⏸ Pause",
+    "media.resume": "▶ Resume",
+    "media.tapToPlay": "▶ Tap to play",
+    "media.subtitles": "Subtitles",
+    "media.copyLink": "Copy link",
+    "media.getVlc": "Get VLC / Setup",
+    "media.alwaysOpen": "Always open this way next time",
+    "affirm.movieTitleAlt": "Confirm ownership",
+    "affirm.movieBodyAlt": "Confirm you own a legal copy of the original film before you play this edit.",
+    "affirm.movieLabelAlt": "I own a legal copy of the original film",
+    "affirm.movieTvConfirm": "I own it, continue",
+    "affirm.movieTvNote": "Saved for all movies on this device. Change in Settings.",
+    "affirm.photoTitleAlt": "Confirm to view",
+    "affirm.photoLabelAlt": "I want to view these photos",
+    "affirm.photoTvConfirm": "Show photos",
+    "affirm.photoTvNote": "Saved for all photos on this device. Change in Settings.",
+    "affirm.defaultBodyAlt": "Confirm to continue.",
+    "affirm.defaultTvConfirm": "Confirm and continue",
+    "affirm.defaultTvNote": "Saved for everything on this device. Change in Settings.",
+    "media.previous": "Previous",
+    "media.next": "Next",
+    "media.volume": "Volume",
+    "media.playStream": "Play stream",
+    "media.resolving": "Resolving…",
+    "media.failed": "Failed",
+    "media.playing": "Playing",
+    "affirm.movieTitle": "Before you play",
+    "affirm.movieBody": "Confirm you have the rights to watch this, or that it is freely shared.",
+    "affirm.movieLabel": "I confirm I may watch this",
+    "affirm.photoTitle": "Before you view",
+    "affirm.photoBody": "These photos stay hidden until you confirm you want to view them.",
+    "affirm.photoLabel": "I confirm I want to view these",
+    "affirm.defaultTitle": "Please confirm",
+    "affirm.defaultBody": "Please confirm before continuing.",
+    "affirm.defaultLabel": "I confirm",
+    "affirm.ok": "OK",
+    "affirm.continue": "Continue",
+    "affirm.tvConfirm": "Continue"
+  },
+  "he": {
+    "meta": {
+      "lang": "he",
+      "dir": "rtl",
+      "name": "עברית"
+    },
+    "room.publicTitle": "חדר ציבורי",
+    "room.menu": "תפריט החדר",
+    "room.closeMenu": "סגור תפריט",
+    "room.openMenu": "פתח תפריט",
+    "room.connecting": "מתחבר…",
+    "room.switching": "מחליף…",
+    "room.connected": "מחובר ל־IRC",
+    "room.reconnecting": "מתחבר מחדש…",
+    "room.offline": "לא מחובר",
+    "room.offlineDemo": "לא מחובר (הדגמה)",
+    "room.chatHidden": "הצ׳אט מוסתר",
+    "room.mirrorCurrent": "מראה נוכחי",
+    "room.mirrorN": "מראה {n}",
+    "room.noMirror": "אין מראה",
+    "room.wsError": "שגיאת חיבור",
+    "room.loading": "טוען…",
+    "room.loadFailed": "לא ניתן לטעון פרטים.",
+    "room.close": "סגור",
+    "room.aiTag": "בינה בחדר",
+    "room.anon": "אורח",
+    "room.expandReply": "הרחב תשובה מלאה",
+    "room.soundOn": "הפעל קול",
+    "room.sharedImage": "תמונה משותפת",
+    "room.revealImage": "הצג תמונה אחרי בדיקת בינה",
+    "room.revealVideo": "הצג וידאו אחרי בדיקת בינה",
+    "room.mediaHidden": "מוסתר — לא אושר לערוץ זה",
+    "room.mediaCovered": "מכוסה עד בדיקת בינה — לחצו לצפייה",
+    "room.mediaCoveredMuted": "מכוסה עד בדיקת בינה — לחצו לצפייה (מושתק)",
+    "room.filePdf": "PDF",
+    "room.fileText": "קובץ טקסט",
+    "room.fileGeneric": "קובץ",
+    "room.sending": "שולח",
+    "room.notDelivered": "לא נמסר",
+    "room.deliveredIn": "נמסר תוך {sec}",
+    "layout.label": "פריסה",
+    "layout.mode": "מצב פריסה",
+    "layout.modes": "מצבי פריסה",
+    "layout.chat": "יומן צ׳אט",
+    "layout.si": "ממצאי בינה",
+    "layout.split": "מפוצל",
+    "theme.label": "ערכת נושא",
+    "theme.toggle": "החלף ערכת נושא",
+    "theme.toLight": "עבור לערכת נושא בהירה",
+    "theme.toDark": "עבור לערכת נושא כהה",
+    "nick.label": "שם",
+    "nick.prefix": "כינוי:",
+    "nick.locked": "נעול",
+    "nick.change": "שנה שם",
+    "nick.placeholder": "השם שלך",
+    "nick.composerPlaceholder": "השם שלך (רשות)",
+    "nick.composerLabel": "שם תצוגה",
+    "nick.guestHint": "אפשר לפרסם בכל שם. אין צורך בחשבון.",
+    "nick.enterFirst": "נא להזין כינוי תחילה.",
+    "nick.lockedByOther": "הכינוי הזה נעול בידי מישהו אחר.",
+    "nick.saveFailed": "לא ניתן לשמור את הכינוי.",
+    "nick.saved": "הכינוי נשמר.",
+    "nick.filedSuffix": "הכינוי נרשם כ־{nick} (סיומת).",
+    "nick.unreachable": "לא ניתן להתחבר לשרת לשמירת הכינוי.",
+    "menu.advanced": "מתקדם",
+    "menu.confirmations": "אישורים",
+    "menu.affirmSkip": "דלג על אישורי בעלות / תוכן (במכשיר זה)",
+    "menu.affirmHint": "כיבוי האפשרות יחזיר את האישורים לפני הפעלת סרטים ותוכן מוגן אחר.",
+    "menu.identity": "אבטחת זהות",
+    "menu.identityHint": "אפשר לשוחח בכל שם. מפתח גישה מגן על הכינוי בין דפדפנים. חשבון IRC (SASL) יגיע בהמשך.",
+    "menu.passkeyRegister": "רישום מפתח גישה",
+    "menu.passkeyLogin": "התחברות עם מפתח גישה",
+    "menu.passphraseLabel": "סיסמת כינוי (רשות)",
+    "menu.passphrasePlaceholder": "הגדר או שחזר",
+    "menu.passphraseLock": "נעל עם סיסמה",
+    "menu.passphraseReclaim": "שחזר כינוי",
+    "menu.posts": "הודעות",
+    "menu.coalesceAria": "איך הודעות רצופות מוצגות",
+    "menu.coalesceNormal": "רגיל (כל שורה בנפרד)",
+    "menu.coalesceCombined": "משולב (מקטע אחד, שומר שורות)",
+    "menu.coalesceParagraph": "פסקה משולבת",
+    "menu.coalesceGap": "רווח (דקות)",
+    "menu.coalesceHint": "תצוגה בלבד — היסטוריית השרת לא משתנה. הרווח חל באיחוד.",
+    "menu.orientation": "כיוון",
+    "menu.orientationAria": "כיוון הלוח",
+    "menu.orientLeft": "שמאל",
+    "menu.orientRight": "ימין",
+    "menu.orientHint": "התפריט וה־SI בצד אחד; יומן הצ׳אט והטיוטה בצד השני.",
+    "menu.externalPlayer": "נגן חיצוני",
+    "menu.externalPlayerReset": "אפס בחירת נגן חיצוני",
+    "menu.externalPlayerHint": "ישאל שוב באיזה נגן להשתמש לווידאו שהדפדפן לא יכול לנגן.",
+    "menu.extension": "תוסף דפדפן",
+    "menu.extensionOpen": "פתח את תוסף Clevertree",
+    "menu.extensionHint": "לוח צד אופציונלי. לא מסתיר את החדר בעמוד.",
+    "menu.about": "אודות",
+    "menu.getExtension": "הורדת התוסף",
+    "menu.devBrief": "מדריך למפתחים",
+    "menu.forest": "מניפסט היער",
+    "menu.extensionId": "מזהה תוסף: {id}",
+    "menu.passkeyRegisterFailed": "לא ניתן לרשום מפתח גישה.",
+    "menu.passphraseFailed": "לא ניתן להגדיר סיסמה.",
+    "si.panel": "ממצאים שאורגנו בבינה",
+    "si.tabs": "לשוניות ממצאים",
+    "si.closeTabs": "סגור את כל הלשוניות",
+    "si.resize": "שנה גודל לוח הממצאים",
+    "si.share": "שתף קישור",
+    "si.fullscreen": "מסך מלא",
+    "si.enterFullscreen": "כניסה למסך מלא",
+    "si.exitFullscreen": "יציאה ממסך מלא",
+    "networker.label": "Networker",
+    "networker.disabled": "מצב Networker כבוי. האתר לא מזוהה כרשת חברתית.",
+    "rail.hideChat": "הסתר צ׳אט",
+    "rail.showChat": "הצג צ׳אט",
+    "chat.channels": "רשימת ערוצים",
+    "chat.channelMenu": "ערוצי IRC",
+    "chat.searchLog": "חיפוש ביומן…",
+    "chat.searchAria": "חיפוש בהיסטוריית הצ׳אט",
+    "chat.filterAttr": "סינון לפי ייחוס",
+    "chat.history": "הודעות ערוץ IRC ציבורי",
+    "chat.searchChannels": "חיפוש ערוצים…",
+    "chat.searchChannelsAria": "חיפוש ערוצים",
+    "composer.privacy": "זו שיחה ציבורית. נא לא לשתף כתובות, מספרי טלפון, פרטי תשלום או מידע רגיש אחר.",
+    "composer.draftAria": "הודעה לחדר הציבורי",
+    "composer.placeholder.generic": "במה אפשר לעזור?",
+    "composer.placeholder.flashback": "איפה אפשר למצוא סרט… · מה כדאי לראות… · אשמח לבקש עריכת מעריצים… · אשמח להגיש עריכת מעריצים שעשיתי… · אנא שנה את לוח ה־SI להצגת…",
+    "composer.placeholder.flashbackShort": "בקשו סרט…",
+    "composer.attach": "צרף קובץ",
+    "composer.recordAudio": "הקלט שמע",
+    "composer.recordVideo": "הקלט וידאו",
+    "composer.stopRecord": "עצור הקלטה",
+    "composer.send": "שלח",
+    "launcher.chat": "צ׳אט",
+    "launcher.open": "פתח את Clevertree Chat",
+    "launcher.close": "סגור צ׳אט",
+    "launcher.dockTitle": "Clevertree Chat",
+    "launcher.dockAria": "צ׳אט עזרה ציבורי",
+    "launcher.fullscreen": "מסך מלא",
+    "launcher.dockLeft": "עגן לשמאל",
+    "launcher.dockRight": "עגן לימין",
+    "launcher.dockBottom": "עגן לתחתית",
+    "launcher.dockTop": "עגן לראש",
+    "media.openExternally": "פתח חיצונית",
+    "media.openExternallyMenu": "פתח חיצונית ▾",
+    "media.playbackFailed": "הניגון נכשל בדפדפן שלך",
+    "media.autoplayBlocked": "הדפדפן חסם ניגון אוטומטי — הקישו על נגן.",
+    "media.play": "▶ נגן",
+    "media.pause": "⏸ השהה",
+    "media.resume": "▶ המשך",
+    "media.tapToPlay": "▶ הקישו לניגון",
+    "media.subtitles": "כתוביות",
+    "media.copyLink": "העתק קישור",
+    "media.getVlc": "הורדת VLC / הגדרה",
+    "media.alwaysOpen": "תמיד לפתוח כך בפעם הבאה",
+    "affirm.movieTitleAlt": "אישור בעלות",
+    "affirm.movieBodyAlt": "אשרו שיש ברשותכם עותק חוקי של הסרט המקורי לפני ניגון העריכה.",
+    "affirm.movieLabelAlt": "יש ברשותי עותק חוקי של הסרט המקורי",
+    "affirm.movieTvConfirm": "יש לי, המשך",
+    "affirm.movieTvNote": "נשמר לכל הסרטים במכשיר זה. ניתן לשנות בהגדרות.",
+    "affirm.photoTitleAlt": "אישור לצפייה",
+    "affirm.photoLabelAlt": "ברצוני לצפות בתמונות אלה",
+    "affirm.photoTvConfirm": "הצג תמונות",
+    "affirm.photoTvNote": "נשמר לכל התמונות במכשיר זה. ניתן לשנות בהגדרות.",
+    "affirm.defaultBodyAlt": "אשרו כדי להמשיך.",
+    "affirm.defaultTvConfirm": "אשר והמשך",
+    "affirm.defaultTvNote": "נשמר להכל במכשיר זה. ניתן לשנות בהגדרות.",
+    "media.previous": "הקודם",
+    "media.next": "הבא",
+    "media.volume": "עוצמה",
+    "media.playStream": "נגן שידור",
+    "media.resolving": "פותר…",
+    "media.failed": "נכשל",
+    "media.playing": "מנגן",
+    "affirm.movieTitle": "לפני הניגון",
+    "affirm.movieBody": "אשרו שיש לכם זכות לצפות בזה, או שהתוכן משותף בחופשיות.",
+    "affirm.movieLabel": "אני מאשר/ת שמותר לי לצפות בזה",
+    "affirm.photoTitle": "לפני הצפייה",
+    "affirm.photoBody": "התמונות נשארות מוסתרות עד שתאשרו שברצונכם לצפות בהן.",
+    "affirm.photoLabel": "אני מאשר/ת שברצוני לצפות בהן",
+    "affirm.defaultTitle": "נא לאשר",
+    "affirm.defaultBody": "נא לאשר לפני המשך.",
+    "affirm.defaultLabel": "אני מאשר/ת",
+    "affirm.ok": "אישור",
+    "affirm.continue": "המשך",
+    "affirm.tvConfirm": "המשך"
+  }
+};
+/* </embedded-packs> */
+
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  if (!builtins && typeof EMBEDDED_PACKS !== "undefined") builtins = EMBEDDED_PACKS;
+  var packs = Object.create(null);
+  var registry = [];
+  var activeLang = "en";
+  var activeDir = "ltr";
+  var readyPromise = null;
+
+  function isObj(v) {
+    return v && typeof v === "object" && !Array.isArray(v);
+  }
+
+  function normalizeCode(code) {
+    var c = String(code || "")
+      .trim()
+      .toLowerCase()
+      .replace(/_/g, "-");
+    if (!c) return "";
+    var base = c.split("-")[0];
+    return base || c;
+  }
+
+  function packDir(pack, code) {
+    if (pack && isObj(pack.meta) && (pack.meta.dir === "rtl" || pack.meta.dir === "ltr")) {
+      return pack.meta.dir;
+    }
+    for (var i = 0; i < registry.length; i++) {
+      if (registry[i].code === code && (registry[i].dir === "rtl" || registry[i].dir === "ltr")) {
+        return registry[i].dir;
+      }
+    }
+    return code === "he" || code === "ar" || code === "fa" || code === "ur" ? "rtl" : "ltr";
+  }
+
+  function flattenPack(raw) {
+    var out = Object.create(null);
+    if (!isObj(raw)) return out;
+    Object.keys(raw).forEach(function (k) {
+      if (k === "meta") {
+        out.meta = raw.meta;
+        return;
+      }
+      var v = raw[k];
+      if (typeof v === "string") out[k] = v;
+    });
+    if (isObj(raw.meta)) out.meta = raw.meta;
+    return out;
+  }
+
+  function registerPack(raw) {
+    var pack = flattenPack(raw);
+    var code =
+      (pack.meta && pack.meta.lang && normalizeCode(pack.meta.lang)) ||
+      normalizeCode(raw && raw.lang) ||
+      "";
+    if (!code) return null;
+    packs[code] = pack;
+    var found = false;
+    for (var i = 0; i < registry.length; i++) {
+      if (registry[i].code === code) {
+        registry[i].dir = packDir(pack, code);
+        registry[i].name =
+          (pack.meta && pack.meta.name) || registry[i].name || code;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      registry.push({
+        code: code,
+        dir: packDir(pack, code),
+        name: (pack.meta && pack.meta.name) || code,
+      });
+    }
+    return code;
+  }
+
+  function registerIndex(list) {
+    if (!Array.isArray(list)) return;
+    list.forEach(function (row) {
+      if (!row || !row.code) return;
+      var code = normalizeCode(row.code);
+      if (!code) return;
+      var existing = null;
+      for (var i = 0; i < registry.length; i++) {
+        if (registry[i].code === code) {
+          existing = registry[i];
+          break;
+        }
+      }
+      if (existing) {
+        if (row.dir === "rtl" || row.dir === "ltr") existing.dir = row.dir;
+        if (row.name) existing.name = row.name;
+      } else {
+        registry.push({
+          code: code,
+          dir: row.dir === "rtl" ? "rtl" : "ltr",
+          name: row.name || code,
+        });
+      }
+    });
+  }
+
+  function scriptBaseUrl() {
+    try {
+      var scripts = document.getElementsByTagName("script");
+      for (var i = scripts.length - 1; i >= 0; i--) {
+        var src = scripts[i].src || "";
+        if (src.indexOf("i18n.js") >= 0) {
+          return new URL(".", src).toString();
+        }
+        if (src.indexOf("clevertree-room.js") >= 0) {
+          return new URL(".", src).toString();
+        }
+      }
+    } catch (e) {}
+    try {
+      return new URL("/fronts/room/", location.origin).toString();
+    } catch (e2) {
+      return "./";
+    }
+  }
+
+  function fetchJson(url) {
+    return fetch(url, { cache: "no-store" }).then(function (res) {
+      if (!res.ok) throw new Error("i18n fetch " + res.status + " " + url);
+      return res.json();
+    });
+  }
+
+  function interpolate(str, vars) {
+    if (!vars) return str;
+    return String(str).replace(/\{(\w+)\}/g, function (_, k) {
+      return vars[k] != null ? String(vars[k]) : "{" + k + "}";
+    });
+  }
+
+  function t(key, vars) {
+    var k = String(key || "");
+    var pack = packs[activeLang];
+    var en = packs.en;
+    var val =
+      (pack && typeof pack[k] === "string" && pack[k]) ||
+      (en && typeof en[k] === "string" && en[k]) ||
+      k;
+    return interpolate(val, vars);
+  }
+
+  function detectLang(explicit) {
+    var forced = normalizeCode(explicit);
+    if (forced) return forced;
+    try {
+      var nav = root.navigator || (typeof navigator !== "undefined" ? navigator : null);
+      var list = (nav && (nav.languages || (nav.language ? [nav.language] : []))) || [];
+      for (var i = 0; i < list.length; i++) {
+        var code = normalizeCode(list[i]);
+        if (!code) continue;
+        if (packs[code] || registry.some(function (r) { return r.code === code; })) {
+          return code;
+        }
+      }
+    } catch (e) {}
+    return "en";
+  }
+
+  function activate(lang, dirOverride) {
+    var code = normalizeCode(lang) || "en";
+    if (!packs[code] && code !== "en") {
+      /* Unknown / not loaded yet — stay on English until ensure() loads pack. */
+      code = packs[normalizeCode(lang)] ? normalizeCode(lang) : packs.en ? "en" : code;
+      if (!packs[code]) code = "en";
+    }
+    if (!packs[code] && packs.en) code = "en";
+    activeLang = code;
+    if (dirOverride === "rtl" || dirOverride === "ltr") activeDir = dirOverride;
+    else activeDir = packDir(packs[code], code);
+    return { lang: activeLang, dir: activeDir };
+  }
+
+  function applyTo(el) {
+    if (!el || !el.setAttribute) return;
+    try {
+      el.setAttribute("lang", activeLang);
+      el.setAttribute("dir", activeDir);
+      el.setAttribute("data-lang", activeLang);
+      el.setAttribute("data-dir", activeDir);
+    } catch (e) {}
+  }
+
+  function applyDocument(doc) {
+    doc = doc || (typeof document !== "undefined" ? document : null);
+    if (!doc || !doc.documentElement) return;
+    try {
+      doc.documentElement.setAttribute("lang", activeLang);
+      doc.documentElement.setAttribute("dir", activeDir);
+    } catch (e) {}
+  }
+
+  function available() {
+    return registry.slice();
+  }
+
+  function ensure(opts) {
+    opts = opts || {};
+    if (readyPromise) {
+      return readyPromise.then(function () {
+        activate(opts.lang || activeLang, opts.dir);
+        if (opts.applyDocument !== false) applyDocument();
+        return api;
+      });
+    }
+
+    readyPromise = Promise.resolve()
+      .then(function () {
+        if (builtins) {
+          if (builtins.index) registerIndex(builtins.index);
+          if (builtins.en) registerPack(builtins.en);
+          if (builtins.he) registerPack(builtins.he);
+          Object.keys(builtins).forEach(function (k) {
+            if (k === "index" || k === "en" || k === "he") return;
+            if (isObj(builtins[k])) registerPack(builtins[k]);
+          });
+          return;
+        }
+        var base = opts.baseUrl || scriptBaseUrl();
+        var indexUrl = new URL("i18n/index.json", base).toString();
+        return fetchJson(indexUrl)
+          .then(function (idx) {
+            registerIndex(idx);
+            var codes = {};
+            (idx || []).forEach(function (row) {
+              if (row && row.code) codes[normalizeCode(row.code)] = true;
+            });
+            codes.en = true;
+            var want = normalizeCode(opts.lang);
+            if (want) codes[want] = true;
+            return Promise.all(
+              Object.keys(codes).map(function (code) {
+                if (packs[code]) return null;
+                var url = new URL("i18n/" + code + ".json", base).toString();
+                return fetchJson(url)
+                  .then(registerPack)
+                  .catch(function () {
+                    return null;
+                  });
+              })
+            );
+          })
+          .catch(function () {
+            /* Offline / missing index: try en + requested alone. */
+            var base2 = opts.baseUrl || scriptBaseUrl();
+            var jobs = ["en"];
+            var want = normalizeCode(opts.lang);
+            if (want && want !== "en") jobs.push(want);
+            return Promise.all(
+              jobs.map(function (code) {
+                if (packs[code]) return null;
+                return fetchJson(new URL("i18n/" + code + ".json", base2).toString())
+                  .then(registerPack)
+                  .catch(function () {
+                    return null;
+                  });
+              })
+            );
+          });
+      })
+      .then(function () {
+        activate(opts.lang, opts.dir);
+        if (opts.applyDocument !== false) applyDocument();
+        return api;
+      });
+
+    return readyPromise;
+  }
+
+  /* Node / tests: packs already available. */
+  if (builtins) {
+    if (builtins.index) registerIndex(builtins.index);
+    if (builtins.en) registerPack(builtins.en);
+    if (builtins.he) registerPack(builtins.he);
+    activate("en");
+  }
+
+  var api = {
+    t: t,
+    ensure: ensure,
+    activate: activate,
+    applyTo: applyTo,
+    applyDocument: applyDocument,
+    registerPack: registerPack,
+    registerIndex: registerIndex,
+    available: available,
+    get lang() {
+      return activeLang;
+    },
+    get dir() {
+      return activeDir;
+    },
+    normalizeCode: normalizeCode,
+  };
+
+  return api;
+});

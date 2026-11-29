@@ -36,7 +36,10 @@ assert.ok(!/textContent = "Copied"/.test(roomJs), "Share control has no Copied l
 assert.ok(!/>\s*Close tabs\s*</.test(roomJs), "Close-all has no text label");
 assert.ok(/data-role="si-share"/.test(roomJs), "Share control in room");
 assert.ok(/ICON_SHARE/.test(roomJs), "Share control is an icon");
-assert.ok(/aria-label="Share link"/.test(roomJs), "Share label has no copy wording");
+assert.ok(
+  /si\.share/.test(roomJs) || /aria-label="Share link"/.test(roomJs),
+  "Share label has no copy wording"
+);
 assert.ok(/siCopyActiveShareLink/.test(roomJs), "Share copies active tab URL");
 assert.ok(/siPersistTabs/.test(roomJs), "SI tab persistence");
 assert.ok(/siShareUrlFor/.test(roomJs), "short share URL builder");

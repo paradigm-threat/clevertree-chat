@@ -27,36 +27,48 @@
     <div id="root"></div>
     <script src="context-tags.js"></script>
     <script src="guest-nicks.js"></script>
+    <script src="i18n.js"></script>
     <script src="clevertree-room.js"></script>
     <script>
       (function () {
         var q = new URLSearchParams(location.search);
-        CleverTreeRoom.mount(document.getElementById("root"), {
-          mode: q.get("surface") === "side" ? "sidepanel" : "embed",
-          channel: q.get("channel") || "#ga-savannah-cat-rescue",
-          title: q.get("title") || "Savannah Cat Rescue",
-          collectionId: q.get("collection") || "savannah-cat-rescue",
-          context: {
-            collection: q.get("collection") || "savannah-cat-rescue",
-            topic: q.get("topic") || "",
-          },
-          aiOpen: q.get("ai") === "1",
-          tracked: q.get("tracked") === "1",
-          showGather: false,
-          apiBase: q.get("api") || "https://api.clevertree.chat",
-          seedMessages: [
-            {
-              nick: "mara_j",
-              text: "[[c:savannah-cat-rescue]] Found a stray near the rail crossing.",
-              time: "09:12",
+        var lang = q.get("lang") || q.get("locale") || "";
+        var dir = q.get("dir") || "";
+        function mountRoom() {
+          CleverTreeRoom.mount(document.getElementById("root"), {
+            mode: q.get("surface") === "side" ? "sidepanel" : "embed",
+            channel: q.get("channel") || "#ga-savannah-cat-rescue",
+            title: q.get("title") || "Savannah Cat Rescue",
+            collectionId: q.get("collection") || "savannah-cat-rescue",
+            context: {
+              collection: q.get("collection") || "savannah-cat-rescue",
+              topic: q.get("topic") || "",
             },
-            {
-              nick: "clevertree",
-              text: "Keeping a shared checklist so the next person does not start over.",
-              time: "09:14",
-            },
-          ],
-        });
+            aiOpen: q.get("ai") === "1",
+            tracked: q.get("tracked") === "1",
+            lang: lang,
+            dir: dir,
+            showGather: false,
+            apiBase: q.get("api") || "https://api.clevertree.chat",
+            seedMessages: [
+              {
+                nick: "mara_j",
+                text: "[[c:savannah-cat-rescue]] Found a stray near the rail crossing.",
+                time: "09:12",
+              },
+              {
+                nick: "clevertree",
+                text: "Keeping a shared checklist so the next person does not start over.",
+                time: "09:14",
+              },
+            ],
+          });
+        }
+        if (window.ClevertreeI18n && ClevertreeI18n.ensure) {
+          ClevertreeI18n.ensure({ lang: lang, dir: dir }).then(mountRoom).catch(mountRoom);
+        } else {
+          mountRoom();
+        }
       })();
     </script>
   </body>
