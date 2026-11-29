@@ -29,7 +29,7 @@ Only the Store zip's manifest is rewritten; `fronts/extension/manifest.json` is 
 
 1. [Developer Dashboard](https://chrome.google.com/webstore/devconsole) account ($5 one-time fee; add a verified contact email).
 2. Commit your work first so the uploaded zip matches a commit (the script builds from the working tree).
-3. **Screenshots** (1280×800 or 640×400, 1–5): side panel open beside a real page — room with a message, the SI panel, and Options. These are the only assets still to capture by hand.
+3. **Screenshots** (1280×800 or 640×400, 1–5, 24-bit PNG or JPEG, no alpha). Generate with `node scripts/capture_store_screenshots.mjs` (needs a display; uses Playwright's bundled Chromium to load the unpacked extension). Output: `dist/chrome-web-store/screenshots/screenshot-1-side-panel.png`. Add more shots (Options, a Networker view) by hand if wanted.
 4. Icon: 128×128 is in the zip (`icons/icon128.png`). The dashboard also asks for a 128×128 **store icon** upload; use the same file.
 5. Optional promo tiles: small 440×280, marquee 1400×560.
 
