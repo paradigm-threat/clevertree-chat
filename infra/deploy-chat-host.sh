@@ -47,6 +47,11 @@ cp "$ROOT/fronts/room/"*.js "$ROOT/fronts/room/"*.css \
   "$STAGE/fronts/room/" 2>/dev/null || true
 mkdir -p "$STAGE/fronts/room/themes"
 cp -a "$ROOT/fronts/room/themes/." "$STAGE/fronts/room/themes/" 2>/dev/null || true
+# Language packs (JSON catalogs; i18n.js also embeds en/he for offline boot).
+if [[ -d "$ROOT/fronts/room/i18n" ]]; then
+  mkdir -p "$STAGE/fronts/room/i18n"
+  cp -a "$ROOT/fronts/room/i18n/." "$STAGE/fronts/room/i18n/"
+fi
 # Marketing chrome referenced by /chat (theme toggle, site shell).
 cp "$ROOT/assets/"*.css "$ROOT/assets/"*.js "$ROOT/assets/"*.svg \
   "$STAGE/assets/" 2>/dev/null || true
