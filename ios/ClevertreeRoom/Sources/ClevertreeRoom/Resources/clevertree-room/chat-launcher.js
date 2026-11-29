@@ -1,6 +1,14 @@
 /**
  * Header / corner chat button + fullscreen (or dockable) in-page panel.
  * Always opens the in-page room. Does not detect or message the extension.
+ *
+ * Options (also as data-* on a mount host when using custom elements):
+ *   channel / data-channel  — this site's IRC channel (required for product
+ *                             sites; without it the room falls back to #web).
+ *   siteChannels            — optional extra channels listed under "This site"
+ *                             in the channel picker (array of "#name" strings).
+ *   apiBase / data-api-base — chat host (default https://api.clevertree.chat).
+ *   title, topicId, domain, collectionId, siteOrigin, dock, …
  */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) {
@@ -65,6 +73,7 @@
   }
 
   function ensureShell(opts) {
+    injectStyles();
     if (state.host) return state.host;
     var host = document.createElement("div");
     host.className = "ct-chat-dock";
@@ -110,6 +119,7 @@
         state.dock = pos;
         writeDock(pos);
         host.setAttribute("data-dock", pos);
+        if (state.open) mountRoom(state.opts);
       };
     }
     state.host = host;
@@ -162,6 +172,7 @@
       context: ctx,
       collectionId: opts.collectionId,
       topics: opts.topics || [],
+      siteChannels: opts.siteChannels || [],
       siteOrigin: opts.siteOrigin || location.origin,
       showNetworker: false,
       showGather: false,
@@ -186,7 +197,12 @@
   function open(opts) {
     opts = Object.assign({}, state.opts || {}, opts || {});
     state.opts = opts;
-    state.dock = opts.dock || readDock();
+    // Explicit dock from the caller wins and becomes the sticky preference.
+    // Default remains viewport-fill fullscreen (in-page overlay — not F11).
+    state.dock = opts.dock || readDock() || "fullscreen";
+    if (VALID_DOCKS.indexOf(state.dock) < 0) state.dock = "fullscreen";
+    if (opts.dock) writeDock(state.dock);
+    injectStyles();
     var host = ensureShell(opts);
     host.setAttribute("data-dock", state.dock);
     host.hidden = false;
@@ -244,21 +260,22 @@
     var s = document.createElement("style");
     s.id = "ct-chat-launcher-css";
     s.textContent =
-      "html.ct-chat-open{overflow:hidden}" +
+      "html.ct-chat-open,html.ct-chat-open body{overflow:hidden!important;}" +
       ".ct-chat-fab{position:fixed;z-index:2147483000;right:1rem;bottom:1rem;width:3rem;height:3rem;border-radius:999px;border:1px solid var(--border, #879c8b);background:var(--mint, var(--commons, #285c46));color:var(--ink-on-accent, #fff);font:600 0.85rem/1 system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 24px #00000033}" +
       ".ct-chat-fab.is-open{filter:brightness(0.9)}" +
-      ".ct-chat-dock{position:fixed;z-index:2147482900;display:flex;flex-direction:column;background:var(--canvas, #f2f4ef);border:1px solid var(--border, #c5d0c5);box-shadow:0 12px 40px #00000040;color:var(--text, var(--ink, #23352b))}" +
-      '.ct-chat-dock[data-dock="fullscreen"]{inset:0;width:100vw;height:100dvh;max-width:none;border:0;border-radius:0}' +
-      '.ct-chat-dock[data-dock="right"]{top:0;right:0;bottom:0;width:min(420px,100vw)}' +
-      '.ct-chat-dock[data-dock="left"]{top:0;left:0;bottom:0;width:min(420px,100vw)}' +
-      '.ct-chat-dock[data-dock="bottom"]{left:0;right:0;bottom:0;height:min(48vh,520px)}' +
-      '.ct-chat-dock[data-dock="top"]{left:0;right:0;top:0;height:min(48vh,520px)}' +
-      ".ct-chat-dock-bar{display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding:0.45rem 0.7rem;border-bottom:1px solid var(--border, #c5d0c5);background:var(--surface, var(--surface-raised, #e5ece5));font:600 0.85rem system-ui,sans-serif}" +
+      /* In-page overlay (not browser F11). !important beats host preflight/resets. */ +
+      ".ct-chat-dock{position:fixed!important;z-index:2147482900!important;display:flex!important;flex-direction:column;background:var(--canvas, #f2f4ef);border:1px solid var(--border, #c5d0c5);box-shadow:0 12px 40px #00000040;color:var(--text, var(--ink, #23352b));box-sizing:border-box;margin:0!important}" +
+      '.ct-chat-dock[data-dock="fullscreen"]{inset:0!important;top:0!important;right:0!important;bottom:0!important;left:0!important;width:100vw!important;height:100dvh!important;max-width:none!important;max-height:none!important;border:0;border-radius:0}' +
+      '.ct-chat-dock[data-dock="right"]{top:0!important;right:0!important;bottom:0!important;left:auto!important;width:min(420px,100vw)!important;height:auto!important}' +
+      '.ct-chat-dock[data-dock="left"]{top:0!important;left:0!important;bottom:0!important;right:auto!important;width:min(420px,100vw)!important;height:auto!important}' +
+      '.ct-chat-dock[data-dock="bottom"]{left:0!important;right:0!important;bottom:0!important;top:auto!important;height:min(48vh,520px)!important;width:auto!important}' +
+      '.ct-chat-dock[data-dock="top"]{left:0!important;right:0!important;top:0!important;bottom:auto!important;height:min(48vh,520px)!important;width:auto!important}' +
+      ".ct-chat-dock-bar{display:flex;align-items:center;justify-content:space-between;gap:0.5rem;padding:0.45rem 0.7rem;border-bottom:1px solid var(--border, #c5d0c5);background:var(--surface, var(--surface-raised, #e5ece5));font:600 0.85rem system-ui,sans-serif;flex-shrink:0}" +
       ".ct-chat-dock-actions{display:flex;align-items:center;gap:0.15rem}" +
       ".ct-chat-dock-actions button{border:0;background:transparent;cursor:pointer;font-size:1rem;padding:0.35rem 0.45rem;color:inherit;min-width:2.5rem;min-height:2.5rem;border-radius:6px}" +
       ".ct-chat-dock-actions button:hover{background:var(--surface-hover, #00000014)}" +
       ".ct-chat-dock-body{flex:1;min-height:0;overflow:hidden}" +
-      ".ct-chat-dock-body .room,.ct-chat-dock-body .ct-room,.ct-chat-dock-body .ct-room-host{height:100%}";
+      ".ct-chat-dock-body .room,.ct-chat-dock-body .ct-room,.ct-chat-dock-body .ct-room-host{height:100%!important;max-height:100%!important}";
     document.head.appendChild(s);
   }
 
