@@ -57,4 +57,6 @@ Durable web history is indexed in pub1 `history.sqlite` (not Ergo). Tags are par
 
 `GET /chat/api/history?channel=pt&topic_id=3&q=hello`
 
-Room UI: log search box + attribution filter; default hydrate uses the active product topic/domain.
+Paginate older lines with `before=<ts>` (ISO timestamp of the oldest loaded message) and `limit` (server max 200; room uses 50). The server retains the full channel history; the UI hydrates a short window and scroll-back fetches more pages.
+
+Room UI: log search box + attribution filter. When the embedding page supplies a topic id (path → `topics.json` href), **This topic / page** is shown and history defaults to that `topic_id`. Scroll up loads older pages with the same filters.

@@ -1,8 +1,10 @@
 {
   "schema": "clevertree.channel-policy.v1",
-  "notes": "Per-repo channel topology. One IRC channel can host many topics via context tags. #web is the universal channel \u2014 same room as clevertree.chat/chat and the Clevertree Chat app default. | product_hosts/website_default_channels refreshed from relay-master catalog.",
+  "notes": "Per-repo channel topology. One IRC channel can host many topics via context tags. #web is the front door \u2014 same room as clevertree.chat and the Clevertree Chat app default. network_channels ship in every room dropdown; repos with listed:false (product sites) appear only where the embedding site passes its channel. | product_hosts/network_channels refreshed from relay-master catalog.",
   "repos": {
     "flashback": {
+      "listed": false,
+      "ai_open_default": true,
       "hosts": [
         "flashbackrepository.org",
         "www.flashbackrepository.org"
@@ -25,6 +27,7 @@
       "notes": "Flashback lobby \u2014 catalog default in relay-master; House Lights theme from tip. Examples live in placeholder only (no starter chips)."
     },
     "paradigm-threat": {
+      "listed": false,
       "hosts": [
         "paradigmthreat.net",
         "www.paradigmthreat.net",
@@ -36,24 +39,30 @@
       ],
       "topic_via": "context_tags",
       "topics_url": "/chat/topics.json",
-      "consolidate_from_prefix": "#pt-"
+      "consolidate_from_prefix": "#pt-",
+      "si_markdown_path": "hooks/client/si/panel.md"
     },
     "myproblem": {
       "hosts": [
         "myproblem.app",
         "www.myproblem.app"
       ],
-      "default_channel": "#mp-general",
+      "default_channel": "#ga-general",
       "demo_allowlist": [
-        "mp-general",
+        "ga-general",
         "ga-savannah-cat-rescue",
         "il-general"
       ],
+      "network_entry_channels": [
+        "#ga-general",
+        "#il-general"
+      ],
       "channels": {
-        "mp-general": {
-          "irc_channel": "#mp-general",
-          "title": "MyProblem general",
-          "path": "/c/mp-general"
+        "ga-general": {
+          "irc_channel": "#ga-general",
+          "title": "MyProblem Georgia",
+          "region": "georgia",
+          "path": "/c/ga-general"
         },
         "ga-savannah-cat-rescue": {
           "irc_channel": "#ga-savannah-cat-rescue",
@@ -76,6 +85,7 @@
       "tip_repos": {
         "georgia": {
           "title": "MyProblem Georgia",
+          "entry_channel": "#ga-general",
           "description": "Georgia (USA) pilot: neighbors, helpers, and local businesses organize everyday help. Private ticket record in myproblem-tickets-georgia.",
           "si_markdown_path": "hooks/client/si/ga/panel.md",
           "collections": [
@@ -92,6 +102,7 @@
         },
         "israel": {
           "title": "MyProblem Israel",
+          "entry_channel": "#il-general",
           "description": "Israel pilot (Hebrew): free public help with its own organizing board, separate from Georgia. Private ticket record in myproblem-tickets-israel.",
           "si_markdown_path": "hooks/client/si/il/panel.md",
           "collections": [],
@@ -104,14 +115,18 @@
       "notes": "SI panel cascade (later wins): defaults -> product repo -> region repo (tip_repos[region].si_*) -> collection/channel (channels[x].si_*). A channel with a region and no si_markdown_path of its own shows its region repo panel; a collection channel shows its own. Region -> tip_repos (private ticket SoT); SI panel files are public on myproblem.app. Server action channel_info returns the merged record (same cascade as siRepoForChannel)."
     },
     "public-web": {
+      "title": "Clevertree Chat",
       "default_channel": "#web",
       "channels": [
         "#web"
       ],
       "topic_via": "domain_tag",
-      "notes": "Universal room (#web): Clevertree Chat website + app + unassigned embeds; attribution [[d:host]] for non-product hosts"
+      "site_origin": "https://clevertree.chat",
+      "si_markdown_path": "fronts/room/si/web/panel.md",
+      "notes": "Front door (#web): tied to no region. Topics are routing only \u2014 say hi, say what you want to find/do/need help with, and a person or the SI routes you to a regional/interest channel or takes a new-channel request. Clevertree Chat website + app + unassigned embeds; attribution [[d:host]] for non-product hosts."
     },
     "songwalker": {
+      "listed": false,
       "hosts": [
         "songwalker.net",
         "www.songwalker.net"
@@ -123,6 +138,7 @@
       "notes": "SongWalker product room \u2014 dedicated IRC channel"
     },
     "snesology": {
+      "listed": false,
       "hosts": [
         "snesology.org",
         "www.snesology.org"
@@ -181,11 +197,11 @@
     },
     "myproblem.app": {
       "repo": "myproblem",
-      "channel": "#mp-general"
+      "channel": "#ga-general"
     },
     "www.myproblem.app": {
       "repo": "myproblem",
-      "channel": "#mp-general"
+      "channel": "#ga-general"
     },
     "songwalker.net": {
       "repo": "songwalker",
@@ -212,14 +228,9 @@
       "channel": "#pt"
     }
   },
-  "website_default_channels": [
+  "network_channels": [
     "#web",
-    "#flashback",
-    "#mp-general",
-    "#pt",
-    "#snesology",
-    "#songwalker",
-    "#ga-savannah-cat-rescue",
+    "#ga-general",
     "#il-general"
   ],
   "mirrors": [
