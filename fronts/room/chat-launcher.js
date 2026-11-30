@@ -109,21 +109,45 @@
       "</div></div>" +
       '<div class="ct-chat-dock-body" data-role="room"></div>';
     document.body.appendChild(host);
-    host.querySelector('[data-role="close"]').onclick = function () {
+    host.querySelector('[data-role="close"]').addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
       close();
-    };
+    });
     var btns = host.querySelectorAll("[data-dock-pos]");
     for (var i = 0; i < btns.length; i++) {
-      btns[i].onclick = function (ev) {
-        var pos = ev.currentTarget.getAttribute("data-dock-pos");
+      btns[i].addEventListener("click", function (ev) {
+        var btn = ev.currentTarget;
+        if (btn.disabled) return;
+        var pos = btn.getAttribute("data-dock-pos");
+        if (!pos || VALID_DOCKS.indexOf(pos) < 0) return;
         state.dock = pos;
         writeDock(pos);
         host.setAttribute("data-dock", pos);
+        syncDockButtons();
         if (state.open) mountRoom(state.opts);
-      };
+      });
     }
     state.host = host;
+    syncDockButtons();
     return host;
+  }
+
+  function syncDockButtons() {
+    if (!state.host) return;
+    var btns = state.host.querySelectorAll("[data-dock-pos]");
+    for (var i = 0; i < btns.length; i++) {
+      var btn = btns[i];
+      var pos = btn.getAttribute("data-dock-pos");
+      var active = pos === state.dock;
+      btn.disabled = active;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      if (pos === "fullscreen") {
+        btn.title = active
+          ? tr("launcher.fullscreen") + " (current)"
+          : tr("launcher.fullscreen");
+      }
+    }
   }
 
   function mountRoom(opts) {
@@ -206,6 +230,8 @@
     var host = ensureShell(opts);
     host.setAttribute("data-dock", state.dock);
     host.hidden = false;
+    host.removeAttribute("hidden");
+    syncDockButtons();
     document.documentElement.classList.add("ct-chat-open");
     document.addEventListener("keydown", onKeydown);
     mountRoom(opts);
@@ -217,7 +243,12 @@
   }
 
   function close() {
-    if (state.host) state.host.hidden = true;
+    if (state.host) {
+      // display:flex!important on .ct-chat-dock beats the UA [hidden] rule
+      // unless we also force display:none!important (see injectStyles).
+      state.host.hidden = true;
+      state.host.setAttribute("hidden", "");
+    }
     document.documentElement.classList.remove("ct-chat-open");
     document.removeEventListener("keydown", onKeydown);
     state.open = false;
@@ -256,15 +287,22 @@
   }
 
   function injectStyles() {
-    if (document.getElementById("ct-chat-launcher-css")) return;
-    var s = document.createElement("style");
-    s.id = "ct-chat-launcher-css";
+    var s = document.getElementById("ct-chat-launcher-css");
+    if (!s) {
+      s = document.createElement("style");
+      s.id = "ct-chat-launcher-css";
+      document.head.appendChild(s);
+    }
+    // Always refresh so cache-busted reloads pick up close/fullscreen fixes
+    // even if an older injection already created the style tag.
     s.textContent =
       "html.ct-chat-open,html.ct-chat-open body{overflow:hidden!important;}" +
       ".ct-chat-fab{position:fixed;z-index:2147483000;right:1rem;bottom:1rem;width:3rem;height:3rem;border-radius:999px;border:1px solid var(--border, #879c8b);background:var(--mint, var(--commons, #285c46));color:var(--ink-on-accent, #fff);font:600 0.85rem/1 system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 24px #00000033}" +
       ".ct-chat-fab.is-open{filter:brightness(0.9)}" +
       // In-page overlay (not browser F11). !important beats host preflight/resets.
       ".ct-chat-dock{position:fixed!important;z-index:2147482900!important;display:flex!important;flex-direction:column;background:var(--canvas, #f2f4ef);border:1px solid var(--border, #c5d0c5);box-shadow:0 12px 40px #00000040;color:var(--text, var(--ink, #23352b));box-sizing:border-box;margin:0!important}" +
+      // display:flex!important above would otherwise ignore the UA [hidden] rule.
+      ".ct-chat-dock[hidden]{display:none!important}" +
       '.ct-chat-dock[data-dock="fullscreen"]{inset:0!important;top:0!important;right:0!important;bottom:0!important;left:0!important;width:100vw!important;height:100dvh!important;max-width:none!important;max-height:none!important;border:0;border-radius:0}' +
       '.ct-chat-dock[data-dock="right"]{top:0!important;right:0!important;bottom:0!important;left:auto!important;width:min(420px,100vw)!important;height:auto!important}' +
       '.ct-chat-dock[data-dock="left"]{top:0!important;left:0!important;bottom:0!important;right:auto!important;width:min(420px,100vw)!important;height:auto!important}' +
@@ -274,9 +312,10 @@
       ".ct-chat-dock-actions{display:flex;align-items:center;gap:0.15rem}" +
       ".ct-chat-dock-actions button{border:0;background:transparent;cursor:pointer;font-size:1rem;padding:0.35rem 0.45rem;color:inherit;min-width:2.5rem;min-height:2.5rem;border-radius:6px}" +
       ".ct-chat-dock-actions button:hover{background:var(--surface-hover, #00000014)}" +
+      ".ct-chat-dock-actions button:disabled{opacity:0.35;cursor:default;pointer-events:none}" +
+      ".ct-chat-dock-actions button:disabled:hover{background:transparent}" +
       ".ct-chat-dock-body{flex:1;min-height:0;overflow:hidden}" +
       ".ct-chat-dock-body .room,.ct-chat-dock-body .ct-room,.ct-chat-dock-body .ct-room-host{height:100%!important;max-height:100%!important}";
-    document.head.appendChild(s);
   }
 
   function mountButton(selOrEl, opts) {
