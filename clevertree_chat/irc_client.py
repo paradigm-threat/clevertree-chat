@@ -487,13 +487,18 @@ def _split_irc(line: str) -> tuple[str, str, str]:
 
 # Craft / collection rooms + public catch-all. Prefer channel-policy.json at deploy.
 CRAFT_CHANNELS: dict[str, str] = {
-    "mp-general": "#mp-general",
+    "ga-general": "#ga-general",
     "ga-savannah-cat-rescue": "#ga-savannah-cat-rescue",
     "il-general": "#il-general",
     "web": "#web",
     "songwalker": "#songwalker",
     "snesology": "#snesology",
     "flashback": "#flashback",
+}
+
+# Old topic slugs that still resolve forward; never used for reverse lookup.
+RETIRED_TOPIC_ALIASES: dict[str, str] = {
+    "mp-general": "ga-general",
 }
 
 PUBLIC_WEB_CHANNEL = "#web"
@@ -520,6 +525,7 @@ def channel_for_topic(prefix: str, topic: str) -> str:
     """
     t = (topic or "").strip().lower().replace("/", "-")
     t = "".join(ch for ch in t if ch.isalnum() or ch in "-_")[:48]
+    t = RETIRED_TOPIC_ALIASES.get(t, t)
     if t in CRAFT_CHANNELS:
         return CRAFT_CHANNELS[t]
     p = "".join(ch for ch in (prefix or "pt").lower() if ch.isalnum())[:8] or "pt"
@@ -633,6 +639,6 @@ def policy_title_for_channel(channel: str) -> str:
         return "Clevertree Chat"
     if ch == "#pt":
         return "Paradigm Threat"
-    if ch == "#mp-general":
-        return "MyProblem general"
+    if ch in {"#ga-general", "#mp-general"}:
+        return "MyProblem Georgia"
     return ""

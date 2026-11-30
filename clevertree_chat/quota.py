@@ -40,6 +40,7 @@ def _load() -> dict[str, Any]:
             "investigate": {"total": 0, "channels": {}},
             "asr": {"total": 0, "minute": {}},
             "vision": {"total": 0, "minute": {}, "cooldown_until": 0},
+            "translate": {"total": 0, "minute": {}, "cooldown_until": 0},
         }
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -51,6 +52,7 @@ def _load() -> dict[str, Any]:
     data.setdefault("investigate", {"total": 0, "channels": {}})
     data.setdefault("asr", {"total": 0, "minute": {}})
     data.setdefault("vision", {"total": 0, "minute": {}, "cooldown_until": 0})
+    data.setdefault("translate", {"total": 0, "minute": {}, "cooldown_until": 0})
     inv = data["investigate"]
     if not isinstance(inv, dict):
         inv = {"total": 0, "channels": {}}
@@ -70,6 +72,13 @@ def _load() -> dict[str, Any]:
     vision.setdefault("total", 0)
     vision.setdefault("minute", {})
     vision.setdefault("cooldown_until", 0)
+    translate = data["translate"]
+    if not isinstance(translate, dict):
+        translate = {"total": 0, "minute": {}, "cooldown_until": 0}
+        data["translate"] = translate
+    translate.setdefault("total", 0)
+    translate.setdefault("minute", {})
+    translate.setdefault("cooldown_until", 0)
     return data
 
 
@@ -119,9 +128,23 @@ def vision_cooldown_floor_s() -> float:
     return float(_int_env("CLEVERTREE_VISION_COOLDOWN_FLOOR_S", 20))
 
 
+def translate_soft_rpd() -> int:
+    # Leave room under Groq Free-tier 1,000 RPD for !investigate and bursts.
+    return _int_env("CLEVERTREE_TRANSLATE_SOFT_RPD", 600)
+
+
+def translate_soft_rpm() -> int:
+    # Leave room under Groq Free-tier 30 RPM (and 8K TPM).
+    return _int_env("CLEVERTREE_TRANSLATE_SOFT_RPM", 12)
+
+
+def translate_cooldown_floor_s() -> float:
+    return float(_int_env("CLEVERTREE_TRANSLATE_COOLDOWN_FLOOR_S", 10))
+
+
 def check_investigate(topic: str) -> dict[str, Any]:
     """Return {ok, reason, retry_after_s, remaining_day, message} without consuming."""
-    t = (topic or "").strip().lower() or "mp-general"
+    t = (topic or "").strip().lower() or "ga-general"
     cooldown = investigate_cooldown_s()
     daily_max = investigate_daily_max()
     with _lock:
@@ -169,7 +192,7 @@ def check_investigate(topic: str) -> dict[str, Any]:
 
 def consume_investigate(topic: str) -> dict[str, Any]:
     """Atomically check + consume one investigate slot."""
-    t = (topic or "").strip().lower() or "mp-general"
+    t = (topic or "").strip().lower() or "ga-general"
     with _lock:
         gate = check_investigate(t)
         if not gate["ok"]:
@@ -331,13 +354,92 @@ def set_vision_cooldown(retry_after_s: float) -> float:
         return float(vision["cooldown_until"])
 
 
+def check_translate() -> dict[str, Any]:
+    """Soft translation gate (cooldown + RPM + RPD). Does not consume."""
+    rpd = translate_soft_rpd()
+    rpm = translate_soft_rpm()
+    minute_key = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
+    now = time.time()
+    with _lock:
+        data = _load()
+        tr = data["translate"]
+        cool = float(tr.get("cooldown_until") or 0)
+        if cool and now < cool:
+            left = max(1, int(cool - now))
+            return {
+                "ok": False,
+                "reason": "translate_cooldown",
+                "retry_after_s": left,
+                "message": f"Translate cooling down ({left}s) after Groq rate-limit",
+            }
+        total = int(tr.get("total") or 0)
+        minute = tr.get("minute") or {}
+        if not isinstance(minute, dict):
+            minute = {}
+        keys = sorted(str(k) for k in minute.keys())[-3:]
+        minute = {k: minute[k] for k in keys if k in minute}
+        tr["minute"] = minute
+        cur = int(minute.get(minute_key) or 0)
+        if rpd and total >= rpd:
+            return {
+                "ok": False,
+                "reason": "translate_daily_soft",
+                "retry_after_s": 300,
+                "message": f"Translate soft daily cap ({rpd})",
+            }
+        if rpm and cur >= rpm:
+            return {
+                "ok": False,
+                "reason": "translate_rpm_soft",
+                "retry_after_s": max(2, 60 - int(now) % 60),
+                "message": f"Translate soft RPM cap ({rpm})",
+            }
+        return {"ok": True, "reason": "", "retry_after_s": 0, "message": ""}
+
+
+def consume_translate() -> dict[str, Any]:
+    gate = check_translate()
+    if not gate["ok"]:
+        return gate
+    minute_key = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
+    with _lock:
+        data = _load()
+        tr = data["translate"]
+        minute = tr.setdefault("minute", {})
+        if not isinstance(minute, dict):
+            minute = {}
+            tr["minute"] = minute
+        minute[minute_key] = int(minute.get(minute_key) or 0) + 1
+        tr["total"] = int(tr.get("total") or 0) + 1
+        keys = sorted(str(k) for k in minute.keys())[-5:]
+        tr["minute"] = {k: minute[k] for k in keys if k in minute}
+        _save(data)
+        return {"ok": True, "reason": "", "retry_after_s": 0, "message": ""}
+
+
+def set_translate_cooldown(retry_after_s: float) -> float:
+    """Extend global translation cooldown (monotonic). Returns absolute until-ts."""
+    floor = translate_cooldown_floor_s()
+    wait = max(floor, float(retry_after_s or 0))
+    until = time.time() + wait
+    with _lock:
+        data = _load()
+        tr = data["translate"]
+        prev = float(tr.get("cooldown_until") or 0)
+        tr["cooldown_until"] = max(prev, until)
+        _save(data)
+        return float(tr["cooldown_until"])
+
+
 def status() -> dict[str, Any]:
     with _lock:
         data = _load()
         inv = data.get("investigate") or {}
         asr = data.get("asr") or {}
         vision = data.get("vision") or {}
+        tr = data.get("translate") or {}
         cool = float(vision.get("cooldown_until") or 0)
+        tr_cool = float(tr.get("cooldown_until") or 0)
         now = time.time()
         return {
             "day": data.get("day") or _utc_day(),
@@ -359,5 +461,12 @@ def status() -> dict[str, Any]:
                 "cooldown_until": cool,
                 "cooldown_remaining_s": max(0, int(cool - now)) if cool else 0,
                 "model_default": "qwen/qwen3.8-27b",
+            },
+            "translate": {
+                "total": int(tr.get("total") or 0),
+                "soft_rpd": translate_soft_rpd(),
+                "soft_rpm": translate_soft_rpm(),
+                "cooldown_until": tr_cool,
+                "cooldown_remaining_s": max(0, int(tr_cool - now)) if tr_cool else 0,
             },
         }

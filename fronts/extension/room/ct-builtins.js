@@ -8,13 +8,17 @@
  *     Covers (and does not mount) its children until the viewer confirms.
  *     Per-key ack: localStorage clevertree.affirm.v1.<key>. Global opt-out:
  *     clevertree.affirm.disabled.v1 = "1" (ctAffirmDisabled / setCtAffirmDisabled).
+ *   <ct-channel channel="#ga-general" label="Join MyProblem Georgia"></ct-channel>
+ *     Renders a button that switches the room to that channel (room handles
+ *     [data-role="channel-link"] clicks).
  *
  * Playback always goes through ClevertreeMediaController (media-controller.js,
  * load it first). Nothing here autoplays from construction unless the caller
  * is an SI surface that opts in (see ct-video / ct-playlist notes below).
  *
  * ClevertreeSiMarkdown.render(md) → HTML string (raw HTML escaped; only
- * ct-carousel / ct-video / ct-playlist / ct-affirm pass through, with allowlisted attrs).
+ * ct-carousel / ct-video / ct-playlist / ct-affirm / ct-channel pass through,
+ * with allowlisted attrs).
  *
  * Native note: Android/iOS use the same WebView room JS; there are no native
  * counterparts for these elements yet.
@@ -88,7 +92,7 @@
   /* Markdown                                                           */
   /* ------------------------------------------------------------------ */
 
-  var CT_TAGS = ["ct-carousel", "ct-video", "ct-playlist", "ct-affirm"];
+  var CT_TAGS = ["ct-carousel", "ct-video", "ct-playlist", "ct-affirm", "ct-channel"];
   var CT_ATTRS = {
     src: 1,
     open: 1,
@@ -107,10 +111,12 @@
     body: 1,
     confirm: 1,
     kind: 1,
+    // ct-channel
+    channel: 1,
   };
   // One regex for open, self-closing and close tags (group 1 = "/" for close).
   var CT_TAG_RE =
-    /<(\/?)(ct-carousel|ct-video|ct-playlist|ct-affirm)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
+    /<(\/?)(ct-carousel|ct-video|ct-playlist|ct-affirm|ct-channel)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
   // ct-affirm is the only container tag: its children are normal (escaped)
   // markdown plus other allowlisted ct-* tags. Depth is capped.
   var AFFIRM_MAX_DEPTH = 3;
@@ -368,7 +374,7 @@
   /* Custom elements (browser only)                                     */
   /* ------------------------------------------------------------------ */
 
-  var STYLE_ID = "ct-builtins-style-v12";
+  var STYLE_ID = "ct-builtins-style-v13";
   var CSS =
     "ct-carousel,ct-video,ct-playlist{display:block;margin:14px 0}" +
     /* ct-affirm: cover card (children are unmounted until confirmed) */
@@ -654,7 +660,26 @@
       "font-size:12px;color:var(--ct-pl-muted,var(--muted,#52665a));cursor:pointer}" +
     ".ct-ext-remember[hidden]{display:none}" +
     ".ct-ext-fb{margin:0;font-size:12px;color:var(--ct-pl-muted,var(--muted,#52665a));min-height:0}" +
-    ".ct-ext-fb:empty{display:none}";
+    ".ct-ext-fb:empty{display:none}" +
+    /* ct-channel — join button for SI panel / markdown */
+    "ct-channel{display:block;margin:8px 0}" +
+    ".room ct-channel button.ct-channel-btn,ct-channel button.ct-channel-btn{" +
+      "display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;" +
+      "min-height:40px;padding:8px 12px;margin:0;" +
+      "border-radius:7px;border:1px solid var(--green,#225744);" +
+      "background:transparent;color:var(--ink,#23352b);" +
+      "font-weight:700;font-size:13px;line-height:1.2;cursor:pointer;text-align:left" +
+    "}" +
+    ".room ct-channel button.ct-channel-btn code,ct-channel button.ct-channel-btn code{" +
+      "font:12px/1.3 var(--mono,ui-monospace,monospace);font-weight:700;color:var(--green,#225744)" +
+    "}" +
+    ".room ct-channel button.ct-channel-btn .ct-channel-label,ct-channel button.ct-channel-btn .ct-channel-label{" +
+      "font-size:13px;font-weight:600;color:inherit" +
+    "}" +
+    ".room ct-channel button.ct-channel-btn:hover,ct-channel button.ct-channel-btn:hover," +
+    ".room ct-channel button.ct-channel-btn:focus-visible,ct-channel button.ct-channel-btn:focus-visible{" +
+      "background:color-mix(in srgb,var(--green,#225744) 12%,transparent);outline:2px solid var(--green,#225744);outline-offset:2px" +
+    "}";
 
   function ensureStyle() {
     if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
@@ -2359,6 +2384,36 @@
         }
       }
       customElements.define("ct-playlist", CtPlaylist);
+    }
+
+    /* ---------- ct-channel (switch the room to another IRC channel) ---------- */
+    if (!customElements.get("ct-channel")) {
+      class CtChannel extends HTMLElement {
+        connectedCallback() {
+          if (this._built) return;
+          this._built = true;
+          var raw = String(this.getAttribute("channel") || this.getAttribute("title") || "").trim();
+          if (!raw) return;
+          var ch = raw.charAt(0) === "#" ? raw : "#" + raw;
+          ch = ch.toLowerCase();
+          var label = String(this.getAttribute("label") || "").trim() || ("Join " + ch);
+          this.setAttribute("data-ct-channel", ch);
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "channel-link ct-channel-btn";
+          btn.setAttribute("data-role", "channel-link");
+          btn.setAttribute("data-channel", ch);
+          btn.setAttribute("title", "Switch to " + ch);
+          btn.innerHTML =
+            "<code>" +
+            esc(ch) +
+            "</code><span class=\"ct-channel-label\">" +
+            esc(label) +
+            "</span>";
+          this.replaceChildren(btn);
+        }
+      }
+      customElements.define("ct-channel", CtChannel);
     }
   }
 

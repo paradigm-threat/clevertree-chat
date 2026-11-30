@@ -77,7 +77,7 @@ def auth_path() -> Path:
 
 
 # Craft IRC rooms (per tip-repo / collection) — not URL debate pages.
-CRAFT_TOPICS = frozenset({"ga-savannah-cat-rescue", "mp-general"})
+CRAFT_TOPICS = frozenset({"ga-savannah-cat-rescue", "ga-general", "il-general"})
 
 
 def page_for_topic(topic: str) -> str:
@@ -427,11 +427,135 @@ def dispatch(
         }
     if action in {"channels", "list_channels"}:
         return 200, {"channels": list_known_channels()}
+    if action in {"search_channels", "channel_search"}:
+        q = str(payload.get("q") or query.get("q") or "").strip()
+        return 200, {"channels": search_known_channels(q), "q": q}
     if action == "channel_info":
         info = channel_info(str(payload.get("channel") or query.get("channel") or ""))
         if info is None:
             return 404, {"error": "unknown channel"}
         return 200, info
+
+    if action == "provider_traces":
+        from clevertree_chat import context_profile, provider_trace
+
+        topic_q = str(payload.get("topic") or query.get("topic") or topic or "").strip()
+        if not topic_q:
+            return 400, {"ok": False, "error": "topic_required"}
+        privacy = context_profile.privacy_for_topic(topic_q)
+        limit = int(payload.get("limit") or query.get("limit") or 20)
+        if privacy.get("private"):
+            return 200, {
+                "ok": True,
+                "topic": topic_q.lstrip("#").lower(),
+                "privacy": privacy,
+                "traces": [],
+                "redacted": True,
+            }
+        rows = provider_trace.list_for_topic(topic_q, limit=limit, include_bodies=True)
+        return 200, {
+            "ok": True,
+            "topic": topic_q.lstrip("#").lower(),
+            "privacy": privacy,
+            "traces": [provider_trace.summary_for_list(r) for r in rows],
+        }
+
+    if action == "provider_trace":
+        from clevertree_chat import context_profile, provider_trace
+
+        tid = str(payload.get("id") or query.get("id") or "").strip()
+        if not tid:
+            return 400, {"ok": False, "error": "id_required"}
+        row = provider_trace.get(tid)
+        if row is None:
+            return 404, {"ok": False, "error": "not_found"}
+        privacy = context_profile.privacy_for_topic(str(row.get("topic") or ""))
+        if privacy.get("private"):
+            return 200, {
+                "ok": True,
+                "privacy": privacy,
+                "trace": {
+                    "id": row.get("id"),
+                    "ts": row.get("ts"),
+                    "kind": row.get("kind"),
+                    "topic": row.get("topic"),
+                    "redacted": True,
+                },
+                "redacted": True,
+            }
+        return 200, {"ok": True, "privacy": privacy, "trace": row}
+
+    if action == "preview_context":
+        from clevertree_chat import context_profile
+
+        kind = str(payload.get("kind") or "").strip().lower()
+        topic_q = str(payload.get("topic") or topic or "").strip()
+        if not topic_q:
+            return 400, {"ok": False, "error": "topic_required"}
+        privacy = context_profile.privacy_for_topic(topic_q)
+        if privacy.get("private"):
+            return 200, {
+                "ok": True,
+                "privacy": privacy,
+                "redacted": True,
+                "messages": [],
+                "recipe": {},
+            }
+        if kind == "investigate":
+            from clevertree_chat import investigate
+
+            messages, recipe = investigate.assemble_context(
+                topic_q.lstrip("#").lower(),
+                str(payload.get("focus") or ""),
+            )
+            return 200, {
+                "ok": True,
+                "kind": kind,
+                "topic": topic_q.lstrip("#").lower(),
+                "privacy": privacy,
+                "messages": messages,
+                "recipe": recipe,
+                "profile": context_profile.resolve("investigate", topic_q),
+            }
+        if kind == "translate":
+            from clevertree_chat import history_db, translate
+
+            target_lang = str(payload.get("target_lang") or payload.get("lang") or "en")
+            raw_ids = payload.get("message_ids") or payload.get("ids") or []
+            rows: list = []
+            if isinstance(raw_ids, list) and raw_ids:
+                for mid in raw_ids[:8]:
+                    got = history_db.get_message(str(mid))
+                    if got:
+                        rows.append(got)
+            if not rows:
+                # Synthetic preview rows so builders still show channel context.
+                sample = str(payload.get("sample_text") or "Hello from the room.")
+                rows = [
+                    {
+                        "id": "preview-1",
+                        "nick": "preview",
+                        "body": sample,
+                    }
+                ]
+            messages, recipe = translate.assemble_context(
+                topic_q.lstrip("#").lower(),
+                target_lang,
+                rows,
+            )
+            return 200, {
+                "ok": True,
+                "kind": kind,
+                "topic": topic_q.lstrip("#").lower(),
+                "privacy": privacy,
+                "messages": messages,
+                "recipe": recipe,
+                "profile": context_profile.resolve("translate", topic_q),
+            }
+        return 400, {
+            "ok": False,
+            "error": "kind_must_be_investigate_or_translate",
+        }
     if action in {"replay", "advance", "play"}:
         return 400, {"error": "scripted demo actions removed; use live submit"}
 
@@ -739,14 +863,96 @@ def dispatch(
         from clevertree_chat import irc_log_cache
 
         limit = payload.get("limit") or query.get("limit")
+        lang = str(
+            payload.get("target_lang")
+            or payload.get("lang")
+            or query.get("target_lang")
+            or query.get("lang")
+            or ""
+        )
         try:
             lim = int(limit) if limit is not None else None
         except (TypeError, ValueError):
             lim = None
         return 200, {
             "topic": topic,
-            "chat_history": irc_log_cache.recent(topic, limit=lim),
+            "chat_history": irc_log_cache.recent(topic, limit=lim, target_lang=lang),
         }
+
+    if action == "translate_lines":
+        from clevertree_chat import translate
+
+        hdrs_ip = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+        client_ip = (hdrs_ip.get("x-client-ip") or "").strip()
+        raw_ids = payload.get("message_ids")
+        if raw_ids is None:
+            raw_q = str(query.get("message_ids") or "").strip()
+            raw_ids = [s.strip() for s in raw_q.split(",") if s.strip()] if raw_q else []
+        if not isinstance(raw_ids, list):
+            return 400, {"ok": False, "error": "message_ids_must_be_list"}
+        target_lang = str(
+            payload.get("target_lang")
+            or payload.get("lang")
+            or query.get("target_lang")
+            or query.get("lang")
+            or ""
+        )
+        raw_topic = str(payload.get("topic") or query.get("topic") or "").strip()
+        if not raw_topic:
+            ch = str(payload.get("channel") or query.get("channel") or "").strip()
+            raw_topic = ch.lstrip("#") if ch else topic
+        res = translate.request_translations(
+            raw_topic,
+            message_ids=raw_ids,
+            target_lang=target_lang,
+            client_ip=client_ip,
+        )
+        if not res.get("ok"):
+            err = str(res.get("error") or "translate_failed")
+            code = 429 if err == "rate_limited" else 503 if err == "translation_disabled" else 400
+            return code, res
+        return 200, res
+
+    if action == "translation_feedback":
+        from clevertree_chat import translate
+
+        hdrs_ip = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+        client_ip = (hdrs_ip.get("x-client-ip") or "").strip()
+        message_id = str(payload.get("message_id") or query.get("message_id") or "").strip()
+        target_lang = str(
+            payload.get("target_lang")
+            or payload.get("lang")
+            or query.get("target_lang")
+            or query.get("lang")
+            or ""
+        )
+        try:
+            vote = int(payload.get("vote") if payload.get("vote") is not None else query.get("vote"))
+        except (TypeError, ValueError) as exc:
+            raise ValueError("vote_must_be_1_or_neg1_or_0") from exc
+        raw_topic = str(payload.get("topic") or query.get("topic") or "").strip()
+        if not raw_topic:
+            ch = str(payload.get("channel") or query.get("channel") or "").strip()
+            raw_topic = ch.lstrip("#") if ch else ""
+        res = translate.submit_feedback(
+            topic=raw_topic,
+            message_id=message_id,
+            target_lang=target_lang,
+            vote=vote,
+            visitor=visitor,
+            client_ip=client_ip,
+        )
+        if not res.get("ok"):
+            err = str(res.get("error") or "feedback_failed")
+            code = 429 if err == "feedback_limit_reached" else 404 if err == "translation_not_found" else 400
+            return code, res
+        return 200, res
+
+    if action == "drain_translations":
+        from clevertree_chat import translate
+
+        results = translate.drain_pending(max_batches=int(payload.get("limit") or 4))
+        return 200, {"results": results, "count": len(results)}
 
     if action in {"irc_chrome", "channel_chrome"}:
         from clevertree_chat import irc_chrome
@@ -1017,16 +1223,36 @@ def start_drain_worker(interval_s: float = 2.0) -> None:
                         drain_investigate_jobs(limit=1)
                 except Exception:
                     pass
+                # On-demand history translation fallback tick (worker also wakes on enqueue)
+                try:
+                    if ticks % 3 == 0:
+                        from clevertree_chat import translate
+
+                        translate.drain_pending(max_batches=2)
+                except Exception:
+                    pass
             except Exception:
                 pass
             _drain_stop.wait(interval_s)
 
     _drain_thread = threading.Thread(target=loop, name="clevertree-drain", daemon=True)
     _drain_thread.start()
+    try:
+        from clevertree_chat import translate
+
+        translate.start_translate_worker()
+    except Exception:
+        pass
 
 
 def stop_drain_worker() -> None:
     _drain_stop.set()
+    try:
+        from clevertree_chat import translate
+
+        translate.stop_translate_worker()
+    except Exception:
+        pass
 
 
 def _dirty_topics(service: DebateService) -> list[str]:
@@ -1131,12 +1357,18 @@ def channel_info(channel: str, policy: dict | None = None) -> dict | None:
             for k, v in repo.items()
             if k not in {"channels", "tip_repos", "demo_allowlist", "notes"}
         }
+        # Prefer an explicit site_origin (e.g. public-web → clevertree.chat),
+        # else first non-old. host (skip Next/SSR mirrors). Empty hosts stay "".
+        origin = str(repo.get("site_origin") or "").strip().rstrip("/")
+        if not origin and hosts:
+            tip = next((h for h in hosts if h and not h.lower().startswith("old.")), hosts[0])
+            origin = f"https://{tip}"
         out.update(
             {
                 "channel": ch,
                 "repo": repo_key,
                 "hosts": hosts,
-                "site_origin": f"https://{hosts[0]}" if hosts else "",
+                "site_origin": origin,
             }
         )
         # SI cascade (later wins): product repo -> region repo -> collection/channel.
@@ -1155,22 +1387,39 @@ def channel_info(channel: str, policy: dict | None = None) -> dict | None:
             out["seed_topic"] = meta["title"]
         if meta:
             out["channel_meta"] = meta
+        # Premium privacy stub — public mesh is always private:false unless
+        # ops mark the topic in context-profiles or CLEVERTREE_PRIVATE_TOPICS.
+        try:
+            from clevertree_chat import context_profile
+
+            slug = ch.lstrip("#").lower()
+            out["privacy"] = context_profile.privacy_for_topic(slug)
+        except Exception:
+            out["privacy"] = {"private": False}
         return out
     return None
 
 
 def list_known_channels() -> list[dict]:
-    """IRC-style channel catalog for the room switcher (policy + craft + live logs)."""
+    """Channel titles for the room switcher.
+
+    Returns network_channels from channel-policy.json (fallback: #web,
+    #ga-general, #il-general) plus any listed:true product repos. Site-only
+    products (listed:false — Flashback, PT, SongWalker, SNESology) and live
+    log directories are omitted; the client picker never adds API rows as new
+    channels, so this list is title fill only.
+    """
     import json
 
-    from clevertree_chat.irc_client import CRAFT_CHANNELS, PUBLIC_WEB_CHANNEL, channel_for_topic
+    from clevertree_chat.irc_client import PUBLIC_WEB_CHANNEL
 
     titles = {
-        "#web": "Clevertree Chat · public web",
-        "#pt": "Paradigm Threat",
-        "#mp-general": "MyProblem general",
-        "#ga-savannah-cat-rescue": "Savannah Cat Rescue",
+        "#web": "Clevertree Chat",
+        "#ga-general": "MyProblem Georgia",
         "#il-general": "MyProblem Israel",
+        "#ga-savannah-cat-rescue": "Savannah Cat Rescue",
+        "#pt": "Paradigm Threat",
+        "#flashback": "Flashback Repository",
         "#songwalker": "SongWalker",
         "#snesology": "SNESology",
     }
@@ -1196,11 +1445,93 @@ def list_known_channels() -> list[dict]:
             row["source"] = source
         by_ch[ch] = row
 
-    add(PUBLIC_WEB_CHANNEL, topic="web", title=titles["#web"], source="policy")
-    add("#pt", topic="general", title=titles["#pt"], source="policy")
-    for topic, ch in CRAFT_CHANNELS.items():
-        add(ch, topic=topic, title=titles.get(ch, ""), source="craft")
+    policy_path = ROOT / "fronts" / "room" / "channel-policy.json"
+    try:
+        policy = json.loads(policy_path.read_text(encoding="utf-8"))
+    except Exception:
+        policy = {}
 
+    network = policy.get("network_channels") if isinstance(policy, dict) else None
+    if not isinstance(network, list) or not network:
+        network = [PUBLIC_WEB_CHANNEL, "#ga-general", "#il-general"]
+    for ch in network:
+        add(str(ch), source="network")
+
+    repos = policy.get("repos") if isinstance(policy, dict) else {}
+    if isinstance(repos, dict):
+        for repo_name, repo in repos.items():
+            if not isinstance(repo, dict):
+                continue
+            # Site-only products stay off the network catalog.
+            if repo.get("listed") is False:
+                continue
+            # Titles for network entry rooms only — not product defaults or collections.
+            channels = repo.get("channels") if isinstance(repo.get("channels"), dict) else {}
+            network_slugs = {
+                str(c).lstrip("#").lower()
+                for c in list(network) + list(repo.get("network_entry_channels") or [])
+            }
+            for entry in repo.get("network_entry_channels") or []:
+                slug = str(entry).lstrip("#")
+                meta = channels.get(slug) if isinstance(channels, dict) else None
+                title = ""
+                if isinstance(meta, dict):
+                    title = str(meta.get("title") or "")
+                    irc = str(meta.get("irc_channel") or "").strip() or f"#{slug}"
+                else:
+                    irc = str(entry)
+                add(irc, topic=slug, title=title, source=f"policy:{repo_name}")
+            if isinstance(channels, dict):
+                for key, meta in channels.items():
+                    if key.lower() not in network_slugs and f"#{key}".lower() not in {
+                        f"#{s}" for s in network_slugs
+                    }:
+                        continue
+                    if isinstance(meta, dict):
+                        irc = str(meta.get("irc_channel") or "").strip() or f"#{key}"
+                        add(
+                            irc,
+                            topic=str(key),
+                            title=str(meta.get("title") or ""),
+                            source=f"policy:{repo_name}",
+                        )
+
+    preferred = [str(c) if str(c).startswith("#") else f"#{c}" for c in network]
+    ordered: list[dict] = []
+    seen: set[str] = set()
+    for ch in preferred:
+        if not ch.startswith("#"):
+            ch = "#" + ch
+        if ch in by_ch and ch not in seen:
+            ordered.append(by_ch[ch])
+            seen.add(ch)
+    for ch in sorted(by_ch.keys()):
+        if ch not in seen:
+            ordered.append(by_ch[ch])
+            seen.add(ch)
+    return ordered
+
+
+def search_known_channels(q: str = "") -> list[dict]:
+    """Fuller channel catalog for the Search channels UI.
+
+    Includes site-only product defaults (listed:false) so people can find
+    #pt / #flashback / etc from any room. Optional ``q`` filters by channel
+    or title substring.
+    """
+    import json
+
+    friendly = {
+        "#web": "Clevertree Chat",
+        "#ga-general": "MyProblem Georgia",
+        "#il-general": "MyProblem Israel",
+        "#ga-savannah-cat-rescue": "Savannah Cat Rescue",
+        "#pt": "Paradigm Threat",
+        "#flashback": "Flashback Repository",
+        "#songwalker": "SongWalker",
+        "#snesology": "SNESology",
+    }
+    rows = {r["channel"]: dict(r) for r in list_known_channels() if r.get("channel")}
     policy_path = ROOT / "fronts" / "room" / "channel-policy.json"
     try:
         policy = json.loads(policy_path.read_text(encoding="utf-8"))
@@ -1211,58 +1542,68 @@ def list_known_channels() -> list[dict]:
         for repo_name, repo in repos.items():
             if not isinstance(repo, dict):
                 continue
+            title = str(repo.get("title") or "").strip()
             default = str(repo.get("default_channel") or "").strip()
             if default:
-                add(default, source="policy")
-            channels = repo.get("channels")
-            if isinstance(channels, list):
-                for item in channels:
-                    if isinstance(item, str):
-                        add(item, source="policy")
-            elif isinstance(channels, dict):
-                for key, meta in channels.items():
-                    if isinstance(meta, dict):
-                        irc = str(meta.get("irc_channel") or "").strip() or f"#{key}"
-                        add(
-                            irc,
-                            topic=str(key),
-                            title=str(meta.get("title") or ""),
-                            source=f"policy:{repo_name}",
-                        )
-                    elif isinstance(meta, str):
-                        add(meta, topic=str(key), source=f"policy:{repo_name}")
-
-    # Live log dirs (rooms that have spoken recently / ever on this host).
-    try:
-        from clevertree_chat import irc_log_cache
-
-        logs = irc_log_cache.irc_logs_dir()
-        if logs.is_dir():
-            for path in logs.iterdir():
-                if not path.is_dir():
+                ch = default if default.startswith("#") else f"#{default}"
+                ch_title = title or friendly.get(ch) or ch
+                rows.setdefault(
+                    ch,
+                    {
+                        "channel": ch,
+                        "topic": ch.lstrip("#").lower(),
+                        "title": ch_title,
+                        "source": f"product:{repo_name}",
+                    },
+                )
+                if ch_title and (
+                    not rows[ch].get("title")
+                    or rows[ch]["title"] in (ch, repo_name)
+                ):
+                    rows[ch]["title"] = ch_title
+            channels = repo.get("channels") if isinstance(repo.get("channels"), dict) else {}
+            for key, meta in channels.items():
+                if not isinstance(meta, dict):
                     continue
-                topic = path.name
-                try:
-                    ch = channel_for_topic("pt", topic)
-                except Exception:
-                    ch = f"#{topic}"
-                add(ch, topic=topic, source="live")
-    except Exception:
-        pass
-
-    # Stable order: policy defaults first, then alpha.
-    preferred = ["#web", "#pt", "#mp-general", "#ga-savannah-cat-rescue", "#il-general"]
-    ordered: list[dict] = []
-    seen: set[str] = set()
-    for ch in preferred:
-        if ch in by_ch and ch not in seen:
-            ordered.append(by_ch[ch])
-            seen.add(ch)
-    for ch in sorted(by_ch.keys()):
-        if ch not in seen:
-            ordered.append(by_ch[ch])
-            seen.add(ch)
-    return ordered
+                irc = str(meta.get("irc_channel") or "").strip() or f"#{key}"
+                if not irc.startswith("#"):
+                    irc = f"#{irc}"
+                ch_title = (
+                    str(meta.get("title") or "").strip()
+                    or title
+                    or friendly.get(irc)
+                    or irc
+                )
+                rows.setdefault(
+                    irc,
+                    {
+                        "channel": irc,
+                        "topic": str(key).lower(),
+                        "title": ch_title,
+                        "source": f"product:{repo_name}",
+                    },
+                )
+                if ch_title and (
+                    not rows[irc].get("title")
+                    or rows[irc]["title"] in (irc, repo_name, key)
+                ):
+                    rows[irc]["title"] = ch_title
+    for ch, label in friendly.items():
+        if ch in rows and (
+            not rows[ch].get("title") or rows[ch]["title"] in (ch, ch.lstrip("#"))
+        ):
+            rows[ch]["title"] = label
+    needle = (q or "").strip().lower().lstrip("#")
+    out = sorted(rows.values(), key=lambda r: str(r.get("channel") or "").lower())
+    if not needle:
+        return out
+    return [
+        r
+        for r in out
+        if needle in str(r.get("channel") or "").lower().lstrip("#")
+        or needle in str(r.get("title") or "").lower()
+        or needle in str(r.get("topic") or "").lower()
+    ]
 
 
 def fanout_submit(
@@ -1283,11 +1624,12 @@ def fanout_submit(
     author = (view.get("visitor") or {}).get("name") or "Visitor"
     client_id = str(client_id or "").strip()
     # IRC bridge already appended the wire line (+ msgid) before submit.
+    row_id = str(msgid or "").strip()
     if source != "irc":
         try:
             from clevertree_chat import irc_log_cache
 
-            irc_log_cache.append_line(
+            appended = irc_log_cache.append_line(
                 topic,
                 body=str(text),
                 visitor=str(visitor or ""),
@@ -1295,6 +1637,8 @@ def fanout_submit(
                 nick=nick or str(author),
                 msgid=msgid,
             )
+            if appended and appended.get("id"):
+                row_id = str(appended["id"])
         except Exception:
             pass
     # Channel media → ASR queue (no tip mint). Drain posts transcript when keys exist.
@@ -1324,6 +1668,7 @@ def fanout_submit(
     except Exception:
         pass
     chat_line = {
+        "id": row_id,
         "ts": None,
         "topic": topic,
         "visitor": visitor,
@@ -1336,6 +1681,7 @@ def fanout_submit(
     payload = {
         "type": "post.live",
         "topic": topic,
+        "id": row_id,
         "comment": {
             "id": filed,
             "author": author,
@@ -1463,6 +1809,11 @@ def drain_claim_jobs(*, limit: int = 20, mode: str = "heuristic") -> list[dict]:
             if claim_id:
                 claim_queue.mark_status(claim_id, "rejected")
             results.append({"id": claim_id, "ok": False, "status": "rejected", "reason": "missing_fields"})
+            continue
+        # Seeded demo lines never become claims / SoT filings.
+        if str(claim.get("source") or "").strip().lower() == "seed":
+            claim_queue.mark_status(claim_id, "skipped")
+            results.append({"id": claim_id, "ok": True, "status": "skipped", "topic": topic, "reason": "seed"})
             continue
         if mode == "reject_all" or _claim_looks_like_spam(claim):
             claim_queue.mark_status(claim_id, "rejected")

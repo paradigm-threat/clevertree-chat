@@ -4,6 +4,9 @@ Shared room chrome for web embed, full page, Relay side panel, and the Android A
 
 - **Demo embed:** [`embed.html`](embed.html) (seed messages)
 - **Production / APK shell:** [`live.html`](live.html) — query `channel`, `api`, `title`, `collection`, `topic`, `theme`, `ai` (no seeds)
+- **Channel policy:** [`channel-policy.json`](channel-policy.json) — `network_channels` (`#web`, `#ga-general`, `#il-general`) ship in every picker; repos with `listed: false` (Flashback, PT, SongWalker, SNESology) appear only when the host passes `channel` / `data-channel` / `siteChannels`
+- **`#web` SI panel:** [`si/web/panel.md`](si/web/panel.md) — front-door routing desk (regions + new-channel requests)
+- **Add channel:** icon left of the channel dropdown; persists to `localStorage` `clevertree.room.customChannels.v1` (optional foreign server URL; our hosts → `api.clevertree.chat`)
 
 ## Language packs (Hebrew + English)
 
@@ -39,9 +42,9 @@ The rail button toggles **Hide chat** / **Show chat**. That is the user's choice
 - Name edits while hidden stay local (`clevertree.nick`) and are filed with the server on the next Show chat.
 - The extension side panel (`surface=side`) ignores the page hide/show key. The in-page launcher always opens the in-page room.
 
-## Full screen button
+## Maximize button
 
-`data-role="si-fullscreen"` sits right of Share in the SI rail (`si-rail-actions`). It toggles `ct-room-maximized` on the room host (fixed, `inset:0`, `100dvw`/`100dvh`, body scroll lock) and also asks the browser for the Fullscreen API on the host (`requestFullscreen` / `webkitRequestFullscreen`). The CSS class is the fallback for WebViews/iOS. While maximized only `.history` and the SI panes scroll; `fullscreenchange` and Esc keep the button (`aria-pressed`, "Enter/Exit full screen") in sync. Nothing is persisted.
+`data-role="chrome-fullscreen"` in the shared header dock tools (legacy alias `si-fullscreen`). Toggles in-page maximize only: launcher `dock=fullscreen` or embed `.ct-room-maximized` (fixed, `inset:0`, `100dvw`/`100dvh`, body scroll lock). Does **not** call the browser Fullscreen API — that hid OS chrome and broke edge docking. While maximized only `.history` and the SI panes scroll; Esc exits. Edge docks clear maximize and leave the page scrollable. Nothing is persisted.
 
 ## `<ct-affirm>` confirmations (ct-builtins.js)
 

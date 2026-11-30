@@ -108,7 +108,7 @@ assert.strictEqual(
 );
 
 const src = fs.readFileSync(BUILTINS, "utf8");
-assert.ok(/ct-builtins-style-v12/.test(src), "STYLE_ID bumped to v12");
+assert.ok(/ct-builtins-style-v13/.test(src), "STYLE_ID bumped to v13");
 
 console.log("test_ct_affirm (node) OK");
 

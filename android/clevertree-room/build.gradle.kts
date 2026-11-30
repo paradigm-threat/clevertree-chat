@@ -75,6 +75,7 @@ val syncRoomAssets by tasks.registering(Copy::class) {
             "i18n.js",
             "i18n/**",
             "themes/**",
+            "si/**",
         )
     }
     into(bundledAssetsRoot.map { it.dir("clevertree-room") })

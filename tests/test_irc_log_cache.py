@@ -48,6 +48,45 @@ class IrcLogCacheTests(unittest.TestCase):
         current = irc_log_cache.irc_logs_dir("ga-cats") / "current.jsonl"
         self.assertTrue(current.is_file())
 
+    def test_append_dedupes_same_nick_ts_body(self):
+        """HistServ topic notices often re-fire with distinct msgids — keep one."""
+        ts = "2026-11-30T12:31:26Z"
+        body = "clevertree-si set the channel topic to: MyProblem Georgia"
+        a = irc_log_cache.append_line(
+            "ga-general",
+            body=body,
+            visitor="",
+            source="irc",
+            nick="HistServ",
+            msgid="_msgid_a",
+            ts=ts,
+        )
+        b = irc_log_cache.append_line(
+            "ga-general",
+            body=body,
+            visitor="",
+            source="irc",
+            nick="HistServ",
+            msgid="_msgid_b",
+            ts=ts,
+        )
+        self.assertIsNotNone(a)
+        self.assertEqual(a.get("msgid") or a.get("id"), b.get("msgid") or b.get("id"))
+        recent = irc_log_cache.recent("ga-general")
+        self.assertEqual(len(recent), 1)
+        self.assertEqual(recent[0]["body"], body)
+
+    def test_dedupe_log_rows_keeps_first(self):
+        rows = [
+            {"nick": "HistServ", "ts": "t1", "body": "same", "msgid": "1"},
+            {"nick": "HistServ", "ts": "t1", "body": "same", "msgid": "2"},
+            {"nick": "alice", "ts": "t2", "body": "hi", "msgid": "3"},
+        ]
+        out = irc_log_cache.dedupe_log_rows(rows)
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0]["msgid"], "1")
+        self.assertEqual(out[1]["msgid"], "3")
+
     def test_flush_enqueues_job(self):
         vid = str(uuid.uuid4())
         irc_log_cache.append_line(

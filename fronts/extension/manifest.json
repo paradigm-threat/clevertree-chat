@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Clevertree Chat",
-  "version": "0.3.9",
+  "version": "0.3.11",
   "description": "Public IRC debate board on any website. Shared #web room, forest guest nicks on first post, or product channels on Clevertree sites. Networker gather is optional (Options).",
   "icons": {
     "16": "icons/icon16.png",
@@ -65,11 +65,16 @@
         "http://localhost/*",
         "http://127.0.0.1/*"
       ],
-      "js": ["inject-id.js"],
+      "js": [
+        "inject-id.js"
+      ],
       "run_at": "document_start"
     },
     {
-      "matches": ["https://nextdoor.com/*", "https://*.nextdoor.com/*"],
+      "matches": [
+        "https://nextdoor.com/*",
+        "https://*.nextdoor.com/*"
+      ],
       "js": [
         "lib/scrub.js",
         "lib/topics.js",
@@ -81,8 +86,13 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["data/*.json"],
-      "matches": ["https://nextdoor.com/*", "https://*.nextdoor.com/*"]
+      "resources": [
+        "data/*.json"
+      ],
+      "matches": [
+        "https://nextdoor.com/*",
+        "https://*.nextdoor.com/*"
+      ]
     }
   ],
   "externally_connectable": {

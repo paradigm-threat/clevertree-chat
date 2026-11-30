@@ -63,6 +63,7 @@ data class ClevertreeRoomConfig(
         if (theme == "light" || theme == "dark") q["theme"] = theme
         if (aiOpen) q["ai"] = "1"
         if (surface == "side") q["surface"] = "side"
+        q["shell"] = "android"
         if (tv) q["tv"] = "1"
         val fallback = defaultLang.trim()
         if (lang.isBlank() && fallback.isNotEmpty()) {

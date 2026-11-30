@@ -5,8 +5,8 @@ final class ClevertreeRoomConfigTests: XCTestCase {
     func testAssetUrlIncludesApiChannelAndTitle() {
         let url = ClevertreeRoomConfig(
             apiBase: "https://intake.myproblem.app/",
-            channel: "#mp-general",
-            title: "MyProblem"
+            channel: "#ga-general",
+            title: "MyProblem Georgia"
         ).assetUrl()
 
         XCTAssertTrue(
@@ -14,9 +14,9 @@ final class ClevertreeRoomConfigTests: XCTestCase {
                 "clevertree-room://appassets.clevertree.local/clevertree-room/live.html?"
             )
         )
-        XCTAssertTrue(url.contains("channel=%23mp-general"))
+        XCTAssertTrue(url.contains("channel=%23ga-general"))
         XCTAssertTrue(url.contains("api=https://intake.myproblem.app") || url.contains("api=https%3A%2F%2Fintake.myproblem.app"))
-        XCTAssertTrue(url.contains("title=MyProblem"))
+        XCTAssertTrue(url.contains("title=MyProblem%20Georgia") || url.contains("title=MyProblem Georgia"))
         XCTAssertFalse(url.contains("seed"))
     }
 

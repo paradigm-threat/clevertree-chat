@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** Intent extras: `channel` (e.g. `#flashback`), `title`, optional `api`, optional `tv`. */
+/** Intent extras: `channel` (default `#web`), `title`, optional `api`, optional `tv`. */
 @Composable
 private fun ClevertreeApp(intent: Intent?) {
     val context = LocalContext.current
@@ -41,11 +41,11 @@ private fun ClevertreeApp(intent: Intent?) {
         remember(intent) {
             val rawCh =
                 intent?.getStringExtra("channel")?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: "#flashback"
+                    ?: ClevertreeRoomConfig.DEFAULT_CHANNEL
             val ch = if (rawCh.startsWith("#")) rawCh else "#$rawCh"
             val title =
                 intent?.getStringExtra("title")?.trim()?.takeIf { it.isNotEmpty() }
-                    ?: "Flashback Repository"
+                    ?: "Clevertree Chat"
             val api =
                 intent?.getStringExtra("api")?.trim()?.takeIf { it.isNotEmpty() }
                     ?: ClevertreeRoomConfig.DEFAULT_API_BASE
@@ -55,7 +55,7 @@ private fun ClevertreeApp(intent: Intent?) {
                 apiBase = api,
                 channel = ch,
                 title = title,
-                // Open SI rail so movie carousel is visible on TV landscape.
+                // Open SI rail so the network directory is visible on TV landscape.
                 aiOpen = true,
                 tv = tv,
             )

@@ -1,16 +1,27 @@
-# Clevertree Chat host (realtime AI server)
+# Clevertree Chat host (IRC-first room host)
 
-The always-on **realtime AI server** runs on the chat host: lightweight preview/submit (gatherer), WebSocket fan-out, and batch drain. It does **not** boot a GPU. Policy: [`intake-queue.md`](intake-queue.md).
+**Architecture:** **Ergo IRC** is the live chat backbone ([`irc-backbone.md`](irc-backbone.md)). This process is the **room host** — browser adaptation (HTTPS + WSS), SI/batch drain, and the IRC bridge (`clevertree-si`). It does **not** boot a GPU. Policy: [`intake-queue.md`](intake-queue.md). Mobile constraints: [`mobile-and-notifications.md`](mobile-and-notifications.md).
+
+### Live chat plane (Ergo)
+
+| | |
+|--|--|
+| IRC | Ergo on `pub1:6697` (TLS + CertFP); bridge via `CLEVERTREE_IRC_*` |
+| History SoT | Ergo **CHATHISTORY** |
+| Browser adapter | WSS `/api/chat/ws` (Clevertree origin) or park `/chat/ws` (chat-edge) — same Ergo |
+
+### Browser adaptation + SI (this host)
 
 | | |
 |--|--|
 | Process | `python3 scripts/chat_host.py` (default `:8790`) |
 | UI | `/chat`, `/chat/<topic>`, `/chat/w/<host>[/path]` (website rooms; empty until first comment / first batch accept) |
-| HTTP API | `/api/chat` and `/api/debate` (same dispatch) |
-| WebSocket | `/api/chat/ws?topic=…&visitor=…` |
-| Events | `hello` (+ `chat_history`), `chat.history`, `post.live` (provisional), `batch.notice`, `board.snapshot`; inbound `chat.send` / `ping` |
-| SoT | PVC comments checkout (`CLEVERTREE_COMMENTS_PATH`) — **batch sole writer** after queue cutover |
+| HTTP | `/api/chat` and `/api/debate` (same dispatch) — submit, translate, media, channel_info |
+| WebSocket | `/api/chat/ws?topic=…&visitor=…&lang=…` — fan-out of IRC + SI events |
+| Events | `hello` (+ `chat_history`), `chat.history`, `post.live` (provisional), `chat.translation`, `chat.translation_feedback`, `batch.notice`, `board.snapshot`; inbound `chat.send` / `chat.translate` / `ping` |
+| Debate SoT | PVC comments checkout (`CLEVERTREE_COMMENTS_PATH`) — **batch sole writer** after queue cutover |
 | Queue | PVC `var/clevertree-live/queue/` (ephemeral; not git; cutover pending) |
+| History SQLite | Host disk `var/clevertree-live/history.sqlite` — **cache** of message ids + translation cache (not a peer SoT to Ergo) |
 
 ## Behavior
 
@@ -56,6 +67,12 @@ The always-on **realtime AI server** runs on the chat host: lightweight preview/
 | `CLEVERTREE_ASR_SOFT_RPD` / `CLEVERTREE_ASR_SOFT_RPM` | Soft Whisper caps ahead of Groq Free (defaults `1500` / `15`) |
 | `CLEVERTREE_VISION_SOFT_RPD` / `CLEVERTREE_VISION_SOFT_RPM` | Soft vision caps (defaults `200` / `4`) ahead of qwen ITPM |
 | `CLEVERTREE_VISION_COOLDOWN_FLOOR_S` | Min pause after vision 429 (default `20`) |
+| `CLEVERTREE_TRANSLATE` | Default on — on-demand history translation (`action=translate_lines`) |
+| `CLEVERTREE_TRANSLATE_SOFT_RPD` / `CLEVERTREE_TRANSLATE_SOFT_RPM` | Soft translation caps ahead of Groq Free (defaults `600` / `12`) |
+| `CLEVERTREE_TRANSLATE_BATCH_SIZE` | Max lines per Groq JSON batch (default `8`) |
+| `CLEVERTREE_TRANSLATE_COOLDOWN_FLOOR_S` | Min pause after translation 429 (default `10`) |
+| `CLEVERTREE_HISTORY_SQLITE` | Override path for `history.sqlite` (default under live root) |
+| `GROQ_TRANSLATE_MODEL` | Optional override (defaults to `GROQ_TEXT_MODEL`) |
 | `CLEVERTREE_ASR_DRY_RUN=1` | Stub in-channel transcript without calling Groq |
 | `CLEVERTREE_PROVIDER_FAILOVER` | Default on — text SI prefers Groq, falls back to Bedrock on 429 / rate-limit (and 5xx when enabled) |
 | `CLEVERTREE_BEDROCK_FAILOVER_ON_5XX` | Default `1` — also failover text SI on Groq 5xx |
@@ -66,6 +83,18 @@ The always-on **realtime AI server** runs on the chat host: lightweight preview/
 **Channel media AI:** audio priority → Groq Whisper; video (after delay) → ffmpeg frames → Groq VL + stripped audio → Whisper; VL miss → ASR-only reply. Whisper has no Bedrock drop-in (optional AWS Transcribe). Soft/429 → `pending` + `not_before`.
 
 **Text SI:** not per-message. Manual `!investigate` / room **Investigate** button → soft quota → Groq→Bedrock (`action=drain_investigate`, `action=quota_status`). Probe: `action=provider_status`, `action=text_complete`. Replies are **chat lines only** (not auto-filed into SoT). Groq HTTP from pub1 must include `User-Agent` (stdlib clients send `clevertree-chat/1.0`) or Cloudflare returns 403/1010. With `openai/gpt-oss-20b`, use generous `max_tokens` so reasoning does not starve `content`.
+
+**Provider context inspector:** every investigate / translate / media-review call records request+response context under `var/clevertree-live/provider_traces/` (ring buffer: ~50/topic, ~200 global; image data-URIs redacted). Room menu → Advanced → **SI context** lists recent calls and can dry-run assemble via:
+
+| Action | Purpose |
+|--|--|
+| `provider_traces` | `{ topic, limit? }` — newest-first summaries for a channel |
+| `provider_trace` | `{ id }` — full record (messages in/out, recipe) |
+| `preview_context` | `{ kind: investigate\|translate, topic, focus?, target_lang? }` — dry-build messages, no provider spend |
+
+Public by default. Premium-private channels (`context-profiles/<topic>.json` → `"privacy":{"private":true}` or `CLEVERTREE_PRIVATE_TOPICS`) return empty/redacted lists; `channel_info` includes `privacy: { private: false }` today. Context knobs: [`channel-context-profiles.md`](channel-context-profiles.md).
+
+**On-demand universal translation:** the room UI language switcher (and `?lang=` / `defaultLang`) drives `action=translate_lines` for **visible** history only, working backwards from the bottom of the viewport and enqueueing older lines when the user scrolls up. Each `(message_id, target_lang)` pair is cached once in `history.sqlite` (`messages` + `message_translations`) for every visitor — never per browser and never appended back into IRC. Soft Free-tier budgets (`CLEVERTREE_TRANSLATE_SOFT_*`) sit in front of Groq’s published Free-tier caps for `openai/gpt-oss-20b` (**30 RPM / 1,000 RPD / 8K TPM / 200K TPD**, organization-wide; confirm live values in the [Groq Limits console](https://console.groq.com/settings/limits)). Batches of up to 8 lines share one Groq JSON call with channel/SI context; 429 uses Bedrock failover when configured, otherwise `pending` + `not_before`. Thumbs up/down are stored as a quality statistic (`translation_feedback`) with a soft **5 feedbacks per unique user** (`visitor:<uuid>` or salted IP). Negative votes do **not** auto-redo a translation yet.
 
 **IRC PRIVMSG soft max:** 400 characters. Full SI bodies stay in `irc_log_cache` / WS; the bridge sends a short teaser for long `SI batch:` / `SI investigate:` lines. Room UI clamps long replies with **Expand full reply** → fullscreen.
 

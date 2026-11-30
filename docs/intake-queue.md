@@ -83,7 +83,7 @@ MyProblem speak/video posts include `[[mp:media kind=… url=… channel=…]]`.
 {
   "site": "myproblem",
   "kind": "channel_asr",
-  "topic": "mp-general",
+  "topic": "ga-general",
   "media_kind": "audio",
   "url": "https://…/chat-public/…",
   "enqueued_at": "…",

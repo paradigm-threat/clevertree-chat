@@ -26,7 +26,10 @@ Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).
 | Batch decision cases | [`docs/cases/batch-decisions.md`](docs/cases/batch-decisions.md) |
 | PT backlog refile | [`scripts/refile_pt_batch.py`](scripts/refile_pt_batch.py) |
 | Browser extension (IRC+SI; all sites) | [`fronts/extension/`](fronts/extension/) → [clevertree.chat/extension](https://clevertree.chat/extension) — Networker via Options only |
-| Shared public IRC room UI | [`fronts/room/`](fronts/room/) — dock / page / sidepanel; SI panel stub; themes; context tags |
+| Shared public IRC room UI | [`fronts/room/`](fronts/room/) — dock / page / sidepanel; SI panel; themes; context tags; channel policy |
+| `#web` front-door SI panel | [`fronts/room/si/web/panel.md`](fronts/room/si/web/panel.md) — routing desk (regions + new-channel requests) |
+| Channel policy | [`fronts/room/channel-policy.json`](fronts/room/channel-policy.json) — `network_channels`, `listed:false` product repos |
+| `#web` demo seed | [`fixtures/web-demo-seed.json`](fixtures/web-demo-seed.json) + [`scripts/seed_web_channel.py`](scripts/seed_web_channel.py) |
 | Android room AAR (embeddable) | [`android/clevertree-room/`](android/clevertree-room/) → GitHub Packages `chat.clevertree:clevertree-room` — [`docs/android-room.md`](docs/android-room.md) |
 | iOS room SPM (embeddable) | [`ios/ClevertreeRoom/`](ios/ClevertreeRoom/) + host [`ios/ClevertreeApp/`](ios/ClevertreeApp/) — [`docs/ios-room.md`](docs/ios-room.md) · Mac handoff [`ios/docs/HANDOFF.md`](ios/docs/HANDOFF.md) |
 | Header chat launcher | [`fronts/room/chat-launcher.js`](fronts/room/chat-launcher.js) — corner button; prefers extension side panel |
@@ -34,7 +37,7 @@ Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).
 
 Deploy chat host: `bash infra/deploy-chat-host.sh` (SSH to Linode `pub1.relaygateway.net`; see `infra/linode/`).
 
-IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`pub1`); PT → `#pt`; public catch-all `#web`; craft collections per-collection; context tags [`docs/context-tags.md`](docs/context-tags.md).  
+IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`pub1`); **`#web` is the neutral front door** (tied to no region); network channels `#web` / `#ga-general` / `#il-general`; product rooms (`#flashback`, `#pt`, `#songwalker`, `#snesology`) appear only on their own sites via the site channel attribute; context tags [`docs/context-tags.md`](docs/context-tags.md).  
 **Planned:** external IRC peers (Georgia/Israel first, MyProblem-oriented helper bot, `!` / help-phrase triggers only) — [`docs/external-irc-peers.md`](docs/external-irc-peers.md).
 
 ## What works today
@@ -67,6 +70,9 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 - **SI curates only** — no votes, no winners, no sides; keep the map fair and organized objectively.
 - Rejected intake spam never lands in the comments SoT.
 - Public non-product tabs share `#web` with domain attribution only (no page-path tags).
+- **`#web` topics are routing only** — say hi, say what you want to find/do/need help with; a person or the SI routes you to a regional/interest channel or records a new-channel request. The SI never mints channels or picks winners.
+- **Shipped channel dropdown** = `network_channels` (`#web`, `#ga-general`, `#il-general`) + the embedding site's own channel + user custom channels (`localStorage` `clevertree.room.customChannels.v1`). Product channels with `listed: false` (Flashback, PT, SongWalker, SNESology) never appear outside their own sites.
+- Users may add a custom channel (and optional foreign chat-host URL) via the add-channel icon left of the dropdown; defaults to `api.clevertree.chat`.
 
 ## Tests
 
@@ -87,4 +93,4 @@ PR CI is **GitHub Actions only** (`.github/workflows/ci.yml`): unit, durable E2E
 - MyProblem mount notes: sibling `myproblem` → `docs/clevertree-chat.md`
 - Deeper docs: [`README.md`](README.md) · [`docs/chat-host.md`](docs/chat-host.md) · [`docs/infra.md`](docs/infra.md) · [`docs/intake-queue.md`](docs/intake-queue.md) · [`docs/url-pages-and-associations.md`](docs/url-pages-and-associations.md) · [`docs/nicks.md`](docs/nicks.md)
 
-*Last updated: 2026-11-27*
+*Last updated: 2026-11-29*

@@ -85,7 +85,89 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   flex:0 0 auto;
   width:auto;
   align-self:flex-start;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
 }
+/* Add-channel icon sits immediately left of the channel dropdown. */
+.room .channel-add{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:36px;
+  height:36px;
+  flex:0 0 auto;
+  padding:0;
+  border:1px solid var(--ct-control-border,#9eafa3);
+  border-radius:7px;
+  background:var(--white);
+  color:var(--ink);
+}
+.room .channel-add .icon{width:18px;height:18px}
+.room .channel-add.open,
+.room .channel-add:focus-visible{
+  border-color:var(--green);
+  box-shadow:0 0 0 2px #dce9de;
+}
+.room .channel-add-form{
+  position:absolute;
+  right:0;
+  top:calc(100% + 6px);
+  z-index:31;
+  width:min(300px,78vw);
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:10px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--white);
+  box-shadow:0 12px 32px #142c2340;
+}
+.room .channel-add-form[hidden]{display:none!important}
+.room .channel-add-field{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:var(--ink)}
+.room .channel-add-field input{
+  min-height:36px;
+  padding:6px 8px;
+  border:1px solid var(--ct-control-border,#9eafa3);
+  border-radius:6px;
+  background:var(--paper);
+  color:var(--ink);
+  font:13px/1.3 var(--mono);
+}
+.room .channel-add-server summary{cursor:pointer;font-size:12px;font-weight:700;color:var(--muted)}
+.room .channel-add-server[open] summary{margin-bottom:6px}
+.room .channel-add-hint{margin:4px 0 0;font-size:11px;color:var(--muted)}
+.room .channel-add-error{margin:0;font-size:12px;color:#a3261b}
+.room[data-theme="dark"] .channel-add-error{color:#ff9f94}
+.room .channel-add-error[hidden]{display:none!important}
+.room .channel-add-actions{display:flex;justify-content:flex-end;gap:8px}
+.room .channel-add-actions button{
+  min-height:34px;
+  padding:4px 12px;
+  border-radius:6px;
+  font-size:13px;
+  font-weight:800;
+  border:1px solid var(--ct-control-border,#9eafa3);
+  background:var(--paper);
+  color:var(--ink);
+}
+.room .channel-add-actions .channel-add-submit{background:var(--green);border-color:var(--green);color:var(--white)}
+.room .channel-option-row{display:flex;align-items:stretch;gap:2px}
+.room .channel-option-row .channel-option{flex:1 1 auto;min-width:0}
+.room .channel-option-remove{
+  flex:0 0 auto;
+  width:34px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  border-radius:6px;
+  color:var(--muted);
+}
+.room .channel-option-remove .icon{width:14px;height:14px}
+.room .channel-option-remove:hover,
+.room .channel-option-remove:focus-visible{background:var(--green2);color:var(--ink)}
+.room .channel-option-server{font:11px/1.3 var(--mono);color:var(--muted)}
 .room .chat-log-head .channel-switch{
   width:auto;
   min-height:36px;
@@ -242,6 +324,7 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .menu-hint{margin:8px 0 0;font-size:12px;color:var(--muted);line-height:1.35}
 .room .channel-switch-wrap,
 .room .layout-switch-wrap{position:relative;width:100%}
+.room .room-toolbar .layout-switch-wrap{width:auto;flex:0 0 auto}
 .room .channel-switch,
 .room .layout-switch{
   width:100%;
@@ -268,7 +351,7 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .channel-menu,
 .room .layout-menu{
   position:absolute;
-  left:0;right:0;
+  left:0;
   top:calc(100% + 6px);
   z-index:60;
   max-height:min(calc(var(--room-viewport-height) * 0.4),280px);
@@ -278,6 +361,16 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   border-radius:8px;
   background:var(--white);
   box-shadow:0 12px 32px #142c2340;
+  box-sizing:border-box;
+}
+/* Channel picker stays as wide as its trigger. */
+.room .channel-menu{right:0}
+/* Layout menu may grow past the trigger so labels like "SI Panel" don't wrap. */
+.room .layout-menu{
+  right:auto;
+  min-width:100%;
+  width:max-content;
+  max-width:min(16rem,calc(100vw - 1.5rem));
 }
 .room .channel-menu[hidden],
 .room .layout-menu[hidden]{display:none!important}
@@ -292,9 +385,18 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   font-weight:700;
   color:var(--ink);
 }
-.room .channel-option{display:flex;flex-direction:column;gap:2px}
-.room .channel-option code{font:12px/1.3 var(--mono);font-weight:700;color:var(--green)}
-.room .channel-option-title{font-size:12px;color:var(--muted)}
+.room .layout-option{
+  white-space:nowrap;
+}
+.room .channel-option{display:flex;flex-direction:column;gap:2px;min-width:0}
+.room .channel-option code{
+  font:12px/1.3 var(--mono);font-weight:700;color:var(--green);
+  overflow-wrap:anywhere;word-break:break-word;
+}
+.room .channel-option-title{
+  font-size:12px;color:var(--muted);
+  overflow-wrap:anywhere;word-break:break-word;white-space:normal;
+}
 .room .channel-option:hover,
 .room .layout-option:hover,
 .room .channel-option:focus-visible,
@@ -479,6 +581,8 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .head .actions{display:none}
 .room[data-theme="dark"] .menu-fab,
 .room[data-theme="dark"] .menu-drawer,
+.room[data-theme="dark"] .channel-add,
+.room[data-theme="dark"] .channel-add-form,
 .room[data-theme="dark"] .channel-switch,
 .room[data-theme="dark"] .layout-switch,
 .room[data-theme="dark"] .channel-menu,
@@ -544,10 +648,290 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .full-si-body{font-size:14px;line-height:1.5;margin-top:8px;white-space:normal}
 .room[data-theme="dark"] .copy-clamp:after{background:linear-gradient(transparent,var(--ct-canvas,#152019))}
 
+/* Shared full-width chrome: Menu | tools | title+#channel */
+.room .room-chrome{
+  flex:0 0 auto;
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  gap:8px;
+  padding:8px 10px;
+  border-bottom:1px solid var(--line);
+  min-width:0;
+  width:100%;
+  box-sizing:border-box;
+  z-index:5;
+}
+.room[data-orient="right"] .room-chrome{flex-direction:row-reverse}
+.room .room-toolbar{
+  flex:1 1 auto;
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+  overflow:visible;
+  flex-wrap:nowrap;
+}
+.room[data-orient="right"] .room-toolbar{flex-direction:row-reverse}
+.room .room-chrome .chrome-btn,
+.room .room-chrome .layout-switch,
+.room .room-chrome .lang-pill,
+.room .room-chrome .theme-toggle,
+.room .room-chrome .dock-switch{
+  flex:0 0 auto;
+  white-space:nowrap;
+  font:600 12px/1.2 var(--font,system-ui,sans-serif);
+  padding:6px 8px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:transparent;
+  color:inherit;
+  cursor:pointer;
+  min-height:2.25rem;
+}
+.room .room-chrome .chrome-toggle[aria-pressed="true"],
+.room .room-chrome .chrome-toggle.is-pressed{
+  background:color-mix(in srgb,var(--green) 18%,transparent);
+  border-color:color-mix(in srgb,var(--green) 55%,var(--line));
+}
+.room .room-chrome .chrome-toggle[aria-pressed="false"]{
+  opacity:.72;
+}
+.room .room-chrome .dock-tools{display:flex;align-items:center;gap:4px;flex:0 0 auto}
+.room .room-chrome .dock-tools[hidden]{display:none!important}
+.room .dock-switch-wrap{position:relative;flex:0 0 auto}
+.room .dock-switch{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+}
+.room .room-chrome .dock-switch.is-pressed,
+.room .room-chrome [data-role="chrome-fullscreen"].is-pressed{
+  background:color-mix(in srgb,var(--green) 18%,transparent);
+  border-color:color-mix(in srgb,var(--green) 55%,var(--line));
+}
+.room .room-chrome [data-role="chrome-fullscreen"] .icon{
+  width:14px;height:14px;display:block;
+}
+.room .dock-switch .icon{width:14px;height:14px;opacity:.75}
+.room .dock-menu{
+  position:absolute;
+  top:calc(100% + 4px);
+  inset-inline-start:0;
+  z-index:60;
+  min-width:11rem;
+  padding:6px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--white);
+  box-shadow:0 10px 28px #00000026;
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+}
+.room[data-theme="dark"] .dock-menu,
+.room[data-theme="dark"] .chrome-more-menu{
+  background:var(--paper);
+}
+.room .dock-menu[hidden]{display:none!important}
+.room .dock-option{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  width:100%;
+  text-align:start;
+  padding:8px 10px;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:inherit;
+  font:600 12px/1.3 var(--font,system-ui,sans-serif);
+  cursor:pointer;
+}
+.room .dock-option-icon{
+  display:inline-flex;
+  width:1.1rem;
+  justify-content:center;
+  opacity:.85;
+}
+.room .dock-option:hover,
+.room .dock-option:focus-visible,
+.room .dock-option.active{
+  background:color-mix(in srgb,var(--green) 12%,transparent);
+}
+.room .dock-option:disabled{
+  opacity:.45;
+  cursor:default;
+}
+.room .room-toolbar .chrome-overflowed{display:none!important}
+.room .chrome-more-wrap{position:relative;flex:0 0 auto}
+.room .chrome-more-wrap[hidden]{display:none!important}
+.room .chrome-more-menu{
+  position:absolute;
+  top:calc(100% + 4px);
+  inset-inline-start:0;
+  z-index:60;
+  min-width:11rem;
+  max-width:min(18rem,80vw);
+  padding:6px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--white);
+  box-shadow:0 10px 28px #00000026;
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+}
+.room .chrome-more-menu[hidden]{display:none!important}
+.room .chrome-more-item{
+  display:block;
+  width:100%;
+  text-align:start;
+  padding:8px 10px;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:inherit;
+  font:600 12px/1.3 var(--font,system-ui,sans-serif);
+  cursor:pointer;
+}
+.room .chrome-more-item:hover,
+.room .chrome-more-item:focus-visible{background:color-mix(in srgb,var(--green) 12%,transparent)}
+.room .chrome-more-item:disabled{opacity:.45;cursor:not-allowed}
+.room .room-chrome-title{
+  flex:0 1 auto;
+  min-width:0;
+  max-width:42%;
+  text-align:end;
+  margin-inline-start:auto;
+}
+.room[data-orient="right"] .room-chrome-title{
+  text-align:start;
+  margin-inline-start:0;
+  margin-inline-end:auto;
+}
+.room .room-chrome-title .chat-log-title{
+  margin:0;
+  font:700 1rem/1.2 var(--font-display,Georgia,serif);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.room .room-chrome-title .channel-switch-wrap{
+  display:flex;
+  justify-content:flex-end;
+  position:relative;
+  margin-top:2px;
+}
+.room[data-orient="right"] .room-chrome-title .channel-switch-wrap{justify-content:flex-start}
+.room .room-chrome-title .channel-switch{
+  border:0;
+  background:transparent;
+  color:var(--muted);
+  font:600 0.85rem/1.2 ui-monospace,Menlo,monospace;
+  padding:2px 0;
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+}
+.room .room-chrome-title .channel-tag{font:inherit;color:inherit}
+.room .room-chrome-title .channel-add[hidden]{display:none!important}
+.room .room-chrome-title .channel-menu{
+  position:absolute;
+  top:calc(100% + 4px);
+  left:auto;
+  right:0;
+  inset-inline-start:auto;
+  inset-inline-end:0;
+  z-index:60;
+  width:min(20rem, calc(100vw - 1.25rem));
+  max-width:min(20rem, 100%);
+  min-width:0;
+  max-height:min(60vh,420px);
+  overflow:auto;
+  overscroll-behavior:contain;
+}
+.room .channel-menu-actions{
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  margin-top:2px;
+}
+.room .channel-option-search,
+.room .channel-option-add{
+  font-weight:800;
+}
+.room .channel-search-modal{display:flex;flex-direction:column;gap:10px;min-width:min(22rem,100%)}
+.room .channel-search-modal h3{margin:0;font:700 1.05rem/1.25 var(--sans)}
+.room .channel-search-modal .menu-hint{margin:0}
+.room .channel-search-input{
+  width:100%;
+  box-sizing:border-box;
+  min-height:42px;
+  padding:8px 10px;
+  border:1px solid var(--line);
+  border-radius:7px;
+  background:var(--paper);
+  color:var(--ink);
+  font:600 14px/1.3 var(--sans);
+}
+.room .channel-search-results{
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  max-height:min(50vh,360px);
+  overflow:auto;
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:4px;
+}
+.room .channel-search-row{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  width:100%;
+  text-align:start;
+  padding:10px;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:inherit;
+  cursor:pointer;
+  min-width:0;
+}
+.room .channel-search-row:hover,
+.room .channel-search-row:focus-visible,
+.room .channel-search-row.active{background:var(--green2)}
+.room .channel-search-row .channel-search-meta{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.room .channel-search-row code{font:12px/1.3 var(--mono);font-weight:700;color:var(--green);overflow-wrap:anywhere}
+.room .channel-search-row .channel-option-title{overflow-wrap:anywhere;word-break:break-word;white-space:normal}
+.room .overlay.open .modal:has(.channel-search-modal){
+  width:min(440px,100%);
+  max-height:min(calc(var(--room-viewport-height) * 0.88),560px);
+  overflow:auto;
+}
+.room .visually-hidden{
+  position:absolute!important;
+  width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;
+}
+/* Layout maximize: hide the other column at rest; keep both during either slide. */
+.room[data-layout="chat"]:not(.si-animating):not(.chat-animating) .si-panel,
+.room[data-layout="si"]:not(.chat-animating):not(.si-animating) .chat-stack{display:none!important}
+.room[data-layout="si"] .si-panel{flex:1 1 auto!important}
+/* Resting SI-hidden (header toggle / layout chat). Keep visible while tweening. */
+.room[data-si="hidden"]:not(.si-animating):not(.chat-animating) .si-panel,
+.room[data-si="hidden"]:not(.si-animating):not(.chat-animating) .panel-gutter,
+.room:not(.si-animating):not(.chat-animating) .si-panel.si-collapsed,
+.room:not(.si-animating):not(.chat-animating) .si-panel[data-expanded="false"]{display:none!important}
+.room[data-chat="hidden"]:not(.chat-animating):not(.si-animating) .chat-stack{display:none!important}
+
 /*
- * Workspace under fixed header:
- *  - portrait: SI + chat-stack (log over draft) stack vertically
- *  - landscape: SI | chat-stack columns (~60/40); log + draft stack inside
+ * Workspace under shared header:
+ *  - portrait / side docks / native shells: SI + chat-stack stack vertically
+ *  - landscape / top-bottom docks / wide fullscreen: SI | chat-stack columns
  */
 .room .body{
   flex:1 1 auto;
@@ -1324,51 +1708,81 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   outline-offset:3px;
 }
 /*
- * Hide chat / Show chat. JS tweens px sizes with CSS transitions
- * (.chat-animating); these rules are the resting hidden state: SI fills
- * the body, chat-stack gone.
+ * Hide chat / Hide SI. JS tweens px sizes with CSS transitions
+ * (.chat-animating / .si-animating); these rules are the resting hidden
+ * state: the remaining column fills the body.
  */
-.room[data-chat="hidden"]:not(.chat-animating) .chat-stack,
-.room[data-chat="hidden"]:not(.chat-animating) .panel-gutter{
+.room[data-chat="hidden"]:not(.chat-animating):not(.si-animating) .chat-stack,
+.room[data-chat="hidden"]:not(.chat-animating):not(.si-animating) .panel-gutter{
   display:none!important;
 }
-.room[data-chat="hidden"]:not(.chat-animating) .si-panel,
-.room[data-chat="hidden"]:not(.chat-animating) .si-panel.si-collapsed,
-.room[data-chat="hidden"]:not(.chat-animating) .si-panel.si-expanded{
+.room[data-chat="hidden"]:not(.chat-animating):not(.si-animating) .si-panel,
+.room[data-chat="hidden"]:not(.chat-animating):not(.si-animating) .si-panel.si-collapsed,
+.room[data-chat="hidden"]:not(.chat-animating):not(.si-animating) .si-panel.si-expanded{
   flex:1 1 auto!important;
   width:100%!important;
   max-width:none!important;
   max-height:none!important;
   min-height:0;
 }
-.room[data-chat="hidden"]:not(.chat-animating) .si-panel.si-collapsed .si-strip-body,
-.room.chat-animating .si-panel.si-collapsed .si-strip-body{
+.room[data-chat="hidden"]:not(.chat-animating):not(.si-animating) .si-panel.si-collapsed .si-strip-body,
+.room.chat-animating .si-panel.si-collapsed .si-strip-body,
+.room.si-animating .si-panel.si-collapsed .si-strip-body{
   display:block;
 }
-.room[data-chat="hidden"]:not(.chat-animating) .si-panel.si-collapsed .si-tabs,
-.room.chat-animating .si-panel.si-collapsed .si-tabs{
+.room[data-chat="hidden"]:not(.chat-animating):not(.si-animating) .si-panel.si-collapsed .si-tabs,
+.room.chat-animating .si-panel.si-collapsed .si-tabs,
+.room.si-animating .si-panel.si-collapsed .si-tabs{
   display:flex;
 }
-.room[data-chat="hidden"][data-chrome="row"]:not(.chat-animating) .si-panel.si-expanded{
+.room[data-chat="hidden"][data-chrome="row"]:not(.chat-animating):not(.si-animating) .si-panel.si-expanded{
   flex:1 1 auto!important;
   width:100%!important;
 }
-/* While tweening: clip instead of reflowing the chat column. */
-.room.chat-animating .chat-stack{
+.room[data-si="hidden"]:not(.si-animating):not(.chat-animating) .chat-stack{
+  flex:1 1 auto!important;
+  width:100%!important;
+  max-width:none!important;
+  max-height:none!important;
+  min-height:0;
+}
+.room[data-si="hidden"][data-chrome="row"]:not(.si-animating):not(.chat-animating) .chat-stack{
+  flex:1 1 auto!important;
+  width:100%!important;
+}
+/* While tweening: clip instead of reflowing columns; force both panes visible. */
+.room.chat-animating .chat-stack,
+.room.si-animating .si-panel{
   overflow:hidden;
   pointer-events:none;
+}
+.room.chat-animating .chat-stack,
+.room.si-animating .si-panel{
+  display:flex!important;
 }
 .room.chat-animating[data-chrome="row"] .chat-stack > *{
   min-width:var(--ct-chat-w,0);
 }
+.room.si-animating[data-chrome="row"] .si-panel > *{
+  min-width:var(--ct-si-w-anim,0);
+}
 .room.chat-animating .si-panel,
-.room.chat-animating .panel-gutter{
+.room.chat-animating .panel-gutter,
+.room.si-animating .chat-stack,
+.room.si-animating .panel-gutter{
   overflow:hidden;
+}
+.room.chat-animating .si-panel,
+.room.si-animating .chat-stack{
+  display:flex!important;
 }
 @media(prefers-reduced-motion:reduce){
   .room.chat-animating .chat-stack,
   .room.chat-animating .si-panel,
-  .room.chat-animating .panel-gutter{
+  .room.chat-animating .panel-gutter,
+  .room.si-animating .chat-stack,
+  .room.si-animating .si-panel,
+  .room.si-animating .panel-gutter{
     transition:none!important;
   }
 }
@@ -1398,6 +1812,16 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .menu-advanced-panel{margin:12px 0 0;padding:12px 0 0;border-top:1px solid var(--line)}
 .room .menu-advanced-panel[hidden]{display:none}
 .room .menu-advanced-panel > .menu-section:last-child{margin-bottom:0}
+.room .si-context-list{list-style:none;margin:10px 0 0;padding:0;max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.room .si-context-list[hidden]{display:none}
+.room .si-context-item{display:block;width:100%;text-align:start;padding:8px 10px;border:0;border-bottom:1px solid var(--line);background:transparent;color:inherit;font:inherit;cursor:pointer}
+.room .si-context-item:last-child{border-bottom:0}
+.room .si-context-item:hover{background:color-mix(in srgb, var(--green) 12%, transparent)}
+.room .si-context-item-kind{font-weight:600;margin-inline-end:6px}
+.room .si-context-item-meta{font-size:11px;color:var(--muted)}
+.room .si-context-detail{margin-top:10px}
+.room .si-context-detail[hidden]{display:none}
+.room .si-context-pre{margin:8px 0 0;padding:10px;max-height:280px;overflow:auto;font-size:11px;line-height:1.35;white-space:pre-wrap;word-break:break-word;border:1px solid var(--line);border-radius:6px;background:color-mix(in srgb, var(--bg, #111) 92%, #888 8%)}
 .room .menu-switch-row{display:flex;align-items:center;gap:10px;margin:4px 0 0}
 .room .menu-switch{
   position:relative;flex:none;width:44px;height:26px;min-height:26px;padding:0;
@@ -1417,10 +1841,9 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 }
 
 /*
- * Full screen / maximized room. JS adds .ct-room-maximized (always, even when
- * the native Fullscreen API also succeeds) so WebViews and iOS get the same
- * layout. The room fills the viewport; the document never scrolls. Only the
- * chat .history log and the SI panes scroll inside it.
+ * In-page maximize (.ct-room-maximized). Never uses the browser Fullscreen
+ * API — that hid OS chrome and broke edge docking. The room fills the
+ * viewport; the document never scrolls. Only .history and SI panes scroll.
  */
 html.ct-room-max-lock,
 body.ct-room-max-lock{
@@ -1447,22 +1870,48 @@ body.ct-room-page .room.ct-room-maximized.ct-room-maximized{
   height:100dvh!important;
   max-height:none!important;
 }
-.room:fullscreen{
-  width:100vw;
-  height:100vh;
-  height:100dvh;
-  max-height:none;
-  min-height:0;
-  overflow:hidden;
-}
-.room:-webkit-full-screen{
-  width:100vw;
-  height:100vh;
-  min-height:0;
-  overflow:hidden;
-}
 .room.ct-room-maximized .history{
   overscroll-behavior:contain;
+}
+
+/*
+ * Embed self-dock (no launcher shell): room leaves page flow and pins to an
+ * edge. Launcher host overrides below so geometry is not doubled.
+ */
+.room.ct-room-docked{
+  position:fixed!important;
+  z-index:2147483000!important;
+  margin:0!important;
+  max-width:none!important;
+  max-height:none!important;
+  overflow:hidden!important;
+  box-shadow:0 12px 40px #00000040;
+}
+.room.ct-room-docked[data-dock="left"]{
+  top:0!important;bottom:0!important;left:0!important;right:auto!important;
+  width:min(420px,90vw)!important;height:auto!important;
+}
+.room.ct-room-docked[data-dock="right"]{
+  top:0!important;bottom:0!important;right:0!important;left:auto!important;
+  width:min(420px,90vw)!important;height:auto!important;
+}
+.room.ct-room-docked[data-dock="top"]{
+  top:0!important;left:0!important;right:0!important;bottom:auto!important;
+  width:auto!important;height:min(480px,85vh)!important;
+}
+.room.ct-room-docked[data-dock="bottom"]{
+  bottom:0!important;left:0!important;right:0!important;top:auto!important;
+  width:auto!important;height:min(480px,85vh)!important;
+}
+.ct-chat-dock .room.ct-room-maximized,
+.ct-chat-dock .room.ct-room-docked{
+  position:relative!important;
+  inset:auto!important;
+  width:100%!important;
+  height:100%!important;
+  max-width:none!important;
+  max-height:none!important;
+  box-shadow:none!important;
 }
 
 /* ---- RTL (language packs with meta.dir=rtl, e.g. Hebrew) ---- */
@@ -1527,4 +1976,95 @@ body.ct-room-page .room.ct-room-maximized.ct-room-maximized{
 .room[data-dir="rtl"] .pending-mark{
   margin-left:0;
   margin-inline-start:6px;
+}
+
+/* ---- Language pill + stacked bilingual translation + feedback ---- */
+.room .channel-switch-wrap{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+}
+.room .lang-pill{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-height:30px;
+  min-width:34px;
+  padding:3px 8px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:var(--white);
+  color:var(--ink);
+  font:700 11px/1.2 var(--mono);
+  letter-spacing:.02em;
+}
+.room .lang-pill:hover{
+  border-color:var(--green);
+}
+.room[data-theme="dark"] .lang-pill{
+  background:var(--white);
+  border-color:color-mix(in srgb,var(--green) 40%,var(--line));
+}
+.room .msg-line.is-translated{
+  display:flex;
+  flex-direction:column;
+  gap:3px;
+}
+.room .msg-line-primary{
+  color:var(--ink);
+  unicode-bidi:plaintext;
+}
+.room .msg-line-orig-row{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px 8px;
+  padding-top:2px;
+  border-top:1px dashed color-mix(in srgb,var(--line) 75%,transparent);
+}
+.room .msg-line-orig{
+  flex:1 1 12rem;
+  min-width:0;
+  font-size:12.5px;
+  line-height:1.4;
+  color:var(--muted);
+  unicode-bidi:plaintext;
+}
+.room .msg-trans-votes{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  flex:0 0 auto;
+}
+.room .msg-trans-vote{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:24px;
+  height:24px;
+  padding:0;
+  border:1px solid var(--line);
+  border-radius:5px;
+  background:var(--white);
+  color:var(--muted);
+}
+.room .msg-trans-vote:hover{
+  border-color:var(--green);
+  color:var(--ink);
+}
+.room .msg-trans-vote.is-active,
+.room .msg-trans-vote[aria-pressed="true"]{
+  border-color:var(--green);
+  background:var(--green2);
+  color:var(--ink);
+}
+.room .msg-trans-vote .trans-icon{
+  width:13px;
+  height:13px;
+  display:block;
+}
+.room .msg-trans-note{
+  font-size:11px;
+  line-height:1.3;
+  color:var(--muted);
 }

@@ -1,0 +1,33 @@
+# Clevertree Chat
+
+This is the front door. It is not tied to any region or product.
+
+## Start here
+
+Say hi in the chat and tell the room what you want to **find**, **do**, or **need help with**. A person or the SI will route you to the best channel. The SI organizes and suggests — it does not vote, pick winners, or invent channels.
+
+## Regions on the network
+
+Test demographics for MyProblem + CleverChat so far. Join a region to see its groups; collections are listed there, not here.
+
+### MyProblem Georgia (USA)
+
+Neighbors, helpers, and local businesses organizing everyday help in Georgia. Site: [myproblem.app](https://myproblem.app/)
+
+<ct-channel channel="#ga-general" label="Join MyProblem Georgia"></ct-channel>
+
+### MyProblem Israel
+
+Public help in Hebrew, with its own organizing board. Site: [myproblem.app/il](https://myproblem.app/il)
+
+<ct-channel channel="#il-general" label="Join MyProblem Israel"></ct-channel>
+
+## Recommended sites
+
+One chat suggestion, listed here only after SI curation (spam / fraud / scam check). The SI organizes the map — it does not endorse products.
+
+- **[ninite.com](https://ninite.com)** — simple multi-installer for Windows. Recommended by `Quad1d` in `#web`.
+
+## Need a channel that doesn't exist?
+
+Ask here in `#web`. Describe the place, interest, or group you want. Admins approve new channels — that process is still being written. Until then, say what you need and someone will note the request.

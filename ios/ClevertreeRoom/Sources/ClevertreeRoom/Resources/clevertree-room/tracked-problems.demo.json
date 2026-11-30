@@ -2,7 +2,7 @@
   "schema": "clevertree.tracked-problems.demo.v1",
   "notes": "Phase-1 catalog. Status seed/batch-owned. Open rows sort above solved. Savannah rows from 2026-11-28 batch assessment.",
   "by_topic": {
-    "mp-general": [
+    "ga-general": [
       {
         "id": "garage-ring-power",
         "title": "Garage lights kill outdoor / Ring power",

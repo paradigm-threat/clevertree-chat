@@ -52,7 +52,7 @@
       <p class="lead">Clevertree Chat is independent infrastructure: a shared IRC transcript and an optional SI panel in one reusable shell.</p>
 
       <h2>Host contract</h2>
-      <p>Clevertree.chat uses only <code>#web</code>. Ordinary browser sites use <code>#web</code> with domain context. Product sites supply their own authorized channel; MyProblem.app collections are the primary mount example.</p>
+      <p><code>#web</code> is the neutral front door — tied to no region. Say hi and what you want to find, do, or need help with; a person or the SI routes you to a regional channel (<code>#ga-general</code>, <code>#il-general</code>) or notes a new-channel request. Ordinary browser sites use <code>#web</code> with domain context. Product sites (Flashback, PT, SongWalker, SNESology, MyProblem) must pass their own <code>channel</code> / <code>data-channel</code>; those rooms never appear in the shipped network list.</p>
 
       <h2>Integration boundaries</h2>
       <p>The host provides channel identity, connection state, transcript, composer transport and SI batch results. SI curates only — it does not vote, pick winners, or mint topic-index entries. Networker tools belong in Options and are off by default.</p>

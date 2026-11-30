@@ -138,7 +138,7 @@ def enqueue_from_body(
             "id": job_id,
             "site": "myproblem",
             "kind": "channel_asr",
-            "topic": (topic or "").strip().lower() or "mp-general",
+            "topic": (topic or "").strip().lower() or "ga-general",
             "channel": item.get("channel") or f"#{topic}",
             "media_kind": media_kind,
             "priority": PRIORITY_VIDEO if is_video else PRIORITY_AUDIO,
@@ -657,7 +657,7 @@ def process_job(job: dict[str, Any], *, reply: ReplyFn | None = None) -> dict[st
     if not job_path:
         return {"ok": False, "reason": "no_job_path"}
     url = str(job.get("url") or "")
-    topic = str(job.get("topic") or "mp-general")
+    topic = str(job.get("topic") or "ga-general")
     kind = str(job.get("media_kind") or "audio")
     if kind == "file":
         mark_job(job_path, "skipped", reason="not_audio")
@@ -829,19 +829,21 @@ def default_channel_reply(topic: str, body: str, nick: str = "clevertree-si") ->
     from clevertree_chat.live_runtime import view_topic
 
     visitor = str(uuidlib.uuid5(uuidlib.NAMESPACE_URL, f"clevertree-si:{topic}"))
-    irc_log_cache.append_line(
+    appended = irc_log_cache.append_line(
         topic,
         body=body,
         visitor=visitor,
         source="si",
         nick=nick,
     )
+    row_id = str((appended or {}).get("id") or "")
     view = view_topic(topic, visitor)
     HUB.broadcast(
         topic,
         {
             "type": "post.live",
             "topic": topic,
+            "id": row_id,
             "comment": {
                 "id": "",
                 "author": nick,
@@ -856,6 +858,7 @@ def default_channel_reply(topic: str, body: str, nick: str = "clevertree-si") ->
             },
             "view": view,
             "chat_line": {
+                "id": row_id,
                 "ts": _utc_now(),
                 "topic": topic,
                 "visitor": visitor,

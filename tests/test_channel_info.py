@@ -8,7 +8,7 @@ import time
 import unittest
 
 from clevertree_chat import live_runtime
-from clevertree_chat.irc_bridge import _irc_wire_body
+from clevertree_chat.irc_bridge import _irc_wire_body, strip_matching_nick_prefix
 from clevertree_chat.irc_client import (
     IRC_PRIVMSG_SOFT_MAX,
     IrcClient,
@@ -62,11 +62,39 @@ class ChannelInfoTests(unittest.TestCase):
         self.assertEqual(plain["si_markdown_path"], "product.md")  # no region: product repo
         self.assertEqual(group["tip_repo"]["name"], "tips-xx")
 
-    def test_demo_allowlisted_craft_channels_are_website_channels(self) -> None:
+    def test_network_channels_are_front_door_plus_regions(self) -> None:
         policy = live_runtime._load_channel_policy()
-        site = policy["website_default_channels"]
-        for ch in ("#ga-savannah-cat-rescue", "#il-general"):
-            self.assertIn(ch, site)
+        network = policy["network_channels"]
+        self.assertEqual(network, ["#web", "#ga-general", "#il-general"])
+        # Collections and site-only products stay off the shipped network list.
+        for ch in ("#ga-savannah-cat-rescue", "#flashback", "#pt", "#songwalker", "#snesology"):
+            self.assertNotIn(ch, network)
+        self.assertFalse(policy["repos"]["flashback"].get("listed", True))
+        self.assertFalse(policy["repos"]["paradigm-threat"].get("listed", True))
+
+    def test_search_channels_includes_site_products(self) -> None:
+        rows = live_runtime.search_known_channels("pt")
+        channels = {r["channel"] for r in rows}
+        self.assertIn("#pt", channels)
+        titles = {r["channel"]: r.get("title") for r in rows}
+        self.assertTrue(titles.get("#pt"))
+        flash = live_runtime.search_known_channels("flash")
+        self.assertIn("#flashback", {r["channel"] for r in flash})
+
+    def test_ga_general_inherits_georgia_region_panel(self) -> None:
+        info = live_runtime.channel_info("#ga-general")
+        assert info is not None
+        self.assertEqual(info["repo"], "myproblem")
+        self.assertEqual(info["tip_repo"]["name"], "myproblem-tickets-georgia")
+        self.assertEqual(info["si_markdown_path"], "hooks/client/si/ga/panel.md")
+        self.assertNotIn("collection_id", info)
+
+    def test_web_front_door_si_panel(self) -> None:
+        info = live_runtime.channel_info("#web")
+        assert info is not None
+        self.assertEqual(info["repo"], "public-web")
+        self.assertEqual(info["si_markdown_path"], "fronts/room/si/web/panel.md")
+        self.assertEqual(info["site_origin"], "https://clevertree.chat")
 
     def test_region_repo_panels_exist_and_differ(self) -> None:
         import json
@@ -89,6 +117,12 @@ class ChannelInfoTests(unittest.TestCase):
         self.assertIn("si_detail", fb)
         self.assertNotIn("tip_repo", fb)
 
+    def test_pt_site_origin_skips_old_mirror(self) -> None:
+        pt = live_runtime.channel_info("#pt")
+        assert pt is not None
+        self.assertEqual(pt["site_origin"], "https://paradigmthreat.net")
+        self.assertEqual(pt["si_markdown_path"], "hooks/client/si/panel.md")
+
     def test_unknown_channel(self) -> None:
         self.assertIsNone(live_runtime.channel_info("#no-such-room-xyz"))
         code, body = live_runtime.dispatch({"action": "channel_info", "channel": "#nope-xyz"}, {})
@@ -99,13 +133,18 @@ class ChannelInfoTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(body["tip_repo"]["name"], "myproblem-tickets-israel")
 
-    def test_catalog_lists_israel(self) -> None:
+    def test_catalog_lists_network_only(self) -> None:
         chans = [row["channel"] for row in live_runtime.list_known_channels()]
-        self.assertIn("#il-general", chans)
+        self.assertEqual(chans, ["#web", "#ga-general", "#il-general"])
+        for ch in ("#flashback", "#pt", "#songwalker", "#snesology", "#ga-savannah-cat-rescue", "#mp-general"):
+            self.assertNotIn(ch, chans)
 
     def test_craft_topic_mapping(self) -> None:
         self.assertEqual(channel_for_topic("pt", "il-general"), "#il-general")
         self.assertEqual(topic_for_channel("pt", "#il-general"), "il-general")
+        # Retired #mp-general consolidates into Georgia (forward only).
+        self.assertEqual(channel_for_topic("pt", "mp-general"), "#ga-general")
+        self.assertEqual(topic_for_channel("pt", "#ga-general"), "ga-general")
 
 
 class HebrewWireTests(unittest.TestCase):
@@ -125,6 +164,28 @@ class HebrewWireTests(unittest.TestCase):
     def test_wire_body_is_byte_bounded(self) -> None:
         body = _irc_wire_body(self.HEB * 20, author="guest")
         self.assertLessEqual(len(body.encode("utf-8")), IRC_PRIVMSG_SOFT_MAX)
+
+    def test_strip_matching_nick_prefix(self) -> None:
+        self.assertEqual(
+            strip_matching_nick_prefix(
+                "<clevertree-si> SI ask: What would change this claim?",
+                "clevertree-si",
+            ),
+            "SI ask: What would change this claim?",
+        )
+        self.assertEqual(
+            strip_matching_nick_prefix("<Alice> hi there", "alice"),
+            "hi there",
+        )
+        # Different nick stays intact (quoted speech / paste of another user).
+        self.assertEqual(
+            strip_matching_nick_prefix("<bob> hi", "alice"),
+            "<bob> hi",
+        )
+        self.assertEqual(
+            strip_matching_nick_prefix("plain text", "alice"),
+            "plain text",
+        )
 
     def test_read_loop_joins_split_multibyte_chunks(self) -> None:
         a, b = socket.socketpair()

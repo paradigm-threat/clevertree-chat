@@ -39,6 +39,35 @@ def get_bridge() -> "IrcBridge | None":
     return _bridge
 
 
+def strip_matching_nick_prefix(text: str, nick: str = "") -> str:
+    """Remove a leading ``<nick> `` wire wrapper when it matches the speaker.
+
+    IRC PRIVMSG already carries the nick; Clevertree also stores nick as a
+    separate field. Keeping ``<nick>`` in the body double-prints the name in
+    the room UI.
+    """
+    body = (text or "").strip()
+    if not body.startswith("<") or "> " not in body[:48]:
+        return body
+    prefix, rest = body.split("> ", 1)
+    inner = prefix[1:].strip()
+    if not inner or not rest:
+        return body
+    label = (nick or "").strip()
+    if not label:
+        # No speaker nick — still drop a board-format wrapper when it looks like one.
+        if all(ch.isalnum() or ch in "-_[]\\`^{}|." for ch in inner):
+            return rest
+        return body
+    label_l = label.lower()
+    inner_l = inner.lower()
+    if inner_l == label_l:
+        return rest
+    if inner_l.split("_", 1)[0] == label_l.split("_", 1)[0]:
+        return rest
+    return body
+
+
 class IrcBridge:
     def __init__(self) -> None:
         # Linode Ergo hub (mesh1/mesh2 proxy the same network). Override if needed.
@@ -157,11 +186,12 @@ class IrcBridge:
                 client.connect(timeout=25.0)
                 backoff = 2.0
                 log.info("IRC connected %s:%s as %s", self.host, self.port, client.nick)
-                # PT #pt, MyProblem craft rooms, public #web, SongWalker, SNESology.
+                # PT #pt, MyProblem craft/region rooms, public #web, SongWalker, SNESology.
                 for topic in (
                     "general",
-                    "mp-general",
+                    "ga-general",
                     "ga-savannah-cat-rescue",
+                    "il-general",
                     "web",
                     "songwalker",
                     "snesology",
@@ -221,7 +251,7 @@ class IrcBridge:
 
                     irc_log_cache.append_line(
                         topic_bot,
-                        body=text,
+                        body=strip_matching_nick_prefix(text, nick),
                         visitor="",
                         source="irc",
                         nick=nick,
@@ -237,27 +267,31 @@ class IrcBridge:
         topic = topic_for_channel(self.prefix, target)
         if not topic:
             return
-        # Cache wire line + msgid for pin resolution
+        # Cache wire line + msgid for pin resolution (body without redundant <nick>).
+        body = strip_matching_nick_prefix(text, nick)
+        row_id = msgid
         try:
             from clevertree_chat import irc_log_cache
 
-            irc_log_cache.append_line(
+            appended = irc_log_cache.append_line(
                 topic,
-                body=text,
+                body=body,
                 visitor="",
                 source="irc",
                 nick=nick,
                 channel=target,
                 msgid=msgid,
             )
+            if appended and appended.get("id"):
+                row_id = str(appended["id"])
         except Exception:
             pass
         # Owner answer → fold into rules / KB (not a debate post)
-        lower = text.lower()
+        lower = body.lower()
         if lower.startswith("!answer ") or lower.startswith("si answer:"):
-            answer = text.split(" ", 1)[1].strip() if " " in text else ""
+            answer = body.split(" ", 1)[1].strip() if " " in body else ""
             if lower.startswith("si answer:"):
-                answer = text.split(":", 1)[1].strip()
+                answer = body.split(":", 1)[1].strip()
             if answer:
                 try:
                     self._fold_owner_answer(topic, answer, nick)
@@ -267,21 +301,17 @@ class IrcBridge:
         # Manual text SI — Free-tier gated; never a debate claim
         if lower == "!investigate" or lower.startswith("!investigate "):
             try:
-                self._request_investigate(topic, text, nick)
+                self._request_investigate(topic, body, nick)
             except Exception as exc:
                 log.warning("IRC investigate failed: %s", exc)
             return
         # Other !commands stay out of the debate map
-        if text.startswith("!"):
+        if body.startswith("!"):
             return
-        # Strip optional <nick> wrapper if someone pasted board format
-        body = text
-        if body.startswith("<") and "> " in body[:40]:
-            body = body.split("> ", 1)[1]
         fp = _fingerprint(topic, body)
         self._echo_ids.add(fp)
         try:
-            self._submit_from_irc(topic, body, nick)
+            self._submit_from_irc(topic, body, nick, msgid=row_id)
         except Exception as exc:
             log.warning("IRC→submit failed: %s", exc)
             self._echo_ids.discard(fp)
@@ -346,7 +376,7 @@ class IrcBridge:
             ch = self.ensure_channel(topic)
             client.privmsg(ch, f"Noted owner answer from {nick}. Folded into rules.")
 
-    def _submit_from_irc(self, topic: str, body: str, nick: str) -> None:
+    def _submit_from_irc(self, topic: str, body: str, nick: str, *, msgid: str = "") -> None:
         from clevertree_chat import live_runtime as live
 
         visitor = _visitor_for_nick(nick)
@@ -371,6 +401,7 @@ class IrcBridge:
             result if isinstance(result, dict) else {},
             source="irc",
             nick=nick,
+            msgid=msgid,
         )
         # fanout_submit already broadcasts + logs; ensure channel joined
         self.ensure_channel(topic)

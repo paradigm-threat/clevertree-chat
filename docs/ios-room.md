@@ -25,7 +25,7 @@ import ClevertreeRoom
 ClevertreeRoomView(
     config: ClevertreeRoomConfig(
         apiBase: "https://intake.myproblem.app",
-        channel: "#mp-general",
+        channel: "#ga-general",
         title: "MyProblem"
     )
 )

@@ -71,8 +71,9 @@ assert.ok(
   "swipes bind to SI/composer shells only — not scrolling history"
 );
 assert.ok(
-  /function collapseChrome\(\)\s*\{[\s\S]{0,240}user controls/.test(roomJs) &&
-    /nextSi = true/.test(roomJs),
+  /function collapseChrome\(\)\s*\{[\s\S]{0,280}user controls/.test(roomJs) &&
+    !/function collapseChrome\(\)\s*\{[\s\S]{0,280}setSiExpanded\(false\)/.test(roomJs) &&
+    !/function collapseChrome\(\)\s*\{[\s\S]{0,280}setComposerExpanded\(false\)/.test(roomJs),
   "log interaction does not close the composer or the SI panel"
 );
 assert.ok(
@@ -107,8 +108,13 @@ assert.ok(
 );
 assert.ok(
   /data-chrome="row"\] \.si-panel\.si-collapsed \.si-strip-body/.test(roomCss) &&
-    /nextSi = true/.test(roomJs),
-  "SI panel stays open at every width"
+    /si-animating/.test(roomCss) &&
+    /chat-animating/.test(roomCss) &&
+    /function setSiExpanded\s*\(/.test(roomJs) &&
+    /animateColumnToggle/.test(roomJs) &&
+    /onDone/.test(roomJs) &&
+    /commitLayoutDom/.test(roomJs),
+  "SI panel show/hide uses the same sliding column tween as chat"
 );
 assert.ok(
   /data-role="chat-stack"/.test(roomJs),
@@ -116,8 +122,7 @@ assert.ok(
 );
 assert.ok(
   /data-role="ext-open"/.test(roomJs) &&
-    /rail\.hideChat/.test(roomJs) &&
-    /rail\.showChat/.test(roomJs) &&
+    /rail\.chat/.test(roomJs) &&
     /setChatHidden/.test(roomJs) &&
     /onExtOpenBtnClick/.test(roomJs) &&
     !/probeExtPresence/.test(roomJs) &&
@@ -126,24 +131,39 @@ assert.ok(
     !/textContent = "Open Chat"/.test(roomJs) &&
     !/setExtPanelOpen/.test(roomJs) &&
     !/chrome\.runtime\.sendMessage/.test(roomJs),
-  "Hide/Show rail is the user control; the page does not detect the extension"
+  "Chat rail toggle is the user control; the page does not detect the extension"
 );
 assert.ok(
-  /data-role="ext-open"/.test(roomJs) &&
-    !/data-role="ext-open"[^>]*\bhidden\b/.test(roomJs) &&
+  /data-role="ext-open" data-mode="hide"/.test(roomJs) &&
+    !/data-role="ext-open"[^"'>\n]*\bhidden\b/.test(roomJs) &&
     /chat-animating/.test(roomJs) &&
+    /si-animating/.test(roomJs) &&
+    /animateColumnToggle/.test(roomJs) &&
     /data-chat/.test(roomJs) &&
+    /data-si/.test(roomJs) &&
     /extOpenBtn\.onclick = function \(ev\)[\s\S]{0,160}stopPropagation/.test(roomJs) &&
     /transitionend/.test(roomJs),
-  "Hide/Show chat button is always visible in the SI rail"
+  "Chat and SI panel share the sliding column tween"
+);
+assert.ok(
+  /data-role="chrome-fullscreen"/.test(roomJs) &&
+    /function enterEdgeDock\s*\(/.test(roomJs) &&
+    /function toggleChromeFullscreen\s*\(/.test(roomJs) &&
+    /function exitToNormal\s*\(/.test(roomJs) &&
+    !/<button type="button" class="dock-option"[^>]*data-dock-pos="fullscreen"/.test(
+      roomJs
+    ),
+  "Fullscreen is a separate chrome control; dock menu is edges only"
 );
 assert.ok(
   /data-chat="hidden"/.test(roomCss) &&
+    /data-si="hidden"/.test(roomCss) &&
     /\.chat-animating/.test(roomCss) &&
+    /\.si-animating/.test(roomCss) &&
     /prefers-reduced-motion/.test(roomCss) &&
     /\.si-ext-open/.test(roomCss) &&
     !/data-ext="handoff"/.test(roomCss),
-  "hide-chat CSS only; no auto-handoff full-bleed rules"
+  "hide-chat / hide-SI CSS only; no auto-handoff full-bleed rules"
 );
 
 assert.ok(

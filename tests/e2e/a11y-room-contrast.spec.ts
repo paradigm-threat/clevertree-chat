@@ -147,11 +147,11 @@ test.describe("room a11y contrast", () => {
   for (const theme of ["light", "dark"] as const) {
     test(`full screen button contrast, focus ring, keyboard (${theme})`, async ({ page }) => {
       await openRoom(page, theme);
-      const btn = page.locator('[data-role="si-fullscreen"]');
+      const btn = page.locator('[data-role="chrome-fullscreen"]');
       await expect(btn).toBeVisible();
       await expect(btn).toHaveAttribute("aria-label", "Enter full screen");
       await expect(btn).toHaveAttribute("aria-pressed", "false");
-      await expectRoomContrastOk(page, `${theme} full screen (off)`, '[data-role="si-rail-actions"]');
+      await expectRoomContrastOk(page, `${theme} full screen (off)`, '[data-role="dock-tools"]');
       // Visible focus ring when keyboard-focused.
       await btn.focus();
       await page.keyboard.press("Shift+Tab");

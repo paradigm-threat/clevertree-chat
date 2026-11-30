@@ -18,7 +18,7 @@ DEMO = ROOT / "fronts" / "room" / "tracked-problems.demo.json"
 
 class TrackedProblemsTests(unittest.TestCase):
     def test_demo_catalog_lamp_solved_opens_first(self):
-        rows = tracked_problems_for_topic("mp-general")
+        rows = tracked_problems_for_topic("ga-general")
         self.assertTrue(rows)
         self.assertEqual(rows[0]["status"], "open")
         lamp = next(r for r in rows if r["id"] == "lamp-coach-lantern")
@@ -29,14 +29,14 @@ class TrackedProblemsTests(unittest.TestCase):
             self.assertLess(statuses.index("open"), statuses.index("solved"))
 
     def test_garage_ring_open_with_tip_slug(self):
-        rows = tracked_problems_for_topic("mp-general")
+        rows = tracked_problems_for_topic("ga-general")
         garage = next(r for r in rows if r["id"] == "garage-ring-power")
         self.assertEqual(garage["status"], "open")
         self.assertEqual(garage["tip_slug"], "garage-ring-power")
 
     def test_tip_resolution_overlay_marks_solved(self):
         rows = tracked_problems_for_topic(
-            "mp-general",
+            "ga-general",
             tip_resolutions={"garage-ring-power": "solved"},
         )
         garage = next(r for r in rows if r["id"] == "garage-ring-power")
@@ -54,7 +54,7 @@ class TrackedProblemsTests(unittest.TestCase):
 
     def test_merge_idempotent_without_tips(self):
         cat = load_demo_catalog(DEMO)
-        base = cat["mp-general"]
+        base = cat["ga-general"]
         self.assertEqual(merge_tip_resolutions(base, None), base)
 
 

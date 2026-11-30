@@ -38,7 +38,7 @@ Only the Store zip's manifest is rewritten; `fronts/extension/manifest.json` is 
 | Field | Text |
 |-------|------|
 | **Name** | Clevertree Chat |
-| **Summary** (≤132) | Public help chat on any website: side panel room plus AI-organized findings. Optional Networker gather in Options. |
+| **Summary** (≤132) | Public help chat on any website: side panel room plus SI Panel. Optional Networker gather in Options. |
 | **Description** | Opens a Clevertree Chat side panel for the site you are on. Ask for help or share advice in a public room. AI organizes findings (it does not vote or pick winners). On MyProblem and similar product sites you join the product channel; elsewhere you join the shared public room with domain attribution only (never the page path). Optional Networker tools live in Options (off by default) so people who already help in neighborhood groups can gather visible posts into a private scrubbed queue — never auto-post. The website room at myproblem.app stays available without the extension. |
 | **Category** | Social & Communication |
 | **Language** | English |
@@ -51,7 +51,7 @@ Do not claim per-domain private debates or always-on Networker.
 
 | Field | Answer |
 |-------|--------|
-| **Single purpose** | Show a public help chat room (with AI-organized findings) in a browser side panel on any website. |
+| **Single purpose** | Show a public help chat room (with SI Panel) in a browser side panel on any website. |
 | **Privacy policy URL** | https://myproblem.app/privacy  (`clevertree.chat/privacy` currently returns 404 — add one there or keep using this URL) |
 | **Remote code** | **No.** All JS ships in the package. The extension fetches *data* only (Nextdoor selector JSON from `myproblem.app`, radio channel list JSON). |
 | **Data usage** | Check: **Website content** (only when the user turns on Networker and runs Gather; posts are scrubbed first) and **Personally identifiable information / user-generated content** (chat messages and the chosen nickname the user posts). Do **not** claim "authentication info" or "location". |

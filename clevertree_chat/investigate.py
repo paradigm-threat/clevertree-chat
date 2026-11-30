@@ -93,37 +93,56 @@ def _clean_si_text(text: str) -> str:
     return body
 
 
-def _build_messages(topic: str, focus: str) -> list[dict[str, str]]:
+def assemble_context(
+    topic: str, focus: str = ""
+) -> tuple[list[dict[str, str]], dict[str, Any]]:
+    """Build investigate messages + recipe (shared by live call and preview)."""
     from clevertree_chat.abuse_cues import scan_lines
+    from clevertree_chat import context_profile
 
-    lines = _context_lines(topic, limit=40)
+    profile = context_profile.resolve("investigate", topic)
+    recent_n = int(profile.get("recent_lines") or 30)
+    max_chars = int(profile.get("max_chars") or 6000)
+    fetch_limit = max(recent_n + 10, 40)
+
+    lines = _context_lines(topic, limit=fetch_limit)
     transcript_bits = [ln for ln in lines if "SI transcript (" in ln][-5:]
-    chat_bits = [ln for ln in lines if "SI transcript (" not in ln][-35:]
-    context = "\n".join(chat_bits[-30:] + transcript_bits)
-    if len(context) > 6000:
-        context = context[-6000:]
-    cue_hits = scan_lines(chat_bits[-40:], limit=8)
+    chat_bits = [ln for ln in lines if "SI transcript (" not in ln]
+    chat_bits = chat_bits[-max(recent_n, 1) :]
+    context = "\n".join(chat_bits + transcript_bits)
+    if len(context) > max_chars:
+        context = context[-max_chars:]
+
     cue_block = "(none)"
-    if cue_hits:
-        cue_block = "\n".join(
-            f"- {','.join(h['cues'])}: {h['line']}" for h in cue_hits
-        )
+    cue_count = 0
+    if profile.get("include_abuse_cues", True):
+        cue_hits = scan_lines(chat_bits[-40:], limit=8)
+        cue_count = len(cue_hits)
+        if cue_hits:
+            cue_block = "\n".join(
+                f"- {','.join(h['cues'])}: {h['line']}" for h in cue_hits
+            )
+
     focus_line = focus.strip() if focus else (
         "(organize recent channel: topics/axes, open counters, abuse/fraud risk, "
         "and one SI ask)"
     )
     pin_block = "(none)"
-    try:
-        from clevertree_chat import irc_chrome
+    pin_used = False
+    if profile.get("include_pin", True):
+        try:
+            from clevertree_chat import irc_chrome
 
-        pin = (irc_chrome.snapshot_for_hello(topic) or {}).get("pin")
-        if isinstance(pin, dict) and (pin.get("body") or "").strip():
-            pin_block = (
-                f"msgid={pin.get('msgid') or '?'} "
-                f"<{pin.get('nick') or '?'}> {str(pin.get('body') or '').strip()}"
-            )
-    except Exception:
-        pass
+            pin = (irc_chrome.snapshot_for_hello(topic) or {}).get("pin")
+            if isinstance(pin, dict) and (pin.get("body") or "").strip():
+                pin_block = (
+                    f"msgid={pin.get('msgid') or '?'} "
+                    f"<{pin.get('nick') or '?'}> {str(pin.get('body') or '').strip()}"
+                )
+                pin_used = True
+        except Exception:
+            pass
+
     system = (
         "You are Clevertree SI for a public IRC channel. Curate only — no votes, "
         "no winners, no sides. Prefer fairness and organization over persuasion.\n"
@@ -139,17 +158,54 @@ def _build_messages(topic: str, focus: str) -> list[dict[str, str]]:
         "Output ONLY the four headings and their lines — no chain-of-thought, "
         "no restating these instructions."
     )
-    user = (
-        f"Channel topic: {topic}\n"
-        f"IRC pinned message: {pin_block}\n"
-        f"Investigate focus: {focus_line}\n\n"
-        f"CPU abuse cues (hint):\n{cue_block}\n\n"
-        f"Recent channel lines (oldest→newest):\n{context or '(empty)'}\n"
-    )
-    return [
+    addendum = str(profile.get("system_addendum") or "").strip()
+    if addendum:
+        system = system + "\n" + addendum
+
+    si_excerpt = ""
+    if profile.get("include_si_panel"):
+        try:
+            from clevertree_chat.irc_client import channel_for_topic
+            from clevertree_chat.live_runtime import channel_info
+            from clevertree_chat import translate as translate_mod
+
+            ch = channel_for_topic("pt", topic)
+            info = channel_info(ch) or {}
+            si_excerpt = translate_mod._fetch_si_excerpt(info)
+        except Exception:
+            si_excerpt = ""
+
+    user_parts = [
+        f"Channel topic: {topic}",
+        f"IRC pinned message: {pin_block}",
+        f"Investigate focus: {focus_line}",
+    ]
+    if si_excerpt:
+        user_parts.append(f"SI panel excerpt: {si_excerpt[:500]}")
+    user_parts.append(f"\nCPU abuse cues (hint):\n{cue_block}")
+    user_parts.append(f"\nRecent channel lines (oldest→newest):\n{context or '(empty)'}")
+    user = "\n".join(user_parts) + "\n"
+
+    recipe = {
+        "profile_id": profile.get("_profile_id"),
+        "recent_n": len(chat_bits),
+        "max_chars": max_chars,
+        "pin": pin_used,
+        "abuse_cues": cue_count,
+        "si_excerpt_chars": len(si_excerpt),
+        "focus": bool((focus or "").strip()),
+        "include_si_panel": bool(profile.get("include_si_panel")),
+    }
+    messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
     ]
+    return messages, recipe
+
+
+def _build_messages(topic: str, focus: str) -> list[dict[str, str]]:
+    messages, _recipe = assemble_context(topic, focus)
+    return messages
 
 
 def enqueue(
@@ -161,7 +217,7 @@ def enqueue(
     source: str = "irc",
 ) -> dict[str, Any]:
     job_id = str(uuidlib.uuid4())
-    t = (topic or "").strip().lower() or "mp-general"
+    t = (topic or "").strip().lower() or "ga-general"
     job = {
         "id": job_id,
         "kind": "investigate",
@@ -255,18 +311,47 @@ def process_job(job: dict[str, Any], *, reply: ReplyFn | None = None) -> dict[st
     job_path = job.get("_job_path")
     if not job_path:
         return {"ok": False, "reason": "no_job_path"}
-    topic = str(job.get("topic") or "mp-general")
+    topic = str(job.get("topic") or "ga-general")
     focus = str(job.get("focus") or "")
     mark_job(job_path, "leased")
     try:
-        from clevertree_chat.providers import ProviderError, complete_text
+        import time as _time
 
-        messages = _build_messages(topic, focus)
-        result = complete_text(
-            messages,
-            temperature=0.2,
-            max_tokens=900,
-            response_json=False,
+        from clevertree_chat.providers import ProviderError, complete_text
+        from clevertree_chat import provider_trace
+
+        messages, recipe = assemble_context(topic, focus)
+        t0 = _time.monotonic()
+        try:
+            result = complete_text(
+                messages,
+                temperature=0.2,
+                max_tokens=900,
+                response_json=False,
+            )
+        except ProviderError as exc:
+            provider_trace.record(
+                kind="investigate",
+                topic=topic,
+                messages=messages,
+                recipe=recipe,
+                provider=exc.provider or "",
+                error=str(exc),
+                latency_ms=round((_time.monotonic() - t0) * 1000, 1),
+                meta={"job_id": job.get("id"), "focus": focus},
+            )
+            raise
+        provider_trace.record(
+            kind="investigate",
+            topic=topic,
+            messages=messages,
+            recipe=recipe,
+            provider=result.provider,
+            model=result.model,
+            failover=bool(result.failover),
+            response_text=result.text or "",
+            latency_ms=round((_time.monotonic() - t0) * 1000, 1),
+            meta={"job_id": job.get("id"), "focus": focus},
         )
         text = _clean_si_text((result.text or "").strip())
         if not text:

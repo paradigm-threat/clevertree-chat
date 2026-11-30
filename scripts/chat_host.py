@@ -517,6 +517,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
                 self.headers.get("Cookie") or "",
                 headers={
                     "Idempotency-Key": self.headers.get("Idempotency-Key") or "",
+                    "X-Client-Ip": self._client_ip(),
                 },
             )
             if isinstance(body, dict) and "view" in body:
@@ -588,6 +589,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
         query = {k: v[-1] for k, v in parse_qs(parsed.query).items()}
         topic = (query.get("topic") or "").strip()
         visitor = (query.get("visitor") or "").strip()
+        ws_lang = (query.get("lang") or "").strip()
         if not topic:
             self.send_error(400, "topic required")
             return
@@ -607,7 +609,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
             from clevertree_chat import irc_log_cache
 
             view = live.view_topic(topic, visitor)
-            history = irc_log_cache.recent(topic)
+            history = irc_log_cache.recent(topic, target_lang=ws_lang)
             media_reviews = {}
             try:
                 from clevertree_chat import channel_media_review
@@ -686,6 +688,41 @@ class ChatHandler(SimpleHTTPRequestHandler):
                         mtype = msg.get("type")
                         if mtype == "ping":
                             send_raw(json.dumps({"type": "pong"}))
+                        elif mtype == "chat.translate":
+                            try:
+                                from clevertree_chat import translate
+
+                                tr_res = translate.request_translations(
+                                    topic,
+                                    message_ids=list(msg.get("message_ids") or []),
+                                    target_lang=str(msg.get("target_lang") or msg.get("lang") or ""),
+                                    client_ip=self._client_ip(),
+                                )
+                                if tr_res.get("ok"):
+                                    if tr_res.get("cached"):
+                                        send_raw(
+                                            json.dumps(
+                                                {
+                                                    "type": "chat.translation",
+                                                    "topic": topic,
+                                                    "target_lang": tr_res["target_lang"],
+                                                    "translations": tr_res["cached"],
+                                                }
+                                            )
+                                        )
+                                    if tr_res.get("same_lang"):
+                                        send_raw(
+                                            json.dumps(
+                                                {
+                                                    "type": "chat.translation_same",
+                                                    "topic": topic,
+                                                    "target_lang": tr_res["target_lang"],
+                                                    "message_ids": tr_res["same_lang"],
+                                                }
+                                            )
+                                        )
+                            except Exception:
+                                pass
                         elif mtype in {"chat.send", "chat.post", "privmsg"}:
                             body = str(
                                 msg.get("body") or msg.get("text") or ""

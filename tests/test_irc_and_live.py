@@ -80,14 +80,14 @@ class LiveDispatchTests(unittest.TestCase):
             self.assertEqual(code, 400)
             self.assertIn("scripted", body["error"])
 
-    def test_list_channels_includes_web(self):
+    def test_list_channels_is_network_only(self):
         code, body = live.dispatch({"action": "channels"}, {})
         self.assertEqual(code, 200)
         channels = body.get("channels") or []
-        names = {str(row.get("channel") or "") for row in channels}
-        self.assertIn("#web", names)
-        self.assertIn("#pt", names)
-        self.assertIn("#mp-general", names)
+        names = [str(row.get("channel") or "") for row in channels]
+        self.assertEqual(names, ["#web", "#ga-general", "#il-general"])
+        for ch in ("#pt", "#flashback", "#mp-general", "#songwalker"):
+            self.assertNotIn(ch, names)
 
     def test_identify_and_resolve_guided_false(self):
         code, ident = live.dispatch({"action": "identify"}, {})

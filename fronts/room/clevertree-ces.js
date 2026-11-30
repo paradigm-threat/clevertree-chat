@@ -2,8 +2,8 @@
  * Thin Custom Element wrappers over fronts/room mount APIs.
  * One implementation underneath — CleverScript / hosts can use tags.
  *
- *   <clevertree-room channel="#pt" topic-id="0"></clevertree-room>
- *   <clevertree-chat-dock channel="#pt" api-base="https://api.clevertree.chat"></clevertree-chat-dock>
+ *   <clevertree-room channel="#web" topic-id="0"></clevertree-room>
+ *   <clevertree-chat-dock channel="#web" api-base="https://api.clevertree.chat"></clevertree-chat-dock>
  *
  * SI rail title/subtitle come from IRC TOPIC + pin METADATA via the shared
  * CleverTreeRoom mount (hello / topic.update / pin.update). The optional
@@ -85,6 +85,7 @@
       mirrors: [
         wsHost + "/api/chat/ws?topic=" + encodeURIComponent(topic),
         "wss://api.clevertree.chat/api/chat/ws?topic=" + encodeURIComponent(topic),
+        "wss://pub1.relaygateway.net/chat/ws?topic=" + encodeURIComponent(topic),
       ],
       showNetworker: false,
       showGather: false,
@@ -169,9 +170,9 @@
 
   ClevertreeChatDockEl.prototype._buildOpts = function () {
     return {
-      channel: attr(this, "channel", "#pt"),
+      channel: attr(this, "channel", "#web"),
       /* Seed only; live SI title comes from IRC TOPIC after mount. */
-      title: attr(this, "title", "Paradigm Threat"),
+      title: attr(this, "title", "Clevertree Chat"),
       topicId: numAttr(this, "topic-id", 0),
       apiBase: attr(this, "api-base", "https://api.clevertree.chat"),
       siteOrigin: attr(this, "site-origin", location.origin),

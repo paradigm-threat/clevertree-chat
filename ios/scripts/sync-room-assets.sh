@@ -53,6 +53,11 @@ if [[ -d "$SRC/i18n" ]]; then
   cp -a "$SRC/i18n/." "$DEST/i18n/"
 fi
 
+if [[ -d "$SRC/si" ]]; then
+  mkdir -p "$DEST/si"
+  cp -a "$SRC/si/." "$DEST/si/"
+fi
+
 COUNT="$(find "$DEST" -type f | wc -l | tr -d ' ')"
 echo "Synced fronts/room → $DEST ($COUNT files)"
 find "$DEST" -type f | sort | sed 's|^|  |'

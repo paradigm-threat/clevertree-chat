@@ -33,6 +33,7 @@
         "www.paradigmthreat.net",
         "old.paradigmthreat.net"
       ],
+      "site_origin": "https://paradigmthreat.net",
       "default_channel": "#pt",
       "channels": [
         "#pt"

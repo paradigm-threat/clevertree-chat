@@ -27,6 +27,11 @@ done
 cp -a "$SRC/themes/." "$DST/themes/"
 mkdir -p "$DST/i18n"
 cp -a "$SRC/i18n/." "$DST/i18n/"
+# #web front-door SI panel (+ future per-channel panels under si/)
+if [[ -d "$SRC/si" ]]; then
+  mkdir -p "$DST/si"
+  cp -a "$SRC/si/." "$DST/si/"
+fi
 echo "Synced $SRC → $DST"
 
 CAPTURE="${ROOT}/../myproblem/extensions/capture"

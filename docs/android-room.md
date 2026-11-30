@@ -2,6 +2,8 @@
 
 Embeddable **IRC + SI** chat room for host apps (Clevertree Chat APK and third-party embeds). Same rich UI as the web room ([`fronts/room`](../fronts/room/)): attach/record, video/audio playback, protective covers, SI panel.
 
+Android loads `live.html` with `shell=android` so the room stays in **vertical stack** and hides in-page dock/maximize controls (the WebView is the shell).
+
 Standalone app: [`android-app.md`](./android-app.md) (`:clevertree-app`).
 
 ## Artifact
@@ -60,7 +62,7 @@ if (clevertreeAndroid.resolve("settings.gradle.kts").exists()) {
 ClevertreeRoom(
     config = ClevertreeRoomConfig(
         apiBase = "https://intake.myproblem.app",
-        channel = "#mp-general",
+        channel = "#ga-general",
         title = "MyProblem",
     ),
     modifier = Modifier.fillMaxSize(),

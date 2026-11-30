@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-"""Generate fronts/room/channel-policy.json product_hosts + website_default_channels
+"""Generate fronts/room/channel-policy.json product_hosts + network_channels
 from relay-master catalog (irc-channels.json + repos/*/chat).
+
+network_channels = catalog channels flagged ``network: true`` plus any repo
+``network_entry_channels`` in the policy (e.g. MyProblem region entry rooms).
+Product channels (Flashback, PT, SongWalker, SNESology, ...) are never shipped
+in the network list; they stay in product_hosts for routing and appear in the
+room dropdown only on their own sites (site channel attribute).
 
 Does not delete hand-authored repo extras (myproblem channel map, starters).
 Merges catalog defaults into an existing policy file.
@@ -14,6 +20,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CATALOG = Path("/home/ari/dev/relay/relay-master")
 POLICY = ROOT / "fronts" / "room" / "channel-policy.json"
+
+
+def _hash(ch: str) -> str:
+    ch = str(ch or "").strip()
+    return ch if ch.startswith("#") else "#" + ch
 
 
 def main() -> int:
@@ -33,59 +44,43 @@ def main() -> int:
         "product_hosts": {},
     }
 
-    website_defaults: list[str] = []
     product_hosts = dict(policy.get("product_hosts") or {})
-
     for repo_file in sorted(repos_dir.glob("*.json")):
         rec = json.loads(repo_file.read_text(encoding="utf-8"))
         chat = rec.get("chat") or {}
         default = chat.get("default_channel")
         if not default:
             continue
-        if not str(default).startswith("#"):
-            default = "#" + default
-        website_defaults.append(default)
+        default = _hash(default)
         for host in rec.get("domains") or []:
             product_hosts[host.lower()] = {
                 "repo": rec.get("repo"),
                 "channel": default,
             }
 
-    # Ensure product channels from irc inventory that map to repos
+    network: list[str] = ["#web"]
     for name, meta in channels.items():
-        if (meta or {}).get("kind") != "product":
-            continue
-        if name not in website_defaults and (meta or {}).get("repo"):
-            website_defaults.append(name)
-
-    # Channels declared in the policy's own repo channel maps (e.g. myproblem
-    # ga-/il- craft channels) stay listed even when the catalog doesn't know them.
+        if (meta or {}).get("network"):
+            network.append(_hash(name))
     for repo in (policy.get("repos") or {}).values():
-        cmap = (repo or {}).get("channels")
-        allow = set((repo or {}).get("demo_allowlist") or [])
-        if not isinstance(cmap, dict):
-            continue
-        for key, meta in cmap.items():
-            if key not in allow:
-                continue
-            irc_name = str((meta or {}).get("irc_channel") or f"#{key}")
-            if not irc_name.startswith("#"):
-                irc_name = "#" + irc_name
-            website_defaults.append(irc_name)
+        for ch in (repo or {}).get("network_entry_channels") or []:
+            network.append(_hash(ch))
 
-    # Stable unique order
     seen = set()
     ordered = []
-    for ch in website_defaults:
+    for ch in network:
         if ch not in seen:
             seen.add(ch)
             ordered.append(ch)
 
+    policy.pop("website_default_channels", None)
     policy["product_hosts"] = product_hosts
-    policy["website_default_channels"] = ordered
-    marker = "product_hosts/website_default_channels refreshed from relay-master catalog."
+    policy["network_channels"] = ordered
+    marker = "product_hosts/network_channels refreshed from relay-master catalog."
     notes = str(policy.get("notes") or "")
-    # Collapse earlier appended copies so reruns don't grow the note.
+    notes = notes.replace(
+        " | product_hosts/website_default_channels refreshed from relay-master catalog.", ""
+    )
     while (" | " + marker + " | " + marker) in notes:
         notes = notes.replace(" | " + marker + " | " + marker, " | " + marker)
     if marker not in notes:
@@ -94,7 +89,7 @@ def main() -> int:
     policy["catalog_source"] = str(irc_path)
 
     POLICY.write_text(json.dumps(policy, indent=2) + "\n", encoding="utf-8")
-    print(f"wrote {POLICY} ({len(ordered)} website defaults, {len(product_hosts)} hosts)")
+    print(f"wrote {POLICY} ({len(ordered)} network channels, {len(product_hosts)} hosts)")
     return 0
 
 

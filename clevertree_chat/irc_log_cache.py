@@ -90,6 +90,7 @@ def _hydrate_ring_from_disk(topic: str) -> None:
     current = topic_dir / "current.jsonl"
     if current.is_file():
         paths.append(current)
+    hydrated_rows: list[dict[str, Any]] = []
     for path in paths:
         try:
             for line in path.read_text(encoding="utf-8").splitlines():
@@ -113,33 +114,135 @@ def _hydrate_ring_from_disk(topic: str) -> None:
                         epoch = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
                     except Exception:
                         pass
-                row = {**row, "_epoch": epoch}
+                row = {**row, "topic": t, "_epoch": epoch, "_hydrated": True}
                 ring.append(row)
+                hydrated_rows.append(row)
         except Exception:
             continue
     _prune_ring(ring)
+    if hydrated_rows:
+        try:
+            from clevertree_chat import history_db
+
+            history_db.upsert_messages_bulk(list(ring))
+        except Exception:
+            pass
+
+
+def _content_key(row: dict[str, Any]) -> str:
+    """Stable identity for one logical log line (ignores distinct IRC msgids)."""
+    nick = str(row.get("nick") or "").strip().lower()
+    ts = str(row.get("ts") or "").strip()
+    body = str(row.get("body") or row.get("text") or "").strip()
+    return f"{nick}\0{ts}\0{body}"
+
+
+def _msgid_key(row: dict[str, Any]) -> str:
+    return str(row.get("msgid") or row.get("id") or "").strip()
+
+
+def dedupe_log_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep one row per msgid and per nick+ts+body (first wins, oldest-first order)."""
+    out: list[dict[str, Any]] = []
+    seen_mid: set[str] = set()
+    seen_content: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        body = str(row.get("body") or row.get("text") or "").strip()
+        if not body:
+            continue
+        mid = _msgid_key(row)
+        ck = _content_key(row)
+        if mid and mid in seen_mid:
+            continue
+        if ck in seen_content:
+            continue
+        if mid:
+            seen_mid.add(mid)
+        seen_content.add(ck)
+        out.append(row)
+    return out
+
+
+def _find_ring_duplicate(
+    ring: deque[dict[str, Any]], *, msgid: str = "", content_key: str = ""
+) -> dict[str, Any] | None:
+    """Newest-first scan for an existing line with the same msgid or content."""
+    mid = (msgid or "").strip()
+    ck = (content_key or "").strip()
+    if not mid and not ck:
+        return None
+    for row in reversed(ring):
+        if mid and _msgid_key(row) == mid:
+            return row
+        if ck and _content_key(row) == ck:
+            return row
+    return None
 
 
 def _prune_ring(ring: deque[dict[str, Any]]) -> None:
+    """Drop oldest lines past the size/age caps, then content-dedupe.
+
+    Seeded demo lines (``source=seed``) skip the age cutoff so the #web
+    front-door conversation survives process restarts; they still count
+    toward ``RING_MAX_LINES``.
+    """
     cutoff = time.time() - RING_MAX_AGE_S
-    while ring and (
-        len(ring) > RING_MAX_LINES or float(ring[0].get("_epoch") or 0) < cutoff
-    ):
+    kept: deque[dict[str, Any]] = deque()
+    for row in ring:
+        if str(row.get("source") or "").strip().lower() == "seed":
+            kept.append(row)
+            continue
+        if float(row.get("_epoch") or 0) >= cutoff:
+            kept.append(row)
+    deduped = dedupe_log_rows(list(kept))
+    ring.clear()
+    ring.extend(deduped)
+    while len(ring) > RING_MAX_LINES:
         ring.popleft()
 
 
-def recent(topic: str, *, limit: int | None = None) -> list[dict[str, Any]]:
+def recent(
+    topic: str,
+    *,
+    limit: int | None = None,
+    target_lang: str = "",
+) -> list[dict[str, Any]]:
     """Recent cached lines for WS replay (newest last). Strips internal _epoch."""
+    t = _safe_topic(topic)
     with _lock:
-        _hydrate_ring_from_disk(topic)
-        ring = list(_ring(topic))
-        _prune_ring(_ring(topic))
-        ring = list(_ring(topic))
+        _hydrate_ring_from_disk(t)
+        _prune_ring(_ring(t))
+        ring = list(_ring(t))
     cap = limit if limit is not None else RING_MAX_LINES
     out = []
+    missing_db: list[dict[str, Any]] = []
     for row in ring[-cap:]:
+        if not row.get("id"):
+            missing_db.append(row)
         clean = {k: v for k, v in row.items() if not str(k).startswith("_")}
         out.append(clean)
+    out = dedupe_log_rows(out)
+    if missing_db:
+        try:
+            from clevertree_chat import history_db
+
+            history_db.upsert_messages_bulk(missing_db)
+            out = dedupe_log_rows(
+                [
+                    {k: v for k, v in row.items() if not str(k).startswith("_")}
+                    for row in ring[-cap:]
+                ]
+            )
+        except Exception:
+            pass
+    try:
+        from clevertree_chat import history_db
+
+        out = history_db.attach_translations(out, target_lang=target_lang)
+    except Exception:
+        pass
     return out
 
 
@@ -163,32 +266,71 @@ def append_line(
     nick: str = "",
     channel: str = "",
     msgid: str = "",
+    ts: str = "",
+    rotate: bool = True,
 ) -> dict[str, Any] | None:
-    """Append one chat line to ring + current JSONL segment. Returns the row."""
+    """Append one chat line to ring + current JSONL segment. Returns the row.
+
+    ``ts`` (UTC ISO8601) sets a backdated timestamp for seed scripts.
+    ``rotate=False`` (and ``source=seed``) skips segment enqueue so demo
+    lines never become claim/transcript jobs.
+    """
     text = (body or "").strip()
     if not text:
         return None
     t = _safe_topic(topic)
     prefix = (os.environ.get("CLEVERTREE_IRC_PREFIX") or "pt").strip() or "pt"
     ch = channel or channel_for_topic(prefix, t)
+    src = (source or "web").strip() or "web"
+    epoch = time.time()
+    ts_out = (ts or "").strip() or _utc_now()
+    if ts:
+        try:
+            epoch = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+        except Exception:
+            epoch = time.time()
+            ts_out = _utc_now()
     row: dict[str, Any] = {
-        "ts": _utc_now(),
+        "ts": ts_out,
         "topic": t,
         "channel": ch,
         "visitor": (visitor or "").strip(),
         "nick": (nick or "").strip(),
         "body": text,
-        "source": (source or "web").strip() or "web",
-        "_epoch": time.time(),
+        "source": src,
+        "_epoch": epoch,
     }
     mid = (msgid or "").strip()
     if mid:
         row["msgid"] = mid
-    line = json.dumps({k: v for k, v in row.items() if k != "_epoch"}, separators=(",", ":"))
-    raw = (line + "\n").encode("utf-8")
+    ck = _content_key(row)
 
     with _lock:
+        _hydrate_ring_from_disk(t)
         ring = _ring(t)
+        existing = _find_ring_duplicate(ring, msgid=mid, content_key=ck)
+        if existing is not None:
+            return {
+                k: v for k, v in existing.items() if not str(k).startswith("_")
+            }
+
+        try:
+            from clevertree_chat import history_db
+
+            history_db.upsert_message(row)
+        except Exception:
+            if not row.get("id"):
+                row["id"] = mid or (
+                    f"msg-{int(row['_epoch'] * 1000)}-{uuidlib.uuid4().hex[:8]}"
+                )
+        line = json.dumps(
+            {k: v for k, v in row.items() if not str(k).startswith("_")},
+            separators=(",", ":"),
+        )
+        raw = (line + "\n").encode("utf-8")
+        # Seeded demo lines stay in current.jsonl; never rotate into the claim queue.
+        allow_rotate = rotate and src.lower() != "seed"
+
         ring.append(row)
         _prune_ring(ring)
 
@@ -204,13 +346,17 @@ def append_line(
             fh.write(line + "\n")
         _segment_bytes[t] = int(_segment_bytes.get(t) or 0) + len(raw)
 
-        should_rotate = _segment_bytes[t] >= SEGMENT_MAX_BYTES or (
-            time.time() - float(_segment_started.get(t) or time.time()) >= SEGMENT_MAX_AGE_S
+        should_rotate = allow_rotate and (
+            _segment_bytes[t] >= SEGMENT_MAX_BYTES
+            or (
+                time.time() - float(_segment_started.get(t) or time.time())
+                >= SEGMENT_MAX_AGE_S
+            )
         )
         if should_rotate:
             _rotate_locked(t)
 
-    return {k: v for k, v in row.items() if k != "_epoch"}
+    return {k: v for k, v in row.items() if not str(k).startswith("_")}
 
 
 def _rotate_locked(topic: str) -> Path | None:

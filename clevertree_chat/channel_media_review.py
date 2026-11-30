@@ -337,7 +337,12 @@ def _vision_groq(
     *,
     media_kind: str,
     public_url: str = "",
+    topic: str = "",
 ) -> dict[str, Any]:
+    import time as _time
+
+    from clevertree_chat import context_profile, provider_trace
+
     api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
     if not api_key:
         raise RuntimeError("missing_GROQ_API_KEY")
@@ -375,26 +380,36 @@ def _vision_groq(
             mime = "image/avif"
         image_url = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
 
+    profile = context_profile.resolve("media_review", topic)
     prompt = (
         "You moderate a public IRC debate room. Decide if this "
         f"{media_kind} is appropriate to show uncovered to a general audience "
         "(no illegal content, no graphic sexual content, no extreme gore). "
         'Reply ONLY with JSON: {"status":"clear"|"reject","reason":"short"}.'
     )
+    addendum = str(profile.get("system_addendum") or "").strip()
+    if addendum:
+        prompt = prompt + "\n" + addendum
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": image_url}},
+            ],
+        }
+    ]
+    recipe = {
+        "profile_id": profile.get("_profile_id"),
+        "media_kind": media_kind,
+        "image": "cdn" if not image_url.startswith("data:") else "data-uri",
+    }
     body = {
         "model": model,
         "temperature": 0,
         "max_completion_tokens": 200,
         "response_format": {"type": "json_object"},
-        "messages": [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": prompt},
-                    {"type": "image_url", "image_url": {"url": image_url}},
-                ],
-            }
-        ],
+        "messages": messages,
     }
     req = urllib.request.Request(
         "https://api.groq.com/openai/v1/chat/completions",
@@ -406,12 +421,46 @@ def _vision_groq(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+    t0 = _time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        provider_trace.record(
+            kind="media_review",
+            topic=topic or "web",
+            messages=messages,
+            recipe=recipe,
+            provider="groq",
+            model=model,
+            error=str(exc),
+            latency_ms=round((_time.monotonic() - t0) * 1000, 1),
+        )
+        raise
     choices = payload.get("choices") or []
     if not choices:
+        provider_trace.record(
+            kind="media_review",
+            topic=topic or "web",
+            messages=messages,
+            recipe=recipe,
+            provider="groq",
+            model=model,
+            error="groq_empty_choices",
+            latency_ms=round((_time.monotonic() - t0) * 1000, 1),
+        )
         raise RuntimeError("groq_empty_choices")
     content = ((choices[0].get("message") or {}).get("content") or "").strip()
+    provider_trace.record(
+        kind="media_review",
+        topic=topic or "web",
+        messages=messages,
+        recipe=recipe,
+        provider="groq",
+        model=model,
+        response_text=content,
+        latency_ms=round((_time.monotonic() - t0) * 1000, 1),
+    )
     try:
         parsed = json.loads(content)
     except Exception:
@@ -582,7 +631,7 @@ def process_job(
                 )[1]
             )
             tmp.write_bytes(header)
-            result = _vision_groq(tmp, media_kind=kind, public_url=url)
+            result = _vision_groq(tmp, media_kind=kind, public_url=url, topic=topic)
         else:
             suffix = _suffix_for_url(url)
             tmp = Path(
@@ -602,7 +651,7 @@ def process_job(
                     }
                 vision_path = poster
             pub = url if kind == "image" and vision_path == tmp else ""
-            result = _vision_groq(vision_path, media_kind=kind, public_url=pub)
+            result = _vision_groq(vision_path, media_kind=kind, public_url=pub, topic=topic)
 
         if result.get("metered"):
             try:

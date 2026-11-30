@@ -1,0 +1,142 @@
+{
+  "channel": "#web",
+  "topic": "web",
+  "notes": "Front-door demo conversation. source=seed lines skip claim/transcript drains and the 48h ring age cutoff. Offsets are minutes before 'now' when the seed script runs.",
+  "lines": [
+    {
+      "offset_min": 95,
+      "nick": "WaffleIronMan",
+      "body": "hi — anybody around? I'm near Savannah and need help finding a local group that deals with stray cats."
+    },
+    {
+      "offset_min": 94,
+      "nick": "clevertree-si",
+      "body": "Hi WaffleIronMan. For Georgia local help, join #ga-general — MyProblem Georgia. Collections (like Savannah Cat Rescue) show up once you're in that region."
+    },
+    {
+      "offset_min": 93,
+      "nick": "WaffleIronMan",
+      "body": "perfect, switching over. thanks!"
+    },
+    {
+      "offset_min": 80,
+      "nick": "SockPuppetSue",
+      "body": "שלום? יש מישהו שמדבר עברית? אני בתל אביב"
+    },
+    {
+      "offset_min": 79,
+      "nick": "AriValNick",
+      "body": "היי SockPuppetSue — לחדר הישראלי: #il-general (MyProblem Israel). אפשר גם באנגלית שם אם נוח."
+    },
+    {
+      "offset_min": 78,
+      "nick": "SockPuppetSue",
+      "body": "תודה! הולכת לשם"
+    },
+    {
+      "offset_min": 65,
+      "nick": "CaptainNoodle",
+      "body": "hey — looking for a movie / fan-edit channel. is there one on this network?"
+    },
+    {
+      "offset_min": 64,
+      "nick": "clevertree-si",
+      "body": "No movie channel ships in the network list yet. Product rooms like Flashback live on their own sites. I can note a request for a general movie channel — describe what you want and an admin will review."
+    },
+    {
+      "offset_min": 63,
+      "nick": "CaptainNoodle",
+      "body": "yeah please note it: a public #movies room for finding cuts / where to watch, not tied to one site."
+    },
+    {
+      "offset_min": 62,
+      "nick": "AriValNick",
+      "body": "logged — new-channel request: #movies (find cuts / where to watch). admins approve; process still being written."
+    },
+    {
+      "offset_min": 50,
+      "nick": "PixelPigeon",
+      "body": "hi? is this the right place? I just installed the extension"
+    },
+    {
+      "offset_min": 49,
+      "nick": "clevertree-si",
+      "body": "Welcome PixelPigeon. #web is the front door — say what you want to find, do, or need help with, and a person or the SI will route you. Regions so far: #ga-general (Georgia) and #il-general (Israel)."
+    },
+    {
+      "offset_min": 48,
+      "nick": "PixelPigeon",
+      "body": "oh cool. I'm just browsing for now — thanks!"
+    },
+    {
+      "offset_min": 35,
+      "nick": "MoonPieMarauder",
+      "body": "anyone know if there's an Ohio regional channel? like neighbors helping neighbors"
+    },
+    {
+      "offset_min": 34,
+      "nick": "AriValNick",
+      "body": "not yet — only Georgia (#ga-general) and Israel (#il-general) are up. Want me to note an Ohio request?"
+    },
+    {
+      "offset_min": 33,
+      "nick": "MoonPieMarauder",
+      "body": "yes please — #oh-general or whatever naming you use for US states"
+    },
+    {
+      "offset_min": 32,
+      "nick": "clevertree-si",
+      "body": "Noted: new-channel request for an Ohio regional room (MyProblem-style). Admins approve; I'll keep the map fair and won't invent a channel until then."
+    },
+    {
+      "offset_min": 20,
+      "nick": "Quad1d",
+      "body": "quick q — can I add a custom channel myself in the UI?"
+    },
+    {
+      "offset_min": 19,
+      "nick": "AriValNick",
+      "body": "yep — plus icon left of the channel dropdown. saves to your browser. if the server isn't one of ours, paste its https URL; otherwise it uses api.clevertree.chat"
+    },
+    {
+      "offset_min": 18,
+      "nick": "Quad1d",
+      "body": "nice, found it"
+    },
+    {
+      "offset_min": 8,
+      "nick": "WaffleIronMan",
+      "body": "back from #ga-general — they pointed me at the cat rescue collection. this lobby idea works"
+    },
+    {
+      "offset_min": 7,
+      "nick": "clevertree-si",
+      "body": "Glad it helped. Collections stay inside their region so #web stays a routing desk, not a dump of every group."
+    },
+    {
+      "offset_min": 6,
+      "nick": "Quad1d",
+      "body": "unrelated tip — if anyone needs a painless way to install a bunch of apps on a fresh Windows box, ninite.com is great. one click, no junk toolbars."
+    },
+    {
+      "offset_min": 5,
+      "nick": "clevertree-si",
+      "body": "Thanks Quad1d. I'll run a quick safety pass (spam / fraud / scam) and, if it clears, list ninite.com under Recommended sites in the SI panel — with your nick as the recommender. Organizing only; not an endorsement."
+    },
+    {
+      "offset_min": 3,
+      "nick": "CaptainNoodle",
+      "body": "still waiting on that #movies request — no rush, just saying hi again"
+    },
+    {
+      "offset_min": 2,
+      "nick": "AriValNick",
+      "body": "still on the list. hang out here or check Flashback Repository's own site if you need movies today."
+    },
+    {
+      "offset_min": 1,
+      "nick": "AriValNick",
+      "body": "ninite cleared — check Recommended sites in the SI panel (Browse). One link, recommender + short blurb."
+    }
+  ]
+}

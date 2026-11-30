@@ -68,10 +68,42 @@
         if (tv) {
           document.documentElement.setAttribute("data-tv", "1");
         }
-        var aiOpen = q.get("ai") === "1" || !!siOpenId || channel.toLowerCase() === "#flashback";
+        var aiOpen = q.get("ai") === "1" || !!siOpenId;
+        /* Repos may ask for the SI panel open by default (channel-policy ai_open_default). */
+        function policyAiOpen() {
+          if (aiOpen || q.get("ai") === "0") return Promise.resolve(aiOpen);
+          return fetch("channel-policy.json", { cache: "no-store" })
+            .then(function (r) {
+              return r.ok ? r.json() : {};
+            })
+            .then(function (policy) {
+              var repos = (policy && policy.repos) || {};
+              var ch = channel.toLowerCase();
+              return Object.keys(repos).some(function (k) {
+                var repo = repos[k] || {};
+                if (!repo.ai_open_default) return false;
+                var list = [repo.default_channel].concat(Array.isArray(repo.channels) ? repo.channels : []);
+                return list.some(function (c) {
+                  return String(c || "").toLowerCase() === ch;
+                });
+              });
+            })
+            .catch(function () {
+              return false;
+            });
+        }
         function mountRoom() {
+          var shell = (q.get("shell") || "").trim().toLowerCase();
+          var mode =
+            q.get("surface") === "side"
+              ? "sidepanel"
+              : shell === "android" || shell === "ios"
+                ? "embed"
+                : "embed";
           CleverTreeRoom.mount(document.getElementById("root"), {
-            mode: q.get("surface") === "side" ? "sidepanel" : "embed",
+            mode: mode,
+            shell: shell || (q.get("surface") === "side" ? "extension" : ""),
+            nodock: shell === "android" || shell === "ios" || q.get("surface") === "side",
             channel: channel,
             title: title,
             collectionId: collection,
@@ -91,13 +123,14 @@
             seedMessages: [],
           });
         }
-        if (window.ClevertreeI18n && ClevertreeI18n.ensure) {
-          ClevertreeI18n.ensure({ lang: lang, defaultLang: defaultLang, dir: dir })
-            .then(mountRoom)
-            .catch(mountRoom);
-        } else {
+        var langReady =
+          window.ClevertreeI18n && ClevertreeI18n.ensure
+            ? ClevertreeI18n.ensure({ lang: lang, defaultLang: defaultLang, dir: dir }).catch(function () {})
+            : Promise.resolve();
+        Promise.all([langReady, policyAiOpen()]).then(function (res) {
+          aiOpen = !!res[1];
           mountRoom();
-        }
+        });
       })();
     </script>
   </body>

@@ -11,8 +11,8 @@ class ClevertreeRoomConfigTest {
         val url =
             ClevertreeRoomConfig(
                 apiBase = "https://intake.myproblem.app/",
-                channel = "#mp-general",
-                title = "MyProblem",
+                channel = "#ga-general",
+                title = "MyProblem Georgia",
             ).assetUrl()
 
         assertTrue(
@@ -20,9 +20,9 @@ class ClevertreeRoomConfigTest {
                 "https://appassets.androidplatform.net/assets/clevertree-room/live.html?",
             ),
         )
-        assertTrue(url.contains("channel=%23mp-general"))
+        assertTrue(url.contains("channel=%23ga-general"))
         assertTrue(url.contains("api=https%3A%2F%2Fintake.myproblem.app"))
-        assertTrue(url.contains("title=MyProblem"))
+        assertTrue(url.contains("title=MyProblem%20Georgia"))
         assertFalse(url.contains("seed"))
     }
 
@@ -48,6 +48,7 @@ class ClevertreeRoomConfigTest {
         assertTrue(url.contains("theme=dark"))
         assertTrue(url.contains("ai=1"))
         assertTrue(url.contains("surface=side"))
+        assertTrue(url.contains("shell=android"))
         assertTrue(url.contains("tv=1"))
         assertTrue(url.contains("lang=he"))
         assertTrue(url.contains("dir=rtl"))

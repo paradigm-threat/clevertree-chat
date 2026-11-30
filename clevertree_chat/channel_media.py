@@ -1,7 +1,7 @@
 """Parse MyProblem public-room media markers for ASR / VL enqueue.
 
 Markers look like:
-  [[mp:media kind=audio url=https://…/inbox/chat/…/….webm channel=#mp-general]]
+  [[mp:media kind=audio url=https://…/inbox/chat/…/….webm channel=#ga-general]]
   [[mp:inbox id=… kind=chat url=https://…/inbox/…]]
 
 Also accepts bare Bunny `inbox/` / legacy `chat-public/` URLs when no marker is present.

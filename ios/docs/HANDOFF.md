@@ -96,7 +96,7 @@ Mac checklist:
 
 - [ ] Confirm usage strings match App Store tone
 - [ ] If debugging against `http://localhost`, add a **temporary** ATS exception — do not ship it
-- [ ] Background modes: **none** required for v0.1 (no push / audio background yet)
+- [ ] Background modes: **none** required for v0.1 (no push / audio background yet) — see [`docs/mobile-and-notifications.md`](../mobile-and-notifications.md) (IRC while connected only; no background IRC polling)
 - [ ] Privacy Nutrition Labels when you create the App Store Connect record
 - [ ] Verify WKWebView media grant path prompts the system dialog once
 

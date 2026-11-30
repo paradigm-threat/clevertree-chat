@@ -83,6 +83,10 @@ def accept_irc_log_job(
     index_dirty = False
 
     for row in _iter_jsonl(payload):
+        # Seeded demo conversation stays in the live ring only — never SoT.
+        if str(row.get("source") or "").strip().lower() == "seed":
+            skipped += 1
+            continue
         visitor = str(row.get("visitor") or "").strip()
         body = str(row.get("body") or "").strip()
         if not body:

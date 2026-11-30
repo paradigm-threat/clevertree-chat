@@ -175,6 +175,7 @@ def _announce_questions_irc(asks: list[dict[str, str]]) -> None:
         return
     try:
         from clevertree_chat import irc_bridge
+        from clevertree_chat.irc_client import channel_for_topic, normalize_channel
     except Exception:
         return
     if not irc_bridge.enabled():
@@ -182,11 +183,19 @@ def _announce_questions_irc(asks: list[dict[str, str]]) -> None:
     bridge = irc_bridge.get_bridge()
     if bridge is None:
         return
+    prefix = getattr(bridge, "prefix", None) or "pt"
     for row in asks[:5]:
         topic = row.get("topic") or "general"
         q = row.get("question") or ""
         if not q:
             continue
+        # Consolidated #pt already has a large human corpus — never flood it with
+        # batch SI-ask loops (looks like demo noise on the newest history page).
+        try:
+            if normalize_channel(channel_for_topic(prefix, topic)) == "#pt":
+                continue
+        except Exception:
+            pass
         try:
             bridge.announce_submit(
                 topic,

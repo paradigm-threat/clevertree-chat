@@ -437,6 +437,8 @@
       var title = route.title;
       var mountOpts = {
         mode: "sidepanel",
+        shell: "extension",
+        nodock: true,
         channel: channel,
         title: title,
         context: ctx,

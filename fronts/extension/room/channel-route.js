@@ -104,8 +104,8 @@
         };
       }
       return {
-        channel: "#mp-general",
-        title: "MyProblem general",
+        channel: "#ga-general",
+        title: "MyProblem Georgia",
         topicId: null,
         domain: "",
         repo: "myproblem",

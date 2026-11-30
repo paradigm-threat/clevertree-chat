@@ -1,16 +1,22 @@
 # IRC backbone (Ergo ↔ Cleverchat)
 
-Realtime updates flow through **Linode Ergo IRC** (`pub1.relaygateway.net`; `mesh1` / `mesh2` proxy the same network). The Cleverchat host runs a thin bridge that mirrors IRC into the debate board (IRC room + SI panel) and fans events to WebSocket clients. Permanent SoT filing (when enabled) is batch / AI consolidation — channel logs are temporary.
+Realtime updates flow through **Ergo IRC** on the chat primary (`pub1.relaygateway.net`). Cleverchat runs a thin **IRC bridge** that mirrors Ergo into the debate board (IRC room + SI panel). Browsers use **HTTPS/WSS adapters** only — those sockets are **not** a second chat network; they fan out the same Ergo traffic.
 
-**Verified 2026-11-26:** `flashback-ergo` + `flashback-chat-edge` + irc-agent active on **pub1**; mesh1/mesh2 edge-only (`flashback-irc-proxy@6667` + agent); park `/chat/api/health` OK on Flashback + PT. Public mesh is IRC-only; private queues are premium.
+**Durable live history SoT:** Ergo **CHATHISTORY** (`ergo_history.db`). chat-edge SQLite / Clevertree `history.sqlite` / JSONL are **read caches / backfill**, not peer authorities. Permanent debate SoT filing (when enabled) is batch / AI consolidation into git — channel wire logs may be ephemeral after consolidation.
+
+**Verified topology:** `flashback-ergo` + `flashback-chat-edge` + irc-agent on **pub1**; **mesh1/mesh2** are `--edge-only` (Caddy `/chat/*` → pub1). Fleet bots and Relay mesh clients use **direct TLS `:6697` + CertFP** (no socat / SSH tunnels). Park `/chat/api/health` OK on Flashback + PT.
 
 | | |
 |--|--|
-| Primary | `pub1.relaygateway.net` (TLS `:6697` when exposed; mesh `:6667` proxy) |
-| Mirrors | `mesh1.relaygateway.net`, `mesh2.relaygateway.net` — clients auto-failover |
+| Primary | `pub1.relaygateway.net` — Ergo TLS **`:6697`** (CertFP); plaintext `:6667` is **loopback-only** for chat-edge/bots |
+| Mirrors | `mesh1.relaygateway.net`, `mesh2.relaygateway.net` — proxy `/chat/*`; clients auto-failover on WSS |
 | Bridge nick | `clevertree-si` (`CLEVERTREE_IRC_NICK`) |
 | Bot denylist | `CLEVERTREE_IRC_BOT_NICKS` (default includes `clevertree-si`, `clevertree-ai`, …) — never act on these nicks |
 | Enable | `CLEVERTREE_IRC_ENABLE=1` |
+
+**Browser fan-out (one plane):** park sites prefer **same-origin `/chat/ws`** (chat-edge → Ergo). Clevertree host `wss://api.clevertree.chat/api/chat/ws` is the Clevertree-origin path / failover — same Ergo underneath. Do not treat the two WSS URLs as independent chat networks.
+
+**Mobile / push:** see [`mobile-and-notifications.md`](mobile-and-notifications.md).
 
 ## Debate board (IRC + SI)
 
@@ -22,12 +28,15 @@ One **Clevertree Chat** browser extension works on **all websites**. Default pan
 
 See [`fronts/room/channel-policy.json`](../fronts/room/channel-policy.json) and [`context-tags.md`](context-tags.md).
 
+- **`#web` front door:** neutral lobby for clevertree.chat, the Clevertree Chat app, QuizGate, and every non-product site (extension default). Tied to **no region**. Topics are routing only — say hi and what you want to find/do/need help with; a person or the SI suggests `#ga-general` / `#il-general` / a product site, or notes a new-channel request for admins. Domain attribution `[[d:example.com]]` — not page path. SI panel: [`fronts/room/si/web/panel.md`](../fronts/room/si/web/panel.md).
+- **Network channels** (`channel-policy.json` `network_channels`): `#web`, `#ga-general` (MyProblem Georgia), `#il-general` (MyProblem Israel). These ship in every room dropdown.
+- **Site-only products** (`listed: false`): `#flashback`, `#pt`, `#songwalker`, `#snesology`. They appear in the picker only when the embedding site passes its channel (`channel` / `data-channel` / `siteChannels`). Hosts still resolve via `product_hosts` / `channel-route.js`.
 - **Paradigm Threat:** **one** channel `#pt` (`CLEVERTREE_IRC_CONSOLIDATE_PT=1`). Topics via trailing `[[t:N]]` from human `chat/topics.json` (`0` = general).
-- **Public web catch-all:** `#web` for every non-product site (extension default). Domain attribution `[[d:example.com]]` — not page path.
 - **SongWalker:** `#songwalker` (`songwalker.net`).
 - **SNESology:** `#snesology` (`snesology.org`).
-- **MyProblem public demo:** `#mp-general`; allowlist also `#ga-savannah-cat-rescue` (`/c/…`) and `#il-general` (Hebrew page [myproblem.app/il](https://myproblem.app/il)). See `channel-policy.json` `myproblem.demo_allowlist`.
+- **MyProblem public demo:** `#ga-general`; region entries `#ga-general` / `#il-general`; collection `#ga-savannah-cat-rescue` (`/c/…`). See `channel-policy.json` `myproblem.demo_allowlist` / `network_entry_channels`.
 - **Regional repos:** channel `region` → `myproblem.tip_repos` (`ga` → `myproblem-tickets-georgia`, `il` → `myproblem-tickets-israel`). Clients ask the host `action=channel_info` for the channel's repo, SI panel paths, and tip repo; the bundled policy is only an offline fallback.
+- **Custom channels:** add-channel icon left of the dropdown; persisted in `localStorage` `clevertree.room.customChannels.v1` (per site origin). Optional foreign server URL (https/wss Clevertree-compatible **room host**); empty / our hosts → Relay Ergo via the default room host.
 - **SI panel cascade (later wins):** defaults → product repo → **region repo** (`tip_repos[region].si_markdown_path`, with a short description and its `collections` list) → **collection/channel** (`channels[x].si_markdown_path`). A regional channel with no panel of its own (e.g. `#il-general`) shows its region repo panel; a collection channel (e.g. `#ga-savannah-cat-rescue`) shows its own. `live_runtime.channel_info` and the room's `siRepoForChannel` implement the same order.
 - **Hebrew / UTF-8:** Ergo runs `enforce-utf8: true`; message text may be Hebrew. Channel names stay ASCII (`casemapping: ascii`). The bridge caps outbound PRIVMSG/TOPIC at 400 **bytes** (not characters) and decodes inbound per complete line, so multi-byte text is never split.
 - **MyProblem collections:** typically one channel per collection (`CRAFT_CHANNELS`).
@@ -41,7 +50,7 @@ IRC identity lives on the **chat log head** (not the SI rail). SI chrome is menu
 |--|--|--|
 | **Log title** | Channel `TOPIC` | Seeded once from `channel-policy.json` when TOPIC is empty; then Ergo owns it |
 | **Log subtitle / pin** | `METADATA` key `clevertree/pin-msgid` → PRIVMSG `msgid` + history | Body resolved from the wire cache / CHATHISTORY |
-| **Channel switch** | Dropdown on log head (right) | Silent; drafts persist per channel in `localStorage` |
+| **Channel switch** | Add-channel icon + dropdown on log head (right) | Silent; drafts persist per channel; custom channels in `clevertree.room.customChannels.v1` |
 | Empty SI panel | Show pinned PRIVMSG until SoT sections exist | Also passed into SI batch context |
 
 WS fans `topic.update` / `pin.update` (and the same fields on `hello`). Shared mount: [`fronts/room/clevertree-room.js`](../fronts/room/clevertree-room.js). Both CEs — `<clevertree-room>` and `<clevertree-chat-dock>` in [`clevertree-ces.js`](../fronts/room/clevertree-ces.js) — defer to that mount after hello.
@@ -55,8 +64,8 @@ WS fans `topic.update` / `pin.update` (and the same fields on `hello`). Shared m
 - **Outbound soft limit:** `IRC_PRIVMSG_SOFT_MAX = 400` characters (`irc_client.privmsg`). Long `SI batch:` / `SI investigate:` posts keep **full text** in the room log/WS and send a short IRC teaser (“Full steps in the room.”).
 - Owner answers: `!answer …` / `si answer:` → `owner-answers.md` / `rules.md`.
 - **Ephemeral channel logs:** wire cache may vanish after consolidation into the tip/collection repo.
-- Extensions and embeds use **HTTPS/WSS** to chat-edge / api host, not raw IRC TCP from the browser.
-- **Shared room UI:** [`fronts/room/`](../fronts/room/) — one component for dock, lobby, and extension side panel.
+- Extensions and embeds use **HTTPS/WSS adapters** to chat-edge / room host, not raw IRC TCP from the browser. The adapter is transport only; **Ergo remains SoT**.
+- **Shared room UI:** [`fronts/room/`](../fronts/room/) — one component for dock, lobby, and extension side panel. Intelligent docking (shared header, edge resize, SI/chat toggles, non-dockable shells) — [`portable-site-chrome.md`](portable-site-chrome.md).
 
 ## Environment
 

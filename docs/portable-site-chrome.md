@@ -10,6 +10,16 @@ Canonical: [`fronts/room/`](../fronts/room/)
 
 Load from `https://clevertree.chat/fronts/room/…`.
 
+### Intelligent docking + shared header
+
+- **Launcher shell** is position-only (no outer title bar). Dock controls live in the room’s shared header.
+- **Edge docks** (`left`/`right`/`top`/`bottom`) must leave the rest of the page **scrollable and clickable**. Scroll-lock (`overflow:hidden` on `html`/`body`) applies **only** for `fullscreen`.
+- **Viewport allowlist:** portrait mobile → top/bottom/fullscreen; short/landscape → left/right/fullscreen; tall desktop → all edges.
+- **Chrome axis:** side docks + extension/Android → vertical stack; top/bottom docks → horizontal row; fullscreen follows width MQ.
+- **Shared header:** Menu · Layout/Theme/Lang/Hide chat/Hide SI/Dock · title + single `#channel` picker (no duplicate hash).
+- **Non-dockable shells:** `mode=sidepanel` / `shell=android` / `nodock` → stack, hide dock/maximize/close.
+- **Border resize** on the free inner edge of side/top/bottom docks (persisted per edge).
+
 ## Bottom overlay (one version)
 
 Canonical: [`fronts/site-chrome/`](../fronts/site-chrome/)
