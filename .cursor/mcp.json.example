@@ -1,15 +1,18 @@
 {
   "mcpServers": {
     "clevertree-curation": {
-      "command": "python3",
-      "args": ["scripts/mcp_curation_server.py"],
+      "command": "/usr/bin/python3",
+      "args": [
+        "/home/ari/dev/clevertree-chat/scripts/mcp_curation_server.py"
+      ],
       "cwd": "/home/ari/dev/clevertree-chat",
       "env": {
         "CLEVERTREE_COMMENTS_PATH": "/home/ari/dev/clevertree-chat-comments",
         "CLEVERTREE_LIVE_ROOT": "/home/ari/dev/clevertree-chat/var/clevertree-live",
         "CLEVERTREE_MCP_WRITE_TOKEN": "replace-me",
         "CLEVERTREE_MCP_AUTO_AUTH": "1",
-        "RELAY_OPS_URL": "http://127.0.0.1:7780"
+        "RELAY_OPS_URL": "http://127.0.0.1:7780",
+        "PYTHONUNBUFFERED": "1"
       }
     }
   }

@@ -1269,6 +1269,16 @@ def start_drain_worker(interval_s: float = 2.0) -> None:
                 except Exception:
                     pass
 
+                # Alert journal digest — runs even when CLEVERTREE_LIVE_AI=0
+                try:
+                    from clevertree_chat import alerts_journal
+
+                    # Interval enforced inside digest_tick via alerts.md rules
+                    if ticks % 5 == 0:  # ~10s poll; digest_interval_s gates append
+                        alerts_journal.digest_tick()
+                except Exception:
+                    pass
+
                 live_ai = live_ai_enabled()
                 if live_ai and auto_drain_claims_enabled():
                     dirty = _dirty_topics(service)
@@ -1528,6 +1538,7 @@ def list_known_channels() -> list[dict]:
         "#songwalker": "SongWalker",
         "#snesology": "SNESology",
         "#staff": "Staff",
+        "#alerts": "Alerts",
     }
     by_ch: dict[str, dict] = {}
 
@@ -1637,6 +1648,7 @@ def search_known_channels(q: str = "") -> list[dict]:
         "#songwalker": "SongWalker",
         "#snesology": "SNESology",
         "#staff": "Staff",
+        "#alerts": "Alerts",
     }
     rows = {r["channel"]: dict(r) for r in list_known_channels() if r.get("channel")}
     policy_path = ROOT / "fronts" / "room" / "channel-policy.json"

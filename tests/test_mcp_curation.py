@@ -61,12 +61,13 @@ class AclTests(unittest.TestCase):
 
 class CheckUpdatesTests(unittest.TestCase):
     def test_check_updates_shape(self):
-        out = mcp_curation.call_tool("check_updates", {"limit": 10})
+        out = mcp_curation.call_tool("check_updates", {"cursor": "0", "limit": 10})
         self.assertTrue(out.get("ok"))
         self.assertIn("cursor", out)
         self.assertIn("alerts", out)
         self.assertIn("needs_attention", out)
         self.assertIn("next_poll_hint_s", out)
+        self.assertIn("alerts_channel", out)
 
 
 class DecideContextTests(unittest.TestCase):

@@ -503,6 +503,7 @@ RETIRED_TOPIC_ALIASES: dict[str, str] = {
 
 PUBLIC_WEB_CHANNEL = "#web"
 STAFF_CHANNEL = "#staff"
+ALERTS_CHANNEL = "#alerts"
 
 
 def _pt_consolidated() -> bool:
@@ -534,6 +535,8 @@ def channel_for_topic(prefix: str, topic: str) -> str:
         return PUBLIC_WEB_CHANNEL
     if t == "staff":
         return STAFF_CHANNEL
+    if t == "alerts":
+        return ALERTS_CHANNEL
     if p == "pt" and _pt_consolidated():
         return f"#{p}"
     if not t or t in {"lobby", "home"}:
@@ -558,6 +561,8 @@ def topic_for_channel(prefix: str, channel: str) -> str | None:
         return "web"
     if ch == "staff":
         return "staff"
+    if ch == "alerts":
+        return "alerts"
     if ch == p:
         return "general"
     if p == "pt" and _pt_consolidated():

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Clevertree curation/fleet MCP — stdio JSON-RPC for Cursor (and compatible clients).
 
-Public read tools need no auth. Writes require CLEVERTREE_MCP_WRITE_TOKEN (Bearer)
-or subject listed in staff/mcp-acl.json / var/…/mcp-acl.json.
+Supports Content-Length framing (LSP-style) and newline-delimited JSON-RPC.
+Public read tools need no auth. Writes: CLEVERTREE_MCP_WRITE_TOKEN / ACL.
 
 Env:
   CLEVERTREE_COMMENTS_PATH — comments SoT checkout
   CLEVERTREE_LIVE_ROOT — host live var
   CLEVERTREE_MCP_WRITE_TOKEN — bearer for writes
+  CLEVERTREE_MCP_AUTO_AUTH — 1 for local Cursor stdio only
   RELAY_OPS_URL — default http://127.0.0.1:7780
 """
 
@@ -23,21 +24,53 @@ if str(ROOT) not in sys.path:
 
 from clevertree_chat import mcp_curation  # noqa: E402
 
+# Detected after first inbound message: "content-length" | "ndjson"
+_MODE: str | None = None
+
+
+def _log(msg: str) -> None:
+    sys.stderr.write(f"clevertree-mcp: {msg}\n")
+    sys.stderr.flush()
+
 
 def _read_message() -> dict | None:
-    """Read one LSP-style Content-Length framed JSON-RPC message from stdin."""
+    """Read one JSON-RPC message (Content-Length or NDJSON)."""
+    global _MODE
+    line = sys.stdin.buffer.readline()
+    if not line:
+        return None
+    stripped = line.lstrip()
+    # NDJSON: first non-empty line is JSON object
+    if stripped.startswith(b"{") or stripped.startswith(b"["):
+        _MODE = "ndjson"
+        try:
+            return json.loads(line.decode("utf-8"))
+        except json.JSONDecodeError as exc:
+            _log(f"ndjson parse error: {exc}")
+            return None
+
+    # Content-Length framing
+    _MODE = "content-length"
     headers: dict[str, str] = {}
     while True:
-        line = sys.stdin.buffer.readline()
-        if not line:
-            return None
         if line in (b"\r\n", b"\n"):
             break
         try:
             key, val = line.decode("utf-8").split(":", 1)
             headers[key.strip().lower()] = val.strip()
         except ValueError:
-            continue
+            pass
+        line = sys.stdin.buffer.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        if line.lstrip().startswith(b"{"):
+            # Mixed: body arrived without blank line
+            try:
+                return json.loads(line.decode("utf-8"))
+            except json.JSONDecodeError:
+                return None
     length = int(headers.get("content-length") or "0")
     if length <= 0:
         return None
@@ -47,8 +80,11 @@ def _read_message() -> dict | None:
 
 def _write_message(msg: dict) -> None:
     data = json.dumps(msg, ensure_ascii=False).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii"))
-    sys.stdout.buffer.write(data)
+    if _MODE == "ndjson":
+        sys.stdout.buffer.write(data + b"\n")
+    else:
+        sys.stdout.buffer.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii"))
+        sys.stdout.buffer.write(data)
     sys.stdout.buffer.flush()
 
 
@@ -58,16 +94,21 @@ def _handle(msg: dict) -> dict | None:
     params = msg.get("params") or {}
 
     if method == "initialize":
+        client_proto = ""
+        if isinstance(params, dict):
+            client_proto = str(params.get("protocolVersion") or "")
+        # Echo client version when known; else stable default
+        proto = client_proto or "2024-11-05"
         return {
             "jsonrpc": "2.0",
             "id": mid,
             "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "clevertree-curation", "version": "0.1.0"},
+                "protocolVersion": proto,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": "clevertree-curation", "version": "0.1.1"},
             },
         }
-    if method == "notifications/initialized":
+    if method in {"notifications/initialized", "initialized"}:
         return None
     if method == "tools/list":
         return {
@@ -80,7 +121,6 @@ def _handle(msg: dict) -> dict | None:
         arguments = params.get("arguments") or {}
         if not isinstance(arguments, dict):
             arguments = {}
-        # Optional meta auth from _meta or arguments
         auth = None
         meta = params.get("_meta") or {}
         if isinstance(meta, dict):
@@ -90,17 +130,18 @@ def _handle(msg: dict) -> dict | None:
         result = mcp_curation.call_tool(
             name, arguments, authorization=auth, subject=subject
         )
+        is_err = bool(result.get("error")) and not result.get("ok", True)
         return {
             "jsonrpc": "2.0",
             "id": mid,
             "result": {
                 "content": [
-                    {"type": "text", "text": json.dumps(result, indent=2, ensure_ascii=False)}
+                    {
+                        "type": "text",
+                        "text": json.dumps(result, indent=2, ensure_ascii=False),
+                    }
                 ],
-                "isError": not bool(result.get("ok", True))
-                and "error" in result
-                and result.get("error")
-                not in ("", None),
+                "isError": is_err,
             },
         }
     if method == "ping":
@@ -115,11 +156,29 @@ def _handle(msg: dict) -> dict | None:
 
 
 def main() -> None:
+    _log(f"stdio ready root={ROOT}")
     while True:
-        msg = _read_message()
+        try:
+            msg = _read_message()
+        except Exception as exc:
+            _log(f"read failed: {exc}")
+            break
         if msg is None:
             break
-        resp = _handle(msg)
+        try:
+            resp = _handle(msg)
+        except Exception as exc:
+            _log(f"handle failed: {exc}")
+            mid = msg.get("id") if isinstance(msg, dict) else None
+            if mid is not None:
+                _write_message(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": mid,
+                        "error": {"code": -32603, "message": str(exc)[:300]},
+                    }
+                )
+            continue
         if resp is not None:
             _write_message(resp)
 

@@ -16,9 +16,9 @@ description: >-
 
 ## Poll then decide
 
-1. Periodically call **`check_updates`** (pass prior `cursor`). If `needs_attention`, inspect `alerts`.
-2. For each tip that needs work, call `get_decide_context` (`collection` only if inside a collection). Use `read_repo_file` as needed.
-3. Do **not** push; `propose_sot` when authenticated; admin `decide_approval` commits on the host.
+1. Periodically call **`check_updates(agent_id, cursor)`** — first run `cursor=0` (full retained journal). If `needs_attention`, inspect `alerts` + handling status (including `historic_hour` / catch-up). See [`docs/alerts.md`](../../../docs/alerts.md); digests also appear in IRC `#alerts` (live ~1m; historic/gap hourly).
+2. For each tip that needs work (or `needs_review`), call `get_decide_context` / `get_alert`. Use `read_repo_file` as needed. Re-assess prior handling; do not assume “handled” means done forever.
+3. Do **not** push; `propose_sot` when authenticated; admin `decide_approval` commits on the host. Optional `set_agent_cursor` persists position.
 
 ## Auth
 

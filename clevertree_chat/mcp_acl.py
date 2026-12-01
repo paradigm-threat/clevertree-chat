@@ -19,6 +19,8 @@ PUBLIC_READ_TOOLS = frozenset(
         "list_curation_tasks",
         "list_fleet_tasks",
         "check_updates",
+        "get_alert",
+        "set_agent_cursor",  # public watermark only — no secrets
         "get_decide_context",
         "read_repo_file",
         "get_rules",

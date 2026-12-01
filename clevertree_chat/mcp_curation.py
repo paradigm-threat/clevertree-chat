@@ -6,6 +6,7 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -39,18 +40,23 @@ def list_curation_tasks() -> dict[str, Any]:
             {
                 "step": 0,
                 "tool": "check_updates",
-                "why": "poll combined alerts (IRC + queues); pass cursor back next time",
+                "why": "poll alert journal from cursor (0=retained head); digests also in #alerts",
             },
-            {"step": 1, "tool": "get_decide_context", "why": "load rules + chat + files for a tip"},
-            {"step": 2, "tool": "read_repo_file", "why": "pull any standing file by path"},
             {
-                "step": 3,
+                "step": 1,
+                "tool": "get_alert",
+                "why": "optional: one journal seq with pointers + handling hints",
+            },
+            {"step": 2, "tool": "get_decide_context", "why": "load rules + chat + files for a tip"},
+            {"step": 3, "tool": "read_repo_file", "why": "pull any standing file by path"},
+            {
+                "step": 4,
                 "tool": "propose_sot",
                 "why": "auth reviewer: queue permanent patch for staff",
                 "auth": "repo_reviewer+",
             },
             {
-                "step": 4,
+                "step": 5,
                 "tool": "decide_approval",
                 "why": "admin: approve → host commit",
                 "auth": "admin",
@@ -253,33 +259,15 @@ def _row_epoch(row: dict[str, Any]) -> float:
     return _parse_since(ts) if ts else 0.0
 
 
-def check_updates(
+def _legacy_ring_fallback(
     *,
-    cursor: str = "",
-    since: str = "",
-    tips: list[str] | str | None = None,
-    limit: int = 40,
-    include_queues: bool = True,
-) -> dict[str, Any]:
-    """Combined curation alert poll — new IRC + pending queues since cursor.
-
-    Agents: call periodically; pass returned ``cursor`` next time. Cheap public read.
-    """
+    since_epoch: float,
+    tip_filter: list[str] | None,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """Cold-start fallback when journal is empty: light IRC/queue scan (no bodies duplicated into journal)."""
     from clevertree_chat import irc_log_cache
 
-    since_raw = (cursor or since or "").strip()
-    since_epoch = _parse_since(since_raw)
-    # Default window: last 15 minutes if no cursor (avoid dumping whole history)
-    if since_epoch <= 0:
-        since_epoch = time.time() - 15 * 60
-
-    tip_filter: list[str] | None = None
-    if isinstance(tips, str) and tips.strip():
-        tip_filter = [t.strip() for t in tips.split(",") if t.strip()]
-    elif isinstance(tips, list):
-        tip_filter = [str(t).strip() for t in tips if str(t).strip()]
-
-    # Topics with live IRC cache dirs
     logs_root = irc_log_cache.irc_logs_dir()
     topics: list[str] = []
     if logs_root.is_dir():
@@ -287,20 +275,18 @@ def check_updates(
     if tip_filter:
         want = {t.lstrip("#").lower() for t in tip_filter}
         topics = [t for t in topics if t.lower() in want]
-        # Always include requested tips even if no cache dir yet
         for t in tip_filter:
             key = t.lstrip("#").lower()
             if key not in {x.lower() for x in topics}:
                 topics.append(key)
-
     max_alerts = max(1, min(int(limit or 40), 100))
     alerts: list[dict[str, Any]] = []
-    newest = since_epoch
-
-    per_tip = max(5, max_alerts // max(1, len(topics) or 1))
+    per_tip = max(3, max_alerts // max(1, len(topics) or 1))
     for tip in topics:
+        if tip.lower() == "alerts":
+            continue
         try:
-            rows = irc_log_cache.recent(tip, limit=min(80, per_tip + 20))
+            rows = irc_log_cache.recent(tip, limit=min(40, per_tip + 10))
         except Exception:
             continue
         for row in rows:
@@ -310,134 +296,198 @@ def check_updates(
             body = mcp_acl.redact_text(str(row.get("body") or "")).strip()
             if not body:
                 continue
-            # Skip SI bot noise for curation alerts
             low = body.lower()
-            if low.startswith("si:") or low.startswith("si question"):
+            if low.startswith("si:") or low.startswith("si question") or low.startswith("alert seq="):
                 continue
-            nick = str(row.get("nick") or row.get("visitor") or "?").strip() or "?"
             alerts.append(
                 {
-                    "kind": "irc",
+                    "kind": "irc_fallback",
+                    "seq": None,
                     "tip": tip,
                     "ts": row.get("ts") or row.get("at"),
-                    "nick": nick,
-                    "body": body[:400],
-                    "id": row.get("id") or row.get("msgid") or "",
+                    "summary": f"irc {tip}: {body[:120]}",
+                    "pointers": {"tips": [tip], "channels": [f"#{tip}"], "counts": {"irc": 1}},
+                    "handling": "unhandled",
+                    "prior_actions": [],
                     "priority": "normal",
                 }
             )
-            if ep > newest:
-                newest = ep
             if len(alerts) >= max_alerts:
                 break
         if len(alerts) >= max_alerts:
             break
+    try:
+        from clevertree_chat import claim_queue
 
-    queue_counts = {"claims": 0, "approvals": 0, "questions": 0}
-    if include_queues and len(alerts) < max_alerts:
+        for row in claim_queue.list_pending(limit=15):
+            tip = str(row.get("topic") or row.get("page") or "")
+            alerts.append(
+                {
+                    "kind": "claim_backlog",
+                    "seq": None,
+                    "tip": tip,
+                    "ts": row.get("enqueued_at"),
+                    "summary": f"claim pending {row.get('id')}",
+                    "pointers": {
+                        "tips": [tip] if tip else [],
+                        "counts": {"claims": 1},
+                    },
+                    "handling": "unhandled",
+                    "prior_actions": [{"kind": "claim_pending", "id": row.get("id")}],
+                    "priority": "high",
+                }
+            )
+            if len(alerts) >= max_alerts:
+                break
+    except Exception:
+        pass
+    return alerts[:max_alerts]
+
+
+def check_updates(
+    *,
+    agent_id: str = "",
+    cursor: str | int = "",
+    since: str = "",
+    tips: list[str] | str | None = None,
+    limit: int = 40,
+    include_queues: bool = True,
+) -> dict[str, Any]:
+    """Poll ephemeral alert journal from cursor (0 = retained head).
+
+    Digests are also PRIVMSG'd to ``#alerts``. Fallback ring scan only if journal empty.
+    """
+    from clevertree_chat import alerts_journal
+
+    tip_filter: list[str] | None = None
+    if isinstance(tips, str) and tips.strip():
+        tip_filter = [t.strip() for t in tips.split(",") if t.strip()]
+    elif isinstance(tips, list):
+        tip_filter = [str(t).strip() for t in tips if str(t).strip()]
+
+    raw_cursor = cursor if cursor not in (None, "") else since
+    if raw_cursor in (None, ""):
+        # Prefer host-stored cursor when agent_id given
+        if (agent_id or "").strip():
+            raw_cursor = alerts_journal.get_agent_cursor(agent_id)
+        else:
+            raw_cursor = 0
+
+    max_alerts = max(1, min(int(limit or 40), 100))
+    rows, next_cur = alerts_journal.read_from_seq(raw_cursor, limit=max_alerts)
+
+    alerts: list[dict[str, Any]] = []
+    for row in rows:
+        enriched = dict(row)
+        assessment = alerts_journal.assess_handling(row)
+        enriched["handling"] = assessment.get("handling")
+        enriched["prior_actions"] = assessment.get("prior_actions") or []
+        pointers = enriched.get("pointers") if isinstance(enriched.get("pointers"), dict) else {}
+        tip_list = [str(t) for t in (pointers.get("tips") or []) if str(t).strip()]
+        if tip_filter:
+            want = {t.lstrip("#").lower() for t in tip_filter}
+            if tip_list and not any(t.lower() in want for t in tip_list):
+                continue
+        enriched["tip"] = tip_list[0] if tip_list else ""
+        enriched["priority"] = (
+            "high"
+            if enriched.get("kind") in {"claim_backlog", "approval_backlog"}
+            else "normal"
+        )
+        # Drop bulky sample bodies — pointers only
+        alerts.append(mcp_acl.redact_obj(enriched))
+
+    fallback_used = False
+    if not alerts and alerts_journal.journal_tail_seq() == 0:
+        fallback_used = True
+        since_epoch = time.time() - 15 * 60
+        alerts = _legacy_ring_fallback(
+            since_epoch=since_epoch, tip_filter=tip_filter, limit=max_alerts
+        )
+        # Keep cursor at 0 so first real journal digest is still consumed
+        next_cur = 0
+
+    if include_queues:
+        # Standing queue counts always attached for orientation
+        queue_counts = {"claims": 0, "approvals": 0, "questions": 0}
         try:
             from clevertree_chat import claim_queue
 
-            for row in claim_queue.list_pending(limit=30):
-                queue_counts["claims"] += 1
-                ep = _row_epoch(row)
-                if ep and ep <= since_epoch:
-                    # Still surface as standing backlog once per poll when new
-                    if since_raw:
-                        continue
-                alerts.append(
-                    {
-                        "kind": "claim",
-                        "tip": row.get("topic") or row.get("page") or "",
-                        "ts": row.get("enqueued_at"),
-                        "id": row.get("id"),
-                        "body": mcp_acl.redact_text(str(row.get("body") or ""))[:300],
-                        "priority": "high",
-                    }
-                )
-                if ep > newest:
-                    newest = ep
-                if len(alerts) >= max_alerts:
-                    break
+            queue_counts["claims"] = len(claim_queue.list_pending(limit=50))
         except Exception:
             pass
         try:
             from clevertree_chat import staff_approval
 
-            for row in staff_approval.list_pending():
-                queue_counts["approvals"] += 1
-                ep = _row_epoch(row)
-                if since_raw and ep and ep <= since_epoch:
-                    continue
-                alerts.append(
-                    {
-                        "kind": "approval",
-                        "tip": (row.get("meta") or {}).get("topic")
-                        if isinstance(row.get("meta"), dict)
-                        else "",
-                        "ts": row.get("created_at"),
-                        "id": row.get("id"),
-                        "body": str(row.get("summary") or "")[:300],
-                        "priority": "high",
-                    }
-                )
-                if ep > newest:
-                    newest = ep
-                if len(alerts) >= max_alerts:
-                    break
+            queue_counts["approvals"] = len(staff_approval.list_pending())
         except Exception:
             pass
         try:
             from clevertree_chat.question import list_pending_jobs
 
-            for row in list_pending_jobs()[:20]:
-                queue_counts["questions"] += 1
-                # Host question path paused; still report leftovers
-                ep = _row_epoch(row)
-                if since_raw and ep and ep <= since_epoch:
-                    continue
-                alerts.append(
-                    {
-                        "kind": "question_leftover",
-                        "tip": row.get("topic") or "",
-                        "ts": row.get("enqueued_at"),
-                        "id": row.get("id"),
-                        "body": mcp_acl.redact_text(str(row.get("focus") or ""))[:300],
-                        "priority": "low",
-                    }
-                )
-                if ep > newest:
-                    newest = ep
+            queue_counts["questions"] = len(list_pending_jobs()[:20])
+        except Exception:
+            pass
+    else:
+        queue_counts = {}
+
+    needs = any(
+        a.get("handling") in {"unhandled", "needs_review"} or a.get("kind")
+        for a in alerts
+    ) and len(alerts) > 0
+
+    # Persist convenience cursor when agent_id provided
+    if (agent_id or "").strip() and not fallback_used:
+        try:
+            alerts_journal.set_agent_cursor(agent_id, next_cur)
         except Exception:
             pass
 
-    # Stable order: priority then time
-    prio = {"high": 0, "normal": 1, "low": 2}
-    alerts.sort(key=lambda a: (prio.get(str(a.get("priority")), 9), str(a.get("ts") or "")))
-    alerts = alerts[:max_alerts]
-
-    from datetime import datetime, timezone
-
-    cursor_out = datetime.fromtimestamp(newest or time.time(), tz=timezone.utc).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
-    needs = len(alerts) > 0
+    rules = alerts_journal.load_rules()
     return mcp_acl.redact_obj(
         {
             "ok": True,
-            "needs_attention": needs,
-            "cursor": cursor_out,
-            "since": since_raw or None,
+            "needs_attention": bool(alerts),
+            "cursor": str(next_cur),
+            "agent_id": (agent_id or "").strip() or None,
+            "alerts_channel": rules.get("alerts_channel") or "#alerts",
+            "alerts_tip": "alerts",
+            "journal_head": alerts_journal.journal_head_seq(),
+            "journal_tail": alerts_journal.journal_tail_seq(),
+            "fallback": fallback_used,
             "counts": {
                 "alerts": len(alerts),
-                "irc": sum(1 for a in alerts if a.get("kind") == "irc"),
                 **queue_counts,
             },
             "alerts": alerts,
             "next_poll_hint_s": 30 if needs else 90,
-            "how": "Pass cursor back on the next check_updates call. Then get_decide_context(tip=…).",
+            "how": (
+                "Pass cursor back on the next check_updates (0 = retained journal head). "
+                "Use get_alert(seq) or get_decide_context(tip=…). Digests also in #alerts."
+            ),
         }
     )
+
+
+def get_alert(*, seq: str | int = 0) -> dict[str, Any]:
+    from clevertree_chat import alerts_journal
+
+    row = alerts_journal.get_alert(seq)
+    if not row:
+        return {"ok": False, "error": "not_found", "seq": seq}
+    assessment = alerts_journal.assess_handling(row)
+    out = dict(row)
+    out.update(assessment)
+    return mcp_acl.redact_obj({"ok": True, "alert": out})
+
+
+def set_agent_cursor(*, agent_id: str = "", cursor: str | int = 0) -> dict[str, Any]:
+    """Public OK — stores only a seq watermark, no secrets."""
+    from clevertree_chat import alerts_journal
+
+    if not (agent_id or "").strip():
+        return {"ok": False, "error": "agent_id_required"}
+    return alerts_journal.set_agent_cursor(agent_id, cursor)
 
 
 def list_queues() -> dict[str, Any]:
@@ -754,7 +804,9 @@ def mail_list(**_kwargs: Any) -> dict[str, Any]:
 
 
 def mail_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
-    url = _relay_ops_url() + f"/api/mail/{id}"
+    # Same contract as relay-ops Inbox UI: GET /api/mail/message?id=
+    q = urllib.parse.urlencode({"id": id})
+    url = _relay_ops_url() + f"/api/mail/message?{q}"
     try:
         with urllib.request.urlopen(url, timeout=15) as resp:
             return {"ok": True, "message": json.loads(resp.read().decode())}
@@ -763,8 +815,11 @@ def mail_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
 
 
 def mail_mark_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
-    url = _relay_ops_url() + f"/api/mail/{id}/read"
-    req = urllib.request.Request(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+    url = _relay_ops_url() + "/api/mail/mark-read"
+    body = json.dumps({"id": id}).encode()
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+    )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             return {"ok": True, "result": json.loads(resp.read().decode())}
@@ -773,7 +828,7 @@ def mail_mark_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
 
 
 def mail_mark_all_read(**_kwargs: Any) -> dict[str, Any]:
-    url = _relay_ops_url() + "/api/mail/mark-all-read"
+    url = _relay_ops_url() + "/api/mail/mark-read-all"
     req = urllib.request.Request(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -804,6 +859,8 @@ TOOL_DISPATCH: dict[str, Any] = {
     "list_curation_tasks": lambda **a: list_curation_tasks(),
     "list_fleet_tasks": lambda **a: list_fleet_tasks(),
     "check_updates": check_updates,
+    "get_alert": get_alert,
+    "set_agent_cursor": set_agent_cursor,
     "get_decide_context": get_decide_context,
     "read_repo_file": read_repo_file,
     "get_rules": get_rules,
@@ -846,9 +903,11 @@ def tool_schemas() -> list[dict[str, Any]]:
         "list_curation_tasks": "Ordered curation procedure + tool map (public).",
         "list_fleet_tasks": "Fleet/mesh tool map and auth (public).",
         "check_updates": (
-            "Poll combined curation alerts (new IRC lines + pending claims/approvals). "
-            "Pass returned cursor on the next call. Public; efficient for periodic agents."
+            "Poll ephemeral alert journal from cursor (0=retained head). Digests also in #alerts. "
+            "Returns handling hints. Pass returned cursor next time. Public."
         ),
+        "get_alert": "One journal alert by seq + handling assessment (public).",
+        "set_agent_cursor": "Persist agent cursor seq on host (public; watermark only).",
         "get_decide_context": "Repo + optional collection + recent chat + file list for SI decide (public).",
         "read_repo_file": "Read a file from comments SoT by relative path (public).",
         "get_rules": "Posted rules.md or defaults (public).",
@@ -885,11 +944,20 @@ def tool_schemas() -> list[dict[str, Any]]:
     }
     props: dict[str, dict] = {
         "check_updates": {
-            "cursor": {"type": "string", "description": "Opaque watermark from prior response"},
-            "since": {"type": "string", "description": "Alias for cursor (ISO or epoch)"},
+            "agent_id": {"type": "string", "description": "Optional agent identity for host cursor store"},
+            "cursor": {
+                "type": "string",
+                "description": "Journal seq last consumed; 0 or omit = start of retained journal",
+            },
+            "since": {"type": "string", "description": "Alias for cursor"},
             "tips": {"type": "string", "description": "Optional comma-separated tip filter"},
             "limit": {"type": "integer"},
             "include_queues": {"type": "boolean"},
+        },
+        "get_alert": {"seq": {"type": "string", "description": "Journal sequence number"}},
+        "set_agent_cursor": {
+            "agent_id": {"type": "string"},
+            "cursor": {"type": "string", "description": "Seq to store"},
         },
         "get_decide_context": {
             "repo": {"type": "string"},

@@ -15,7 +15,7 @@ Writes: `Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN`.
 
 ## Periodic poll (agents)
 
-`check_updates(cursor?)` — combined alerts: new IRC lines + pending claims/approvals since watermark. Returns `needs_attention`, `alerts[]`, and next `cursor`. Hint: poll ~30s when busy, ~90s when quiet. Then `get_decide_context` for tips that appeared.
+`check_updates(agent_id?, cursor?)` — read the ephemeral **alert journal** from `cursor` (`0` / missing = oldest retained seq). Digests also land in IRC **`#alerts`**. Alerts may be live (`irc_digest`) or `historic_hour` / catch-up after downtime — still tip pointers only. Returns `needs_attention`, `alerts[]` (with handling hints), next `cursor`, and `#alerts` tip. Rules: [`alerts.md`](./alerts.md). Hint: poll ~30s when busy, ~90s when quiet. Then `get_decide_context` / `get_alert` for tips that appeared. Optional `set_agent_cursor` stores position on the host (public OK).
 
 ## Decide pack (high-level SI)
 

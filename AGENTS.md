@@ -56,7 +56,7 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 
 ## Offline curation + MCP (Phase 1) — host backends paused
 
-**MCP is the only curator** (Cursor + **Grok** clients → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0`: no governor, `!question`, ASR, media VL, translate, or heuristic claim auto-drain. Groq/Bedrock/Akamai keys may remain for a future peer that *calls* MCP — they do not run host background jobs. Playbook: [`docs/offline-curation.md`](docs/offline-curation.md). MCP: [`docs/curation-mcp.md`](docs/curation-mcp.md) · ACL [`docs/mcp-acl.md`](docs/mcp-acl.md) · skill `.cursor/skills/clevertree-curation/`.
+**MCP is the only curator** (Cursor + **Grok** clients → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0`: no governor, `!question`, ASR, media VL, translate, or heuristic claim auto-drain. Groq/Bedrock/Akamai keys may remain for a future peer that *calls* MCP — they do not run host background jobs. Playbook: [`docs/offline-curation.md`](docs/offline-curation.md). MCP: [`docs/curation-mcp.md`](docs/curation-mcp.md) · ACL [`docs/mcp-acl.md`](docs/mcp-acl.md) · alerts journal + `#alerts`: [`docs/alerts.md`](docs/alerts.md) · skill `.cursor/skills/clevertree-curation/`.
 ## Near-future goals (priority)
 
 1. **Batch claim drain + view merge** — consume `queue/claims/` + inbox-index; provisional rows in board snapshot ([`docs/intake-queue.md`](docs/intake-queue.md)).
@@ -76,7 +76,7 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 - Rejected intake spam never lands in the comments SoT.
 - Public non-product tabs share `#web` with domain attribution only (no page-path tags).
 - **`#web` topics are routing only** — say hi, say what you want to find/do/need help with; a person or the SI routes you to a regional/interest channel or records a new-channel request. The SI never mints channels or picks winners.
-- **Shipped channel dropdown** = `network_channels` (`#web`, `#ga-general`, `#il-general`, `#staff`) + the embedding site's own channel + user custom channels (`localStorage` `clevertree.room.customChannels.v1`). Product channels with `listed: false` (Flashback, PT, SongWalker, SNESology) never appear outside their own sites.
+- **Shipped channel dropdown** = `network_channels` (`#web`, `#ga-general`, `#il-general`, `#staff`, `#alerts`) + the embedding site's own channel + user custom channels (`localStorage` `clevertree.room.customChannels.v1`). Product channels with `listed: false` (Flashback, PT, SongWalker, SNESology) never appear outside their own sites. `#alerts` carries compact digest lines only — live ~1m; historic/catch-up hourly (see [`docs/alerts.md`](docs/alerts.md)).
 - **Permanent SoT / rules / collections / tickets** — SI may propose only; authenticated **administrator** (`clevertree`) must approve in `#staff` or PM before `clevertree-chat-ai` commits.
 - Users may add a custom channel (and optional foreign chat-host URL) via the add-channel icon left of the dropdown; defaults to `api.clevertree.chat`.
 

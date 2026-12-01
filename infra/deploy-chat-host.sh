@@ -37,8 +37,10 @@ cp "$ROOT/api/debate.py" "$STAGE/api/" 2>/dev/null || true
 cp "$ROOT/api/demo.py" "$STAGE/api/" 2>/dev/null || true
 
 cp "$ROOT/scripts/chat_host.py" "$ROOT/scripts/seed_live_comments_from_fixtures.py" \
-  "$ROOT/scripts/bootstrap_comments_checkout.sh" "$STAGE/scripts/"
-chmod +x "$STAGE/scripts/bootstrap_comments_checkout.sh"
+  "$ROOT/scripts/bootstrap_comments_checkout.sh" \
+  "$ROOT/scripts/backfill_alerts_hourly.py" "$STAGE/scripts/"
+chmod +x "$STAGE/scripts/bootstrap_comments_checkout.sh" \
+  "$STAGE/scripts/backfill_alerts_hourly.py"
 cp "$ROOT/chat/index.html" "$STAGE/chat/"
 cp "$ROOT/fronts/snippet/clevertree-board.js" "$ROOT/fronts/snippet/clevertree-board.css" \
   "$ROOT/fronts/snippet/clevertree-outbox.js" \
@@ -68,6 +70,11 @@ cp "$ROOT/schemas/chat-topics.v1.json" "$STAGE/" 2>/dev/null || true
 cp "$ROOT/fixtures/pt-review/"*.json "$STAGE/fixtures/pt-review/"
 cp "$ROOT/styles.css" "$ROOT/icon-128x128.png" "$ROOT/favicon.ico" "$ROOT/requirements.txt" "$STAGE/"
 cp "$ROOT/infra/linode/"* "$STAGE/infra/linode/"
+# Markdown rules the host loads at runtime (alerts digest, AI backends defaults, …)
+mkdir -p "$STAGE/docs"
+cp "$ROOT/docs/alerts.md" "$ROOT/docs/ai-backends.md" "$ROOT/docs/default-rules.md" \
+  "$ROOT/docs/curation-mcp.md" "$ROOT/docs/mcp-acl.md" "$ROOT/docs/offline-curation.md" \
+  "$STAGE/docs/" 2>/dev/null || true
 
 TGZ="/tmp/clevertree-chat-host.tgz"
 tar -C "$STAGE" -czf "$TGZ" .

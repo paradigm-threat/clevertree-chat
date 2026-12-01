@@ -47,6 +47,10 @@ When the page is a **problem ticket** (dossier + debate), treat category keys as
 - **Raiser weight:** the tip records who raised the problem (`raiser_visitor_id` / claim holder). Whether that voice outweighs others is **this rules file’s** job — defaults give the raiser’s insistence substantial weight on resolution; repos may tighten or loosen that in posted `rules.md`. Do not invent a third unsigned policy in product code.
 - When marking `solved`, also drop the ticket’s **live slug** (public permalink dies). Uuid stays for private API/device transfer only.
 
+### Alerts journal + `#alerts`
+
+MCP agents poll an ephemeral alert journal (not git). **Live** digests about once a minute; **historic backfill** and **downtime catch-up** use UTC **hour** buckets. Cursor `0` = start of retained journal. Full rules: [`alerts.md`](alerts.md).
+
 ### Chat transcripts (IRC / WS)
 
 - Every room keeps an ephemeral server-side recent log for live replay and batch intake. That cache may vanish.

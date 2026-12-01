@@ -3,7 +3,7 @@
 **Offline / MCP curation is the only active path.** Host live AI is off (`CLEVERTREE_LIVE_AI=0`): no `!question`, ASR, governor, or auto claim drain. **Cursor** and **Grok** run the full cycle via MCP. **Groq**/Bedrock/Akamai are paused as host workers (may later call MCP as independent peers).
 Canonical Relay procedure: sibling [`myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) + [`cursor-batch-playbook.md`](../../myproblem/docs/cursor-batch-playbook.md). Clevertree tip = topic/room under comments SoT `pages/…`.
 
-**Prefer MCP:** [`curation-mcp.md`](./curation-mcp.md) · ACL [`mcp-acl.md`](./mcp-acl.md).
+**Prefer MCP:** [`curation-mcp.md`](./curation-mcp.md) · ACL [`mcp-acl.md`](./mcp-acl.md) · alerts journal [`alerts.md`](./alerts.md) (`check_updates` cursor=`0` first, digests in `#alerts`).
 
 ## Decide pack
 

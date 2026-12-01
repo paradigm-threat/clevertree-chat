@@ -194,6 +194,7 @@ class IrcBridge:
                     "il-general",
                     "web",
                     "staff",
+                    "alerts",
                     "songwalker",
                     "snesology",
                 ):
