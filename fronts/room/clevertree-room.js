@@ -2816,8 +2816,19 @@
           /* Expanding: focus only on collapsed→expanded so soft keyboards open.
            * Never re-focus when already expanded (blocks SI open via hold). */
           if (on && !wasExpanded) {
-            /* preventScroll: an embedded room must not drag the host page past its hero. */
-            if (document.activeElement !== draft) draft.focus({ preventScroll: true });
+            /* preventScroll: an embedded room must not drag the host page past its hero.
+             * Keep focus on nick / tools when those were what opened the composer. */
+            var aeExpand = document.activeElement;
+            var keepComposeFocus =
+              (nickInput && aeExpand === nickInput) ||
+              (aeExpand &&
+                aeExpand !== draft &&
+                composeBox &&
+                composeBox.contains(aeExpand) &&
+                /^(INPUT|BUTTON|SELECT|A)$/i.test(aeExpand.tagName || ""));
+            if (!keepComposeFocus && document.activeElement !== draft) {
+              draft.focus({ preventScroll: true });
+            }
           } else if (
             !on &&
             document.activeElement === draft &&
@@ -4544,11 +4555,46 @@
       wireChromeSwipe(composerEl, "up");
     }
     if (composeBox) {
+      /** Nick / tools / privacy dismiss — expand chrome without stealing draft focus. */
+      function composeInteractiveKind(t) {
+        if (!t) return "";
+        if (draft && (t === draft || (draft.contains && draft.contains(t)))) return "draft";
+        if (nickInput && (t === nickInput || (t.closest && t.closest('[data-role="nick-input"]')))) {
+          return "nick";
+        }
+        if (
+          t.closest &&
+          (t.closest(".tools") ||
+            t.closest('[data-role="compose-privacy-dismiss"]') ||
+            t.closest("button, a, input, select, label"))
+        ) {
+          return "control";
+        }
+        return "";
+      }
+      function expandComposerWithoutDraftFocus() {
+        holdComposer(CHROME_MS + 600);
+        suppressHistoryCollapse(CHROME_MS + 280);
+        setChromeState(true, true);
+      }
       composeBox.addEventListener("pointerdown", function (ev) {
-        /* Same-gesture focus so soft keyboards open on mobile WebViews. */
-        if (ev.target !== draft) focusComposer();
+        /* Same-gesture focus so soft keyboards open on mobile WebViews.
+         * Do not redirect nick / tool clicks into the draft textarea. */
+        var kind = composeInteractiveKind(ev.target);
+        if (kind === "draft") return;
+        if (kind === "nick" || kind === "control") {
+          if (kind === "nick" && nickInput) {
+            try {
+              nickInput.focus({ preventScroll: true });
+            } catch (eNick) {}
+          }
+          expandComposerWithoutDraftFocus();
+          return;
+        }
+        focusComposer();
       });
-      composeBox.addEventListener("click", function () {
+      composeBox.addEventListener("click", function (ev) {
+        if (composeInteractiveKind(ev.target)) return;
         focusComposer();
       });
     }
