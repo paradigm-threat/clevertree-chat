@@ -260,5 +260,7 @@
   "chat.searchPeopleTab": "People",
   "chat.searchPeoplePlaceholder": "Nick to find…",
   "chat.searchLoading": "Searching…",
-  "chat.searchEmpty": "No matches on this server."
+  "chat.searchEmpty": "No matches on this server.",
+  "chat.searchEmptyDirectHint": "Nobody visible online for that nick — you can still open a Direct.",
+  "chat.searchOpenDirect": "Open Direct"
 }

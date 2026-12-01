@@ -36,6 +36,66 @@ _nick_index: dict[str, str] = {}
 _list_cache: dict[str, Any] = {"at": 0.0, "channels": []}
 _who_cache: dict[str, Any] = {"at": 0.0, "users": []}
 
+# Never surface as People hits (services).
+_WHO_ALWAYS_HIDE = frozenset({"nickserv", "chanserv", "histserv"})
+# Hide from empty browse only — include when the query matches (MCP bridge, etc.).
+_WHO_BOT_BROWSE_HIDE = frozenset({"clevertree-si", "clevertree-ai", "relay-bot"})
+
+
+def _who_browse_channels() -> list[str]:
+    """Channels to WHO for People discovery (network_channels + #pt)."""
+    channels: list[str] = []
+    try:
+        from clevertree_chat.live_runtime import _load_channel_policy
+
+        policy = _load_channel_policy()
+        net = policy.get("network_channels") if isinstance(policy, dict) else None
+        if isinstance(net, list):
+            for c in net:
+                if isinstance(c, str) and c.strip():
+                    channels.append(normalize_channel(c))
+    except Exception:
+        pass
+    if not channels:
+        channels = ["#web", "#ga-general", "#il-general", "#staff", "#alerts"]
+    pt = normalize_channel("#pt")
+    if pt not in {c.lower() for c in channels}:
+        channels.append(pt)
+    # Preserve order, unique
+    seen: set[str] = set()
+    out: list[str] = []
+    for c in channels:
+        lc = c.lower()
+        if lc in seen:
+            continue
+        seen.add(lc)
+        out.append(c if c.startswith("#") else f"#{c}")
+    return out
+
+
+def filter_who_rows(
+    rows: list[dict[str, Any]],
+    needle: str = "",
+) -> list[dict[str, Any]]:
+    """Dedupe + denylist. Bots stay hidden on empty browse; matching query keeps them."""
+    n = (needle or "").strip().lower().lstrip("@")
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        nick = str(r.get("nick") or "")
+        lc = nick.lower()
+        if not lc or lc in seen:
+            continue
+        if lc in _WHO_ALWAYS_HIDE:
+            continue
+        if not n and lc in _WHO_BOT_BROWSE_HIDE:
+            continue
+        if n and n not in lc:
+            continue
+        seen.add(lc)
+        out.append(r)
+    return out[:80]
+
 
 def enabled() -> bool:
     return os.environ.get("CLEVERTREE_VISITOR_IRC", "1").strip().lower() not in {
@@ -135,6 +195,7 @@ class VisitorSession:
         self._search_buf: list[dict[str, Any]] = []
         self._search_done = threading.Event()
         self._search_kind = ""
+        self._who_pending = 0
 
     def touch(self) -> None:
         self.last_used = time.time()
@@ -358,19 +419,20 @@ class VisitorSession:
                 if not nick and len(bits) >= 6:
                     nick = bits[5]
                     channel = bits[1] if bits[1].startswith("#") else ""
-                if nick and nick.lower() not in {
-                    "nickserv",
-                    "chanserv",
-                    "histserv",
-                    "clevertree-si",
-                    "clevertree-ai",
-                    "relay-bot",
-                }:
+                # Buffer everyone; filter_who_rows applies browse denylist.
+                if nick:
                     self._search_buf.append(
                         {"nick": nick, "channel": channel, "title": nick}
                     )
             elif num == "315":
-                self._search_done.set()
+                self._who_pending = max(0, int(self._who_pending or 0) - 1)
+                if self._who_pending <= 0:
+                    self._search_done.set()
+
+    def _who_wait_one(self, timeout: float) -> None:
+        self._who_pending = 1
+        self._search_done.clear()
+        self._search_done.wait(timeout)
 
     def list_channels(self, q: str = "", *, timeout: float = 8.0) -> list[dict[str, Any]]:
         self.connect()
@@ -396,33 +458,37 @@ class VisitorSession:
     def who_users(self, q: str = "", *, timeout: float = 8.0) -> list[dict[str, Any]]:
         self.connect()
         assert self.client
+        needle = (q or "").strip().lower().lstrip("@")
+        mask = re.sub(r"[^A-Za-z0-9\[\]\\`_^{|}-]", "", needle)[:32]
         self._search_kind = "users"
         self._search_buf = []
-        self._search_done.clear()
-        # WHO on common network channels for discovery
-        for ch in ("#web", "#ga-general", "#il-general", "#staff", "#pt"):
-            self.client.raw(f"WHO {ch}")
-        self._search_done.wait(timeout)
-        # Also allow mask WHO if query looks like a nick pattern
-        if q and "*" not in q and len(q) >= 2:
+
+        # Mask-first when the visitor typed a nick fragment (finds +i shared hosts less,
+        # but catches bridge nicks and exact matches via Ergo WHO mask).
+        if len(mask) >= 2 and "*" not in mask:
+            self._who_pending = 1
             self._search_done.clear()
-            self.client.raw(f"WHO {q}*")
+            self.client.raw(f"WHO {mask}*")
             self._search_done.wait(min(4.0, timeout))
+            self._who_pending = 1
+            self._search_done.clear()
+            self.client.raw(f"WHO {mask}")
+            self._search_done.wait(min(3.0, timeout))
+
+        # Sequential channel WHO so one ENDOFWHO cannot abort the rest.
+        channels = _who_browse_channels()
+        per = max(1.5, min(3.0, float(timeout) / max(1, len(channels))))
+        for ch in channels:
+            self._who_pending = 1
+            self._search_done.clear()
+            self.client.raw(f"WHO {ch}")
+            self._search_done.wait(per)
+
         self._search_kind = ""
-        needle = (q or "").strip().lower().lstrip("@")
-        seen: set[str] = set()
-        out: list[dict[str, Any]] = []
-        for r in self._search_buf:
-            nick = str(r.get("nick") or "")
-            lc = nick.lower()
-            if not lc or lc in seen:
-                continue
-            if needle and needle not in lc:
-                continue
-            seen.add(lc)
-            out.append(r)
+        self._who_pending = 0
+        out = filter_who_rows(list(self._search_buf), needle)
         self.touch()
-        return out[:80]
+        return out
 
 
 def _index_session(sess: VisitorSession) -> None:

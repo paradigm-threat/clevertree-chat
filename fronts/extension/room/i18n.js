@@ -299,7 +299,9 @@
     "chat.searchPeopleTab": "People",
     "chat.searchPeoplePlaceholder": "Nick to find…",
     "chat.searchLoading": "Searching…",
-    "chat.searchEmpty": "No matches on this server."
+    "chat.searchEmpty": "No matches on this server.",
+    "chat.searchEmptyDirectHint": "Nobody visible online for that nick — you can still open a Direct.",
+    "chat.searchOpenDirect": "Open Direct"
   },
   "he": {
     "meta": {
@@ -562,7 +564,9 @@
     "chat.searchPeopleTab": "אנשים",
     "chat.searchPeoplePlaceholder": "כינוי לחיפוש…",
     "chat.searchLoading": "מחפש…",
-    "chat.searchEmpty": "אין תוצאות בשרת זה."
+    "chat.searchEmpty": "אין תוצאות בשרת זה.",
+    "chat.searchEmptyDirectHint": "אין אף אחד גלוי עם הכינוי הזה — עדיין אפשר לפתוח הודעה ישירה.",
+    "chat.searchOpenDirect": "פתח הודעה ישירה"
   }
 };
 /* </embedded-packs> */

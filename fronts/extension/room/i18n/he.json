@@ -259,5 +259,7 @@
   "chat.searchPeopleTab": "אנשים",
   "chat.searchPeoplePlaceholder": "כינוי לחיפוש…",
   "chat.searchLoading": "מחפש…",
-  "chat.searchEmpty": "אין תוצאות בשרת זה."
+  "chat.searchEmpty": "אין תוצאות בשרת זה.",
+  "chat.searchEmptyDirectHint": "אין אף אחד גלוי עם הכינוי הזה — עדיין אפשר לפתוח הודעה ישירה.",
+  "chat.searchOpenDirect": "פתח הודעה ישירה"
 }

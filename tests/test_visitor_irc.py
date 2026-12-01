@@ -43,6 +43,7 @@ class VisitorIrcTopicTests(unittest.TestCase):
 
         sess._search_kind = "users"
         sess._search_buf = []
+        sess._who_pending = 1
         sess._on_numeric(
             {
                 "numeric": "352",
@@ -52,6 +53,45 @@ class VisitorIrcTopicTests(unittest.TestCase):
         sess._on_numeric({"numeric": "315", "rest": "CtTest #web :End of WHO"})
         nicks = [r["nick"] for r in sess._search_buf]
         self.assertIn("Alice", nicks)
+        self.assertEqual(sess._who_pending, 0)
+        self.assertTrue(sess._search_done.is_set())
+
+    def test_filter_who_rows_bots_match_query(self):
+        rows = [
+            {"nick": "Alice", "channel": "#web"},
+            {"nick": "clevertree-si", "channel": "#staff"},
+            {"nick": "clevertree", "channel": "#staff"},
+            {"nick": "NickServ", "channel": ""},
+        ]
+        browse = visitor_irc.filter_who_rows(rows, "")
+        browse_nicks = {r["nick"].lower() for r in browse}
+        self.assertIn("alice", browse_nicks)
+        self.assertIn("clevertree", browse_nicks)
+        self.assertNotIn("clevertree-si", browse_nicks)
+        self.assertNotIn("nickserv", browse_nicks)
+
+        q = visitor_irc.filter_who_rows(rows, "clevertre")
+        q_nicks = {r["nick"].lower() for r in q}
+        self.assertIn("clevertree-si", q_nicks)
+        self.assertIn("clevertree", q_nicks)
+        self.assertNotIn("alice", q_nicks)
+
+    def test_who_pending_counts_multiple_ends(self):
+        sess = visitor_irc.VisitorSession("t", "CtTest")
+        sess._search_kind = "users"
+        sess._search_buf = []
+        sess._who_pending = 2
+        sess._search_done.clear()
+        sess._on_numeric(
+            {"numeric": "352", "rest": "CtTest #staff u h s clevertree-si H :0 bot"}
+        )
+        sess._on_numeric({"numeric": "315", "rest": "CtTest #staff :End of WHO"})
+        self.assertEqual(sess._who_pending, 1)
+        self.assertFalse(sess._search_done.is_set())
+        sess._on_numeric({"numeric": "315", "rest": "CtTest #web :End of WHO"})
+        self.assertEqual(sess._who_pending, 0)
+        self.assertTrue(sess._search_done.is_set())
+        self.assertIn("clevertree-si", [r["nick"] for r in sess._search_buf])
 
 
 class VisitorIrcStorageMigrateUi(unittest.TestCase):
