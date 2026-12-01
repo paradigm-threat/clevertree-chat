@@ -50,11 +50,17 @@ cp "$ROOT/fronts/room/"*.js "$ROOT/fronts/room/"*.css \
   "$STAGE/fronts/room/" 2>/dev/null || true
 mkdir -p "$STAGE/fronts/room/themes"
 cp -a "$ROOT/fronts/room/themes/." "$STAGE/fronts/room/themes/" 2>/dev/null || true
+# Network-channel SI panels (#web, #staff, …) — path site_origin + si_markdown_path.
+if [[ -d "$ROOT/fronts/room/si" ]]; then
+  mkdir -p "$STAGE/fronts/room/si"
+  cp -a "$ROOT/fronts/room/si/." "$STAGE/fronts/room/si/"
+fi
 # Language packs (JSON catalogs; i18n.js also embeds en/he for offline boot).
 if [[ -d "$ROOT/fronts/room/i18n" ]]; then
   mkdir -p "$STAGE/fronts/room/i18n"
   cp -a "$ROOT/fronts/room/i18n/." "$STAGE/fronts/room/i18n/"
 fi
+
 # Portable PT bottom chrome (chat / AI / play dock).
 cp "$ROOT/fronts/site-chrome/"*.js "$ROOT/fronts/site-chrome/"*.css \
   "$STAGE/fronts/site-chrome/" 2>/dev/null || true

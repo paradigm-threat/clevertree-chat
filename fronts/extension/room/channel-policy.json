@@ -126,6 +126,18 @@
       "si_markdown_path": "fronts/room/si/web/panel.md",
       "notes": "Front door (#web): tied to no region. Topics are routing only \u2014 say hi, say what you want to find/do/need help with, and a person or the SI routes you to a regional/interest channel or takes a new-channel request. Clevertree Chat website + app + unassigned embeds; attribution [[d:host]] for non-product hosts."
     },
+    "staff": {
+      "listed": false,
+      "title": "Staff",
+      "default_channel": "#staff",
+      "channels": [
+        "#staff"
+      ],
+      "site_origin": "https://clevertree.chat",
+      "si_markdown_path": "fronts/room/si/staff/panel.md",
+      "seed_topic": "Staff",
+      "notes": "Public-read / moderated-speak ops desk: approvals, !mcp, status. Panel lives with chat fronts (same pattern as #web)."
+    },
     "songwalker": {
       "listed": false,
       "hosts": [

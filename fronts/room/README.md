@@ -4,8 +4,10 @@ Shared room chrome for web embed, full page, Relay side panel, and the Android A
 
 - **Demo embed:** [`embed.html`](embed.html) (seed messages)
 - **Production / APK shell:** [`live.html`](live.html) — query `channel`, `api`, `title`, `collection`, `topic`, `theme`, `ai` (no seeds)
-- **Channel policy:** [`channel-policy.json`](channel-policy.json) — `network_channels` (`#web`, `#ga-general`, `#il-general`) ship in every picker; repos with `listed: false` (Flashback, PT, SongWalker, SNESology) appear only when the host passes `channel` / `data-channel` / `siteChannels`
+- **Channel policy:** [`channel-policy.json`](channel-policy.json) — `network_channels` (`#web`, `#ga-general`, `#il-general`, `#staff`, `#alerts`) ship in every picker; repos with `listed: false` (Flashback, PT, SongWalker, SNESology, Staff) appear only when the host passes `channel` / `data-channel` / `siteChannels` (Staff is also a network channel)
 - **`#web` SI panel:** [`si/web/panel.md`](si/web/panel.md) — front-door routing desk (regions + new-channel requests)
+- **`#staff` SI panel:** [`si/staff/panel.md`](si/staff/panel.md) — ops desk (approvals, `!mcp`; same fronts pattern as `#web`)
+
 - **Chat server:** room menu → Settings (`localStorage` `clevertree.room.apiBase.v1`, default `api.clevertree.chat`)
 - **Add channel / search:** icon + Search in the channel menu; LIST/WHO on the connected host (Channels | People). People open Direct `@nick` (`clevertree.room.queries.v1`). Custom channels: `clevertree.room.customChannels.v1` (no per-channel server)
 - **First post:** soft-claim + Ergo NICK registration ([`docs/nicks.md`](../../docs/nicks.md)); DMs are real IRC PMs (SI panel hidden)

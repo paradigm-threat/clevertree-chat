@@ -1503,16 +1503,6 @@
         })
         .join("") +
       "</select>" +
-      '<button type="button" class="chrome-btn chrome-toggle" data-role="ext-open" data-mode="hide" aria-pressed="true" aria-label="' +
-      esc(tr("rail.chat")) +
-      '">' +
-      esc(tr("rail.chat")) +
-      "</button>" +
-      '<button type="button" class="chrome-btn chrome-toggle" data-role="si-toggle" aria-pressed="true" aria-label="' +
-      esc(tr("rail.siPanel")) +
-      '">' +
-      esc(tr("rail.siPanel")) +
-      "</button>" +
       '<div class="dock-tools" data-role="dock-tools" hidden>' +
       '<button type="button" class="chrome-btn chrome-toggle" data-role="chrome-fullscreen" aria-pressed="false" title="' +
       esc(tr("si.fullscreen")) +
@@ -1680,9 +1670,6 @@
       '" placeholder="' +
       esc(tr("nick.composerPlaceholder")) +
       '" />' +
-      '<p class="compose-guest-hint" data-role="compose-guest-hint">' +
-      esc(tr("nick.guestHint")) +
-      "</p>" +
       '<textarea data-role="draft" aria-label="' +
       esc(tr("composer.draftAria")) +
       '" inputmode="text" enterkeyhint="send" autocomplete="off" autocorrect="on" placeholder="' +
@@ -3436,7 +3423,8 @@
 
     /**
      * Priority-collapse toolbar into ⋯ More (no wrap):
-     * Layout → Theme → Lang → SI Panel → Chat → Dock.
+     * Layout → Theme → Lang → Dock.
+     * Chat / SI visibility is only via the layout dropdown (not separate toggles).
      * More stays hidden unless at least one control overflows.
      */
     function syncChromeOverflow() {
@@ -3461,20 +3449,6 @@
           key: "lang",
           label: function () {
             return tr("lang.selectAria");
-          },
-        },
-        {
-          node: siToggleBtn,
-          key: "si",
-          label: function () {
-            return tr("rail.siPanel");
-          },
-        },
-        {
-          node: hideChatToolBtn,
-          key: "chat",
-          label: function () {
-            return tr("rail.chat");
           },
         },
         {
@@ -3605,10 +3579,6 @@
           themeToggleBtn.click();
         } else if (key === "lang" && langPillBtn) {
           langPillBtn.click();
-        } else if (key === "si" && siToggleBtn) {
-          siToggleBtn.click();
-        } else if (key === "chat" && hideChatToolBtn) {
-          hideChatToolBtn.click();
         }
       });
     }
@@ -9026,8 +8996,6 @@
         privDismiss.setAttribute("aria-label", tr("composer.privacyDismiss"));
         privDismiss.setAttribute("title", tr("composer.privacyDismiss"));
       }
-      var hintEl = $(el, '[data-role="compose-guest-hint"]');
-      if (hintEl) hintEl.textContent = tr("nick.guestHint");
       if (nickInput) {
         nickInput.placeholder = tr("nick.composerPlaceholder");
         nickInput.setAttribute("aria-label", tr("nick.composerLabel"));

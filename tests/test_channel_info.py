@@ -96,6 +96,13 @@ class ChannelInfoTests(unittest.TestCase):
         self.assertEqual(info["si_markdown_path"], "fronts/room/si/web/panel.md")
         self.assertEqual(info["site_origin"], "https://clevertree.chat")
 
+    def test_staff_si_panel(self) -> None:
+        info = live_runtime.channel_info("#staff")
+        assert info is not None
+        self.assertEqual(info["repo"], "staff")
+        self.assertEqual(info["si_markdown_path"], "fronts/room/si/staff/panel.md")
+        self.assertEqual(info["site_origin"], "https://clevertree.chat")
+
     def test_region_repo_panels_exist_and_differ(self) -> None:
         import json
         from pathlib import Path

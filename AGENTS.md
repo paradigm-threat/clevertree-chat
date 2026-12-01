@@ -30,7 +30,9 @@ Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).
 | Browser extension (IRC+SI; all sites) | [`fronts/extension/`](fronts/extension/) → [clevertree.chat/extension](https://clevertree.chat/extension) — Networker via Options only |
 | Shared public IRC room UI | [`fronts/room/`](fronts/room/) — dock / page / sidepanel; SI panel; themes; context tags; channel policy |
 | `#web` front-door SI panel | [`fronts/room/si/web/panel.md`](fronts/room/si/web/panel.md) — routing desk (regions + new-channel requests) |
+| `#staff` SI panel | [`fronts/room/si/staff/panel.md`](fronts/room/si/staff/panel.md) — ops desk (approvals, `!mcp`; network channel + `repos.staff`) |
 | Channel policy | [`fronts/room/channel-policy.json`](fronts/room/channel-policy.json) — `network_channels`, `listed:false` product repos |
+
 | `#web` demo seed | [`fixtures/web-demo-seed.json`](fixtures/web-demo-seed.json) + [`scripts/seed_web_channel.py`](scripts/seed_web_channel.py) |
 | Android room AAR (embeddable) | [`android/clevertree-room/`](android/clevertree-room/) → GitHub Packages `chat.clevertree:clevertree-room` — [`docs/android-room.md`](docs/android-room.md) |
 | iOS room SPM (embeddable) | [`ios/ClevertreeRoom/`](ios/ClevertreeRoom/) + host [`ios/ClevertreeApp/`](ios/ClevertreeApp/) — [`docs/ios-room.md`](docs/ios-room.md) · Mac handoff [`ios/docs/HANDOFF.md`](ios/docs/HANDOFF.md) |

@@ -30,7 +30,8 @@ One **Clevertree Chat** browser extension works on **all websites**. Default pan
 See [`fronts/room/channel-policy.json`](../fronts/room/channel-policy.json) and [`context-tags.md`](context-tags.md).
 
 - **`#web` front door:** neutral lobby for clevertree.chat, the Clevertree Chat app, QuizGate, and every non-product site (extension default). Tied to **no region**. Topics are routing only — say hi and what you want to find/do/need help with; a person or the SI suggests `#ga-general` / `#il-general` / a product site, or notes a new-channel request for admins. Domain attribution `[[d:example.com]]` — not page path. SI panel: [`fronts/room/si/web/panel.md`](../fronts/room/si/web/panel.md).
-- **Network channels** (`channel-policy.json` `network_channels`): `#web`, `#ga-general` (MyProblem Georgia), `#il-general` (MyProblem Israel), `#staff` (approval / status). These ship in every room dropdown.
+- **`#staff` ops desk:** public-read / moderated-speak; approvals and `!mcp` for the SASL administrator. Network channel with its own policy repo (`repos.staff`) — SI panel: [`fronts/room/si/staff/panel.md`](../fronts/room/si/staff/panel.md) (same fronts pattern as `#web`).
+- **Network channels** (`channel-policy.json` `network_channels`): `#web`, `#ga-general` (MyProblem Georgia), `#il-general` (MyProblem Israel), `#staff` (approval / status), `#alerts`. These ship in every room dropdown.
 - **Site-only products** (`listed: false`): `#flashback`, `#pt`, `#songwalker`, `#snesology`. They appear in the picker only when the embedding site passes its channel (`channel` / `data-channel` / `siteChannels`). Hosts still resolve via `product_hosts` / `channel-route.js`.
 - **Paradigm Threat:** **one** channel `#pt` (`CLEVERTREE_IRC_CONSOLIDATE_PT=1`). Topics via trailing `[[t:N]]` from human `chat/topics.json` (`0` = general).
 - **SongWalker:** `#songwalker` (`songwalker.net`).
