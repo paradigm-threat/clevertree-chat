@@ -48,6 +48,32 @@ def _pepper() -> bytes:
     return b"clevertree-local-pepper"
 
 
+def _env_flag(name: str, *, default: bool) -> bool:
+    raw = (os.environ.get(name) or "").strip().lower()
+    if not raw:
+        return default
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def live_ai_enabled() -> bool:
+    """Host provider automation (Groq/Bedrock/Akamai jobs). Default off — MCP curates."""
+    return _env_flag("CLEVERTREE_LIVE_AI", default=False)
+
+
+def auto_drain_claims_enabled() -> bool:
+    """Background heuristic claim → SoT. Default off; MCP ``drain_ready`` still works."""
+    if not live_ai_enabled():
+        # Explicit override only when live AI is on, unless forced
+        if (os.environ.get("CLEVERTREE_AUTO_DRAIN_CLAIMS") or "").strip():
+            return _env_flag("CLEVERTREE_AUTO_DRAIN_CLAIMS", default=False)
+        return False
+    return _env_flag("CLEVERTREE_AUTO_DRAIN_CLAIMS", default=False)
+
+
 def comments_path() -> Path:
     for key in ("CLEVERTREE_COMMENTS_PATH", "CLEVERTREE_PT_COMMENTS"):
         env = (os.environ.get(key) or "").strip()
@@ -572,15 +598,38 @@ def dispatch(
         return 200, result
 
     if action == "submit":
-        # Manual !investigate — Free-tier text SI; never a debate claim.
+        # Manual !question / !investigate — read-only Q&A; never a debate claim.
         raw_body = str(payload.get("body") or "").strip()
         try:
-            from clevertree_chat import investigate
+            from clevertree_chat import question
             from clevertree_chat.channel_asr import default_channel_reply
 
-            focus = investigate.parse_command(raw_body)
+            focus = question.parse_command(raw_body)
             if focus is not None:
                 nick = str(payload.get("name") or "").strip()
+                if not live_ai_enabled() or not question.enabled():
+                    msg = (
+                        "SI: host AI backends are paused (MCP-only curation). "
+                        "Use Cursor/Grok MCP get_decide_context."
+                    )
+                    return 200, {
+                        "ok": False,
+                        "question": True,
+                        "investigate": True,
+                        "queued": False,
+                        "reason": "live_ai_disabled",
+                        "message": msg,
+                        "view": view_topic(
+                            topic,
+                            visitor,
+                            str(query.get("subtopic") or payload.get("subtopic") or ""),
+                        ),
+                    }
+                cmd = (
+                    "investigate"
+                    if raw_body.lower().startswith("!investigate")
+                    else "question"
+                )
                 try:
                     from clevertree_chat import irc_log_cache
 
@@ -593,23 +642,26 @@ def dispatch(
                     )
                 except Exception:
                     pass
-                inv = investigate.request_investigate(
+                inv = question.request_question(
                     topic,
                     focus=focus,
                     nick=nick,
                     visitor=visitor,
                     source="web",
+                    command=cmd,
                     reply=default_channel_reply,
                 )
-                if inv.get("ok"):
+                if inv.get("ok") and not inv.get("deferred"):
                     try:
-                        drain_investigate_jobs(limit=1)
+                        drain_question_jobs(limit=1)
                     except Exception:
                         pass
                 return 200, {
                     "ok": True,
+                    "question": True,
                     "investigate": True,
                     "queued": bool(inv.get("ok")),
+                    "deferred": bool(inv.get("deferred")),
                     "reason": inv.get("reason") or "",
                     "message": inv.get("message") or "",
                     "job_id": inv.get("job_id"),
@@ -1025,9 +1077,49 @@ def dispatch(
             ),
         }
 
-    if action == "drain_investigate":
-        results = drain_investigate_jobs(limit=int(payload.get("limit") or 3))
+    if action in {"drain_investigate", "drain_question"}:
+        results = drain_question_jobs(limit=int(payload.get("limit") or 3))
         return 200, {"results": results, "count": len(results)}
+
+    if action in {"mcp_tools", "mcp_list"}:
+        from clevertree_chat import mcp_curation
+
+        return 200, {
+            "name": "clevertree-curation",
+            "tools": mcp_curation.tool_schemas(),
+            "auth_model": "public_read_authenticated_write",
+        }
+
+    if action == "mcp_call":
+        from clevertree_chat import mcp_curation
+
+        tool = str(payload.get("tool") or payload.get("name") or "").strip()
+        arguments = payload.get("arguments") or payload.get("args") or {}
+        if not isinstance(arguments, dict):
+            arguments = {}
+        auth = ""
+        if isinstance(headers, dict):
+            auth = str(headers.get("Authorization") or "")
+        auth = auth or str(payload.get("authorization") or "")
+        result = mcp_curation.call_tool(
+            tool,
+            arguments,
+            authorization=auth,
+            subject=str(payload.get("subject") or "") or None,
+        )
+        code = 200
+        err = str(result.get("error") or "")
+        if err.startswith("authentication"):
+            code = 401
+        elif err.startswith("admin") or err in {"repo_not_allowed", "write_denied"}:
+            code = 403
+        return code, result
+
+    if action == "drain_governor":
+        from clevertree_chat import governor
+
+        force = bool(payload.get("force"))
+        return 200, governor.drain_governor(force=force)
 
     if action == "quota_status":
         from clevertree_chat import quota
@@ -1040,7 +1132,13 @@ def dispatch(
         return 200, provider_status()
 
     if action == "text_complete":
-        # Ops / Phase-2 text SI probe — Groq first, Bedrock on rate-limit failover.
+        # Ops probe — disabled while MCP-only curation (CLEVERTREE_LIVE_AI=0).
+        if not live_ai_enabled():
+            return 503, {
+                "ok": False,
+                "error": "live_ai_disabled",
+                "hint": "Curation is MCP-only (Cursor/Grok). Set CLEVERTREE_LIVE_AI=1 to re-enable host providers.",
+            }
         from clevertree_chat.providers import ProviderError, complete_text
 
         messages = payload.get("messages")
@@ -1160,37 +1258,8 @@ def start_drain_worker(interval_s: float = 2.0) -> None:
         while not _drain_stop.is_set():
             try:
                 service = open_service()
-                dirty = _dirty_topics(service)
-                if dirty:
-                    with _lock:
-                        drained = service.debate.drain()
-                    if drained.commits:
-                        try:
-                            from clevertree_chat.batch_hooks import after_drain
-
-                            after_drain(service.debate, topics=list(dirty))
-                        except Exception:
-                            pass
-                        _persist()
-                        notice = drained.message or "Organized."
-                        for topic in dirty:
-                            view = view_topic(topic)
-                            HUB.broadcast(
-                                topic,
-                                {
-                                    "type": "batch.notice",
-                                    "topic": topic,
-                                    "notice": notice,
-                                    "view": view,
-                                },
-                            )
-                            HUB.broadcast(
-                                topic,
-                                {"type": "board.snapshot", "topic": topic, "view": view},
-                            )
-                            last_topics.add(topic)
-                # IRC log rotate/enqueue often; accept into SoT on a slower tick
                 ticks += 1
+                # Non-provider: IRC log rotate / optional transcript accept
                 try:
                     from clevertree_chat import irc_log_cache
 
@@ -1199,50 +1268,86 @@ def start_drain_worker(interval_s: float = 2.0) -> None:
                         drain_irc_log_jobs(limit=10)
                 except Exception:
                     pass
-                # Claim queue → SoT (heuristic Phase 1)
-                try:
-                    if ticks % 12 == 0:  # ~24s
-                        drain_claim_jobs(limit=10)
-                except Exception:
-                    pass
-                # Channel media ASR (Groq when GROQ_API_KEY set)
-                try:
-                    if ticks % 5 == 0:  # ~10s
-                        drain_channel_asr_jobs(limit=2)
-                except Exception:
-                    pass
-                # Media review covers (Groq vision) — slower slice, lower concurrency
-                try:
-                    if ticks % 8 == 0:  # ~16s
-                        drain_channel_media_review_jobs(limit=1)
-                except Exception:
-                    pass
-                # Manual !investigate text SI (Groq→Bedrock)
-                try:
-                    if ticks % 7 == 0:
-                        drain_investigate_jobs(limit=1)
-                except Exception:
-                    pass
-                # On-demand history translation fallback tick (worker also wakes on enqueue)
-                try:
-                    if ticks % 3 == 0:
-                        from clevertree_chat import translate
 
-                        translate.drain_pending(max_batches=2)
-                except Exception:
-                    pass
+                live_ai = live_ai_enabled()
+                if live_ai and auto_drain_claims_enabled():
+                    dirty = _dirty_topics(service)
+                    if dirty:
+                        with _lock:
+                            drained = service.debate.drain()
+                        if drained.commits:
+                            try:
+                                from clevertree_chat.batch_hooks import after_drain
+
+                                after_drain(service.debate, topics=list(dirty))
+                            except Exception:
+                                pass
+                            _persist()
+                            notice = drained.message or "Organized."
+                            for topic in dirty:
+                                view = view_topic(topic)
+                                HUB.broadcast(
+                                    topic,
+                                    {
+                                        "type": "batch.notice",
+                                        "topic": topic,
+                                        "notice": notice,
+                                        "view": view,
+                                    },
+                                )
+                                HUB.broadcast(
+                                    topic,
+                                    {
+                                        "type": "board.snapshot",
+                                        "topic": topic,
+                                        "view": view,
+                                    },
+                                )
+                                last_topics.add(topic)
+                    try:
+                        if ticks % 12 == 0:  # ~24s
+                            drain_claim_jobs(limit=10)
+                    except Exception:
+                        pass
+
+                if live_ai:
+                    # Provider-backed backlog drains — off when MCP-only
+                    try:
+                        from clevertree_chat import governor as gov
+
+                        if gov.should_run_drain("asr"):
+                            drain_channel_asr_jobs(limit=2)
+                            gov.mark_drain_ran("asr")
+                        if gov.should_run_drain("media_review"):
+                            drain_channel_media_review_jobs(limit=1)
+                            gov.mark_drain_ran("media_review")
+                        if gov.should_run_drain("investigate") or gov.should_run_drain(
+                            "question"
+                        ):
+                            drain_question_jobs(limit=1)
+                            gov.mark_drain_ran("investigate")
+                        if gov.should_run_drain("translate"):
+                            from clevertree_chat import translate
+
+                            translate.drain_pending(max_batches=2)
+                            gov.mark_drain_ran("translate")
+                        if ticks % 30 == 0:
+                            gov.drain_governor()
+                    except Exception:
+                        pass
             except Exception:
                 pass
             _drain_stop.wait(interval_s)
 
     _drain_thread = threading.Thread(target=loop, name="clevertree-drain", daemon=True)
     _drain_thread.start()
-    try:
-        from clevertree_chat import translate
+    if live_ai_enabled():
+        try:
+            from clevertree_chat import translate
 
-        translate.start_translate_worker()
-    except Exception:
-        pass
+            translate.start_translate_worker()
+        except Exception:
+            pass
 
 
 def stop_drain_worker() -> None:
@@ -1422,6 +1527,7 @@ def list_known_channels() -> list[dict]:
         "#flashback": "Flashback Repository",
         "#songwalker": "SongWalker",
         "#snesology": "SNESology",
+        "#staff": "Staff",
     }
     by_ch: dict[str, dict] = {}
 
@@ -1530,6 +1636,7 @@ def search_known_channels(q: str = "") -> list[dict]:
         "#flashback": "Flashback Repository",
         "#songwalker": "SongWalker",
         "#snesology": "SNESology",
+        "#staff": "Staff",
     }
     rows = {r["channel"]: dict(r) for r in list_known_channels() if r.get("channel")}
     policy_path = ROOT / "fronts" / "room" / "channel-policy.json"
@@ -1879,10 +1986,15 @@ def drain_channel_media_review_jobs(*, limit: int = 5) -> list[dict]:
 
 
 def drain_investigate_jobs(*, limit: int = 3) -> list[dict]:
-    """Drain pending !investigate jobs; reply in-channel (no tip mint / no debate dirty)."""
-    from clevertree_chat import channel_asr, investigate
+    """Alias: !investigate shares the !question queue."""
+    return drain_question_jobs(limit=limit)
 
-    return investigate.process_pending(
+
+def drain_question_jobs(*, limit: int = 3) -> list[dict]:
+    """Drain pending !question / !investigate jobs (Bunny + brief IRC; no tip mint)."""
+    from clevertree_chat import channel_asr, question
+
+    return question.process_pending(
         limit=limit,
         reply=channel_asr.default_channel_reply,
     )

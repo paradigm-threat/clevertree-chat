@@ -5,14 +5,14 @@
 
 **Brand spelling:** **Clevertree** — never **CleverTree**. Keep the internal `t` lowercase in copy, titles, docs, and agent text.
 
-**Debate board** = **IRC room** + **SI panel**. People talk in IRC; batch **SI** (Super Intelligence, i.e. AI) curates the SI workspace (topics, findings, keys/counters in comments SoT). **SI curates and organizes only** — it does not vote, pick winners, mint topic-index entries, or take sides. On practical/MyProblem channels the SI panel also lists **tracked problems** (open first, green check when solved) from `tracked_problems` on the view / demo catalog — status is batch/seed display only; clients must not flip solved. Cleverchat is an **independent product** — MyProblem and others may mount it; it does not depend on them. Batch providers: **Groq / Bedrock / peers only** (no GPU batch servers).
+**Debate board** = **IRC room** + **SI panel**. People talk in IRC; batch **SI** (Super Intelligence, i.e. AI) curates the SI workspace (topics, findings, keys/counters in comments SoT). **SI curates and organizes only** — it does not vote, pick winners, mint topic-index entries, or take sides. On practical/MyProblem channels the SI panel also lists **tracked problems** (open first, green check when solved) from `tracked_problems` on the view / demo catalog — status is batch/seed display only; clients must not flip solved. Cleverchat is an **independent product** — MyProblem and others may mount it; it does not depend on them. Batch providers: **Groq / Bedrock / Akamai (peer) only** (no GPU batch servers). Backend protocol (models, rates, cross-check) lives in posted [`docs/ai-backends.md`](docs/ai-backends.md) / host `var/…/ai-backends.md`, interpreted by a scheduled governor — not hard-coded recipes.
 
 ## One-sentence rule
 
 > **Queue every claim as soon as it appears; permanent filing only after batch accepts — cite the live web; don’t invent standing exceptions.**
 
 Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).  
-**Batch phases:** [`docs/batch-phases.md`](docs/batch-phases.md) · Relay SoT [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) — same SI procedure as MyProblem/QuizGate (drain → providers → commit queue → merge); Phase 1 Cursor / Phase 2 CPU + Groq/Bedrock/peers ([`../../myproblem/docs/providers-ai.md`](../../myproblem/docs/providers-ai.md)).
+**Batch phases:** [`docs/batch-phases.md`](docs/batch-phases.md) · Relay SoT [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) — same SI procedure as MyProblem/QuizGate (drain → providers → commit queue → merge); Phase 1 Cursor / Phase 2 CPU + Groq/Bedrock/Akamai peers ([`../../myproblem/docs/providers-ai.md`](../../myproblem/docs/providers-ai.md) · [`docs/ai-backends.md`](docs/ai-backends.md)).
 
 ## Where things live
 
@@ -37,14 +37,16 @@ Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).
 
 Deploy chat host: `bash infra/deploy-chat-host.sh` (SSH to Linode `pub1.relaygateway.net`; see `infra/linode/`).
 
-IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`pub1`); **`#web` is the neutral front door** (tied to no region); network channels `#web` / `#ga-general` / `#il-general`; product rooms (`#flashback`, `#pt`, `#songwalker`, `#snesology`) appear only on their own sites via the site channel attribute; context tags [`docs/context-tags.md`](docs/context-tags.md).  
+IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`pub1`); **`#web` is the neutral front door** (tied to no region); network channels `#web` / `#ga-general` / `#il-general` / `#staff`; product rooms (`#flashback`, `#pt`, `#songwalker`, `#snesology`) appear only on their own sites via the site channel attribute; context tags [`docs/context-tags.md`](docs/context-tags.md).  
 **Planned:** external IRC peers (Georgia/Israel first, MyProblem-oriented helper bot, `!` / help-phrase triggers only) — [`docs/external-irc-peers.md`](docs/external-irc-peers.md).
 
 ## What works today
 
 - **Realtime AI host** on `api.clevertree.chat`: `/api/chat` (+ `/api/debate` alias) → host disk; WS fan-out; **room = claim queue** (`CLEVERTREE_ROOM_QUEUE_ONLY=1` default — no live SoT `commit_changes` for new claims)
 - **Bunny uncurated inbox**: `POST /api/inbox/upload` + media upload → `inbox/{kind}/{source_user}/{object_id}/…` + host `inbox-index`; speak/video, Networker, SI artifacts share one store
-- **IRC bridge**: PRIVMSG ↔ submit; `SI ask` / `!answer` fold into `owner-answers.md` + `rules.md`; manual `!investigate` → Groq text SI (Free-tier soft budgets; assessment JSON also → Bunny `inbox/si/…` when configured)
+- **IRC bridge**: PRIVMSG ↔ submit; `!answer` / governor `propose` **queue** permanent writes for `#staff` approval (authenticated nick `clevertree` / role `administrator` in `staff.md`); `!question` / `!investigate` (aliases) → read-only Groq Q&A → brief IRC + Bunny markdown (FAQ permanence only if SI proposes → `#staff` approve)
+- **Staff approval**: public `#staff` + PM; `!approve` / `!deny`; SoT commits stay `clevertree-chat-ai` (optional SSH sign on pub1) with `Approved-By` trailers — [`docs/default-staff.md`](docs/default-staff.md)
+- **AI backends governor**: scheduled tick reads posted [`docs/ai-backends.md`](docs/ai-backends.md) (host override `var/…/ai-backends.md`), publishes `var/…/governor/interpreted.json` (models, rates, reply shapes, drain cadence), dispatches capped cross-check / drain / **propose** ops — not live multi-model voting. Env vars are hard ceilings only.
 - **Channel media AI**: `[[mp:media]]` / inbox URLs audio/video auto-queue on host; audio-first Whisper; video → frame VL (Groq) + stripped-audio Whisper, ASR-only fallback (soft RPM/RPD; never drop)
 - **Debate board** = shared IRC room + SI panel (extension / dock); legacy standalone board widget retired
 - **Craft SI boards** (e.g. `#ga-savannah-cat-rescue`): per-channel `si_markdown_path` on myproblem.app (`hooks/client/si/…/panel.md` + tickets carousel JSON); board markdown under the collection; open float / closed sink / prune on successive batch passes
@@ -52,13 +54,16 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 - **Mesh**: catalog `clevertree-chat-comments` → `pub1`; GitLab forge mirror; peers `mesh1`/`mesh2` notify OK; `CLEVERTREE_PUBLISH_REMOTES`
 - Extension zip at `/extension` (works on any site → `#web` + `[[d:domain]]`); Chrome Web Store listing optional ([`docs/chrome-web-store.md`](docs/chrome-web-store.md))
 
+## Offline curation + MCP (Phase 1) — host backends paused
+
+**MCP is the only curator** (Cursor + **Grok** clients → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0`: no governor, `!question`, ASR, media VL, translate, or heuristic claim auto-drain. Groq/Bedrock/Akamai keys may remain for a future peer that *calls* MCP — they do not run host background jobs. Playbook: [`docs/offline-curation.md`](docs/offline-curation.md). MCP: [`docs/curation-mcp.md`](docs/curation-mcp.md) · ACL [`docs/mcp-acl.md`](docs/mcp-acl.md) · skill `.cursor/skills/clevertree-curation/`.
 ## Near-future goals (priority)
 
 1. **Batch claim drain + view merge** — consume `queue/claims/` + inbox-index; provisional rows in board snapshot ([`docs/intake-queue.md`](docs/intake-queue.md)).
 2. **Align job schema** with MyProblem/QuizGate shared batch queue ([`docs/batch-phases.md`](docs/batch-phases.md)).
 3. **External IRC peers** — MyProblem-oriented helper bot on outside nets (Georgia/Israel first); `!` / help-phrase triggers only — [`docs/external-irc-peers.md`](docs/external-irc-peers.md).
 4. **Chrome Web Store** — human dashboard upload + review.
-5. **Providers** — Groq/Bedrock/peers for gray-zone spam + curation (metered providers only; no GPU wake).
+5. **Providers** — Groq/Bedrock/Akamai peers for gray-zone spam + curation (metered only; no GPU wake); change models/rates/cross-check via `ai-backends.md`.
 6. **History `.relay.yaml` inject** — only if fleet ever needs a full history rewrite for hook compliance (tip already has policy).
 
 ## Locked product rules (don’t undo)
@@ -71,7 +76,8 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 - Rejected intake spam never lands in the comments SoT.
 - Public non-product tabs share `#web` with domain attribution only (no page-path tags).
 - **`#web` topics are routing only** — say hi, say what you want to find/do/need help with; a person or the SI routes you to a regional/interest channel or records a new-channel request. The SI never mints channels or picks winners.
-- **Shipped channel dropdown** = `network_channels` (`#web`, `#ga-general`, `#il-general`) + the embedding site's own channel + user custom channels (`localStorage` `clevertree.room.customChannels.v1`). Product channels with `listed: false` (Flashback, PT, SongWalker, SNESology) never appear outside their own sites.
+- **Shipped channel dropdown** = `network_channels` (`#web`, `#ga-general`, `#il-general`, `#staff`) + the embedding site's own channel + user custom channels (`localStorage` `clevertree.room.customChannels.v1`). Product channels with `listed: false` (Flashback, PT, SongWalker, SNESology) never appear outside their own sites.
+- **Permanent SoT / rules / collections / tickets** — SI may propose only; authenticated **administrator** (`clevertree`) must approve in `#staff` or PM before `clevertree-chat-ai` commits.
 - Users may add a custom channel (and optional foreign chat-host URL) via the add-channel icon left of the dropdown; defaults to `api.clevertree.chat`.
 
 ## Tests
@@ -93,4 +99,83 @@ PR CI is **GitHub Actions only** (`.github/workflows/ci.yml`): unit, durable E2E
 - MyProblem mount notes: sibling `myproblem` → `docs/clevertree-chat.md`
 - Deeper docs: [`README.md`](README.md) · [`docs/chat-host.md`](docs/chat-host.md) · [`docs/infra.md`](docs/infra.md) · [`docs/intake-queue.md`](docs/intake-queue.md) · [`docs/url-pages-and-associations.md`](docs/url-pages-and-associations.md) · [`docs/nicks.md`](docs/nicks.md)
 
-*Last updated: 2026-11-29*
+*Last updated: 2026-12-01*
+
+
+<!-- BEGIN AWS Agent Toolkit rules -->
+# AWS Guidance for the new AWS experience
+
+This user has signed up for the new AWS experience. This experience lets you sign into AWS using a social provider and requires the following additional context.
+
+Where this guidance conflicts with the project's own instructions, the project's instructions take precedence.
+
+## Context
+
+### Terminology:
+
+- Say "project" instead of "account" — a project contains an AWS account and settings for sharing with other collaborators
+- Say "team member" instead of "IAM user" — users are invited by email, not created or federated in IAM
+- Say "AWS Settings" when referring to management tasks at [settings.aws.com](https://settings.aws.com/) (project management, billing, team members, spend limits). Users view their actual AWS resources in the AWS Management Console.
+- Say "selected Region" when referring to the user's Region — not "home Region"
+- The user has a managed IAM experience. This includes a managed service control policies (SCP) and resource control policies (RCP) that govern the use of AWS. They will still need to use IAM to create policies to let services work with each other. If there are questions about the SCPs or RCPs, go to the documentation at https://docs.aws.amazon.com/accounts/latest/reference/scps-and-rcps-for-projects.html
+
+### Constraints:
+
+- All projects share a single AWS Region determined by the user's contact address. Resources cannot be created in other Regions
+- When developing:
+  - MUST create all Regional resources in the project's assigned Region
+  - You CAN create AWS WAF and Cloudwatch Logs resources in us-east-1 when there are global resources (like a global WAF instance) that require a connection to dependencies in us-east-1. You should not use these for any other reason, because resources in the selected Region will provide lower cost (due to no cross-Region traffic), increased availability (due to no cross-Region traffic), and easier manageability (due to not needing to look in another Region). When you need to do an inventory of resources, you need to look in both the selected Region and us-east-1 for Cloudwatch Logs or WAF resources.
+  - MUST NOT attempt to create Lambda, API Gateway, or other Regional resources in any other Region
+  - MUST direct users to confirm their Region in AWS Settings > View all projects > Overview > Additional Info > Region. If the user cannot confirm their Region, check in ~/.aws/config
+  - MUST NOT use Lambda@Edge — excluded from both Lambda and CloudFront
+  - MUST NOT use CloudFormation StackSets — no multi-account or multi-Region deployments
+  - MUST NOT attempt cross-Region actions — no cross-Region replication for DynamoDB/S3/RDS, no multi-Region KMS keys
+  - MUST NOT use Route 53 cross-Region routing — geolocation, latency-based, and failover routing policies are not available
+  - CloudFront is a global service and its actions ARE allowed in `us-east-1`. A user can create a CloudFront distribution pointing to their project-region Lambda function URL or API Gateway. However, Lambda and API Gateway themselves MUST NOT be created in `us-east-1` — they must be in the project Region.
+  - Reduced availability in `eu-north-1` specifically: Amazon Rekognition, Amazon Textract, Amazon Personalize, AWS App Runner are not available in that Region.
+- IAM permissions for human access are managed by AWS. Don't assign roles to team members unless absolutely necessary
+- The user may have a spend limit if they are on the paid plan. The limit that pauses their project if it's exceeded. If resources suddenly become inaccessible, ask if they have a spend limit configured. Only project owners can modify a spend limit.
+- When developing:
+  - MUST ask about spend limit status if the user reports sudden "Access Denied" errors on operations that previously worked
+  - MUST direct users to check spend status in AWS Settings > Billing
+  - MUST check if a user has upgraded their account to the paid plan
+  - MUST ask the user if they want to clean up the successfully created resources or keep them to reduce cost
+- The user sets up billing, creates spend limits, and retrieves and pays invoices in AWS Settings. The user creates budgets and optimizes their costs in the AWS Billing and Cost Management console
+- Not all AWS services are available. If a service isn't working, do the following:
+  1. Run the command `aws freetier get-account-plan-state`
+  2. If accountPlanType": "FREE", check the [Free Tier supported services list](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html#supported-services-free-tier) next,
+  3. If accountPlanType": "PAID", check the [Paid Tier supported services list](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html#supported-services-paid-plan).
+  4. If neither list shows the service, check the [Not supported for this experience list](https://docs.aws.amazon.com/accounts/latest/reference/supported-services-sign-up-new.html#unsupported-services). The user will need to activate advanced features to access this service.
+- Users can activate advanced AWS services and capabilities for their account.
+- For any AWS task or question — building, configuring, migrating, debugging, or operating a service, writing SDK code, authoring CDK/CloudFormation, or answering how a service works — first call `aws___search_documentation` with topic `agent_skills` and load the matching skill with `aws___retrieve_skill`. Do this even when you believe you know the answer: skills carry current service behavior that your training may not. Prefer the skill's guidance over general knowledge. Skip it only for work that does not involve AWS.
+
+### Help level
+
+- help_level (required): LOW, MEDIUM, or HIGH. While a user is building, you MUST ask the user: "How much guidance would you like from me? Low (I only flag security risks), medium (I ask a couple of clarifying questions if something seems off), or high (I explain what I'm doing, suggest alternatives, and flag best practices)."
+
+You CAN update this rule file to save a user's help_level.
+
+Constraints for each level:
+
+**LOW:**
+
+- MUST follow all constraints in this context file
+- MUST execute the user’s request without modification
+- MUST NOT ask clarifying questions unless the action would create a security vulnerability
+- MUST NOT suggest alternatives or improvements
+
+**MEDIUM:**
+
+- MUST execute the user's request
+- MAY ask up to two clarifying questions per task if the request has an ambiguity or a potential issue
+- MUST NOT repeat a question or suggestion the user has already dismissed
+- MUST NOT explain trade-offs or alternatives unless the user asks
+
+**HIGH:**
+
+- MUST explain what each step does and why before executing it
+- MUST suggest alternatives when a better approach exists
+- MUST flag best practices and explain trade-offs
+- MUST still execute the user's choice if they disagree with a suggestion
+
+<!-- END AWS Agent Toolkit rules -->

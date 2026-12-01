@@ -12,6 +12,12 @@ If someone sends without a real name (empty / `anon` / `you`), the room **mints*
 
 No mint on cold load — only when about to post.
 
+## Administrator nick vs bots
+
+- Soft-claim **reserved** names include `clevertree`, `clevertree-si`, `nickserv`, … — guests cannot soft-claim them.
+- Bridge / SI bots: `clevertree-si`, `clevertree-ai`, `relay-bot` (`CLEVERTREE_IRC_BOT_NICKS`).
+- Human **administrator** nick is **`clevertree`** (Ergo NickServ / SASL) — not on the bot denylist. Role designation: comments SoT `staff.md` (template [`default-staff.md`](default-staff.md)).
+
 ## Future: durable identity if IRC is rebuilt
 
 Today the IRC network (Ergo on pub1) may be wiped and rebuilt; soft claims live on host disk and visitors re-register by posting again. Longer term we want a **passworded contributor identity** (and historic contribution map) that survives a full IRC rebuild — separate from guest minting. Out of scope until that store exists; do not invent standing exceptions in the meantime.

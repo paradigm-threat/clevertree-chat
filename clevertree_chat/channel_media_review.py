@@ -280,7 +280,13 @@ DEFAULT_VISION_MODEL = "qwen/qwen3.8-27b"
 
 
 def vision_model() -> str:
-    return (os.environ.get("GROQ_VISION_MODEL") or DEFAULT_VISION_MODEL).strip()
+    env = (os.environ.get("GROQ_VISION_MODEL") or DEFAULT_VISION_MODEL).strip()
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.model_for("vision", env_fallback=env) or env
+    except Exception:
+        return env
 
 
 def _png_wh(data: bytes) -> tuple[int, int] | None:

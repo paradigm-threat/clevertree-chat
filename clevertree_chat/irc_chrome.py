@@ -179,7 +179,7 @@ def is_privileged_actor(*, visitor: str = "", nick: str = "", token: str = "") -
         for n in (
             os.environ.get(
                 "CLEVERTREE_IRC_BOT_NICKS",
-                "clevertree-si,clevertree-ai,clevertree,relay-bot",
+                "clevertree-si,clevertree-ai,relay-bot",
             )
             or ""
         ).split(",")

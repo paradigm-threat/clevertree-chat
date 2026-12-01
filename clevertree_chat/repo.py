@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -116,21 +117,50 @@ class CommentsRepo:
             self._run(["git", "push", str(remote), self.BRANCH])
 
 
+def git_signing_key() -> str:
+    return (os.environ.get("CLEVERTREE_GIT_SIGNING_KEY") or "").strip()
+
+
+def git_allowed_signers() -> str:
+    return (os.environ.get("CLEVERTREE_GIT_ALLOWED_SIGNERS") or "").strip()
+
+
 def git_commit_command(message: str) -> list[str]:
-    """The commit argv. Identity is -c on this command, never git config."""
-    return [
+    """The commit argv. Identity is -c on this command, never git config.
+
+    When ``CLEVERTREE_GIT_SIGNING_KEY`` is set, enable SSH commit signing
+    (requires a real git binary — Dulwich cannot SSH-sign).
+    """
+    cmd = [
         "git",
         "-c",
         f"user.name={SERVICE_ID}",
         "-c",
         f"user.email={SERVICE_EMAIL}",
-        "commit",
-        "-m",
-        message,
     ]
+    key = git_signing_key()
+    if key:
+        cmd.extend(
+            [
+                "-c",
+                "gpg.format=ssh",
+                "-c",
+                f"user.signingkey={key}",
+                "-c",
+                "commit.gpgsign=true",
+            ]
+        )
+        allowed = git_allowed_signers()
+        if allowed:
+            cmd.extend(["-c", f"gpg.ssh.allowedSignersFile={allowed}"])
+    cmd.extend(["commit", "-m", message])
+    return cmd
 
 
 def _commit(path: Path, message: str) -> None:
+    key = git_signing_key()
+    if key and os.environ.get("CLEVERTREE_GIT_FALLBACK", "").strip() == "1":
+        raise RuntimeError("signed SoT commits require real git (unset CLEVERTREE_GIT_FALLBACK)")
     git_run(git_commit_command(message), path)
 
 

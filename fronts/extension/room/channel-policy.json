@@ -232,7 +232,8 @@
   "network_channels": [
     "#web",
     "#ga-general",
-    "#il-general"
+    "#il-general",
+    "#staff"
   ],
   "mirrors": [
     "pub1.relaygateway.net",

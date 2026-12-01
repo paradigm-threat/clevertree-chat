@@ -83,7 +83,7 @@ class IrcBridge:
         # Nicks that must never re-trigger AI / bridge actions (own + future AI).
         raw_bots = os.environ.get(
             "CLEVERTREE_IRC_BOT_NICKS",
-            "clevertree-si,clevertree-ai,clevertree,relay-bot",
+            "clevertree-si,clevertree-ai,relay-bot",
         )
         self._bot_nicks = {
             n.strip().lower() for n in raw_bots.split(",") if n.strip()
@@ -193,6 +193,7 @@ class IrcBridge:
                     "ga-savannah-cat-rescue",
                     "il-general",
                     "web",
+                    "staff",
                     "songwalker",
                     "snesology",
                 ):
@@ -234,8 +235,11 @@ class IrcBridge:
         target = msg.get("target") or ""
         text = (msg.get("text") or "").strip()
         msgid = (msg.get("msgid") or "").strip()
-        if not text or not target.startswith("#"):
+        tags = msg.get("tags") if isinstance(msg.get("tags"), dict) else {}
+        if not text:
             return
+        # PMs: staff approve/deny only (no debate submit).
+        is_channel = target.startswith("#")
         client = self._client
         nick_l = nick.lower()
         if client and nick_l == client.nick.lower():
@@ -243,6 +247,8 @@ class IrcBridge:
         # Never act on bridge / AI bot traffic (incl. nick collision suffixes stripped loosely)
         base_nick = nick_l.split("_")[0] if nick_l else ""
         if nick_l in self._bot_nicks or base_nick in self._bot_nicks:
+            if not is_channel:
+                return
             # Still cache msgid for pin resolution when bots speak.
             topic_bot = topic_for_channel(self.prefix, target)
             if topic_bot and msgid:
@@ -264,11 +270,23 @@ class IrcBridge:
         # Skip CTCP
         if text.startswith("\x01"):
             return
+        body = strip_matching_nick_prefix(text, nick)
+        # Staff approval channel / PM — never debate SoT
+        try:
+            from clevertree_chat import staff_approval
+
+            if staff_approval.handle_staff_message(nick, target, body, tags=tags):
+                return
+        except Exception as exc:
+            log.warning("staff approval handler: %s", exc)
+        if not is_channel:
+            return
         topic = topic_for_channel(self.prefix, target)
         if not topic:
             return
+        if topic == "staff":
+            return
         # Cache wire line + msgid for pin resolution (body without redundant <nick>).
-        body = strip_matching_nick_prefix(text, nick)
         row_id = msgid
         try:
             from clevertree_chat import irc_log_cache
@@ -286,7 +304,7 @@ class IrcBridge:
                 row_id = str(appended["id"])
         except Exception:
             pass
-        # Owner answer → fold into rules / KB (not a debate post)
+        # Owner answer → propose staff approval (administrator may still force via approve)
         lower = body.lower()
         if lower.startswith("!answer ") or lower.startswith("si answer:"):
             answer = body.split(" ", 1)[1].strip() if " " in body else ""
@@ -294,16 +312,21 @@ class IrcBridge:
                 answer = body.split(":", 1)[1].strip()
             if answer:
                 try:
-                    self._fold_owner_answer(topic, answer, nick)
+                    self._fold_owner_answer(topic, answer, nick, tags=tags)
                 except Exception as exc:
                     log.warning("IRC answer fold failed: %s", exc)
             return
-        # Manual text SI — Free-tier gated; never a debate claim
-        if lower == "!investigate" or lower.startswith("!investigate "):
+        # Read-only Q&A — !question / !investigate (same path); never a debate claim
+        if (
+            lower == "!investigate"
+            or lower.startswith("!investigate ")
+            or lower == "!question"
+            or lower.startswith("!question ")
+        ):
             try:
-                self._request_investigate(topic, body, nick)
+                self._request_question(topic, body, nick)
             except Exception as exc:
-                log.warning("IRC investigate failed: %s", exc)
+                log.warning("IRC question/investigate failed: %s", exc)
             return
         # Other !commands stay out of the debate map
         if body.startswith("!"):
@@ -316,39 +339,61 @@ class IrcBridge:
             log.warning("IRC→submit failed: %s", exc)
             self._echo_ids.discard(fp)
 
-    def _request_investigate(self, topic: str, text: str, nick: str) -> None:
-        from clevertree_chat import investigate
+    def _request_question(self, topic: str, text: str, nick: str) -> None:
+        from clevertree_chat import question
         from clevertree_chat.channel_asr import default_channel_reply
+        from clevertree_chat.live_runtime import live_ai_enabled
 
-        focus = investigate.parse_command(text)
+        focus = question.parse_command(text)
         if focus is None:
             return
-        # Wire line already cached in _on_privmsg (with msgid when present).
-        result = investigate.request_investigate(
+        # MCP-only cutover: no enqueue / no provider drain kick
+        if not live_ai_enabled() or not question.enabled():
+            default_channel_reply(
+                topic,
+                "SI: host AI backends are paused (MCP-only curation). "
+                "Use Cursor/Grok → https://api.clevertree.chat/mcp "
+                "(get_decide_context). Staff !approve still works.",
+                "clevertree-si",
+            )
+            return
+        cmd = "investigate" if text.strip().lower().startswith("!investigate") else "question"
+        result = question.request_question(
             topic,
             focus=focus,
             nick=nick,
             source="irc",
+            command=cmd,
             reply=default_channel_reply,
         )
-        if result.get("ok"):
-            # Kick an immediate drain so the reply isn't stuck on the 10s tick.
+        if result.get("ok") and not result.get("deferred"):
             try:
-                from clevertree_chat.live_runtime import drain_investigate_jobs
+                from clevertree_chat.live_runtime import drain_question_jobs
 
-                drain_investigate_jobs(limit=1)
+                drain_question_jobs(limit=1)
             except Exception as exc:
-                log.warning("investigate drain kick failed: %s", exc)
+                log.warning("question drain kick failed: %s", exc)
+    def _fold_owner_answer(
+        self,
+        topic: str,
+        answer: str,
+        nick: str,
+        *,
+        tags: dict[str, Any] | None = None,
+    ) -> None:
+        """Queue (or apply) an owner answer into owner-answers.md + rules.md.
 
-    def _fold_owner_answer(self, topic: str, answer: str, nick: str) -> None:
-        """Append human answer into owner-answers.md and a rules.md note."""
+        Permanent rules folds require staff approval unless the speaker is an
+        authenticated administrator (then still queued with auto-announce so
+        history is clear; admin may ``!approve`` immediately).
+        """
         from clevertree_chat import live_runtime as live
+        from clevertree_chat import staff_approval
+        from clevertree_chat.staff_roles import is_authoritative_admin
 
         service = live.open_service()
         root = Path(service.debate.repo.path)
         page = topic  # review rooms use page==topic
-        base = root / "pages" / page / "topics" / topic
-        base.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         line = f"- ({stamp}) <{nick}> {answer.strip()}\n"
         answers_rel = f"pages/{page}/topics/{topic}/owner-answers.md"
@@ -367,14 +412,29 @@ class IrcBridge:
         note = f"\n## Owner answer ({topic})\n\n{answer.strip()}\n"
         if note.strip() not in rules_prev:
             writes[rules_rel] = rules_prev.rstrip() + "\n" + note
-        service.debate.repo.commit_changes(
-            writes, [], f"fold IRC owner answer for {topic}", nick[:40] or "irc"
+        item = staff_approval.enqueue(
+            kind="rules",
+            summary=f"fold IRC owner answer for {topic} from {nick}",
+            writes=writes,
+            source=f"irc:!answer:{topic}",
+            meta={"nick": nick, "topic": topic},
+            announce=True,
         )
-        live._persist()
         client = self._client
         if client and client.ready:
             ch = self.ensure_channel(topic)
-            client.privmsg(ch, f"Noted owner answer from {nick}. Folded into rules.")
+            if is_authoritative_admin(nick, tags, repo_root=root):
+                client.privmsg(
+                    ch,
+                    f"Owner answer from {nick} queued as {item['id']} "
+                    f"(administrator — !approve {item['id']} in #staff or PM).",
+                )
+            else:
+                client.privmsg(
+                    ch,
+                    f"Owner answer from {nick} proposed as {item['id']} — "
+                    "awaiting administrator approval in #staff.",
+                )
 
     def _submit_from_irc(self, topic: str, body: str, nick: str, *, msgid: str = "") -> None:
         from clevertree_chat import live_runtime as live

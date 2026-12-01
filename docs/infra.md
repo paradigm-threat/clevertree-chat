@@ -12,7 +12,7 @@ Cleverchat is an independent product repo. Other apps (including MyProblem) may 
 
 **Batch SI = Groq / Bedrock / peers only** (Phase 1 Cursor drain; Phase 2 automated provider drain). No GPU batch servers. Log and publicize `$/request` when provider calls land.
 
-Curator commits use the service id `clevertree-chat-ai`. A person's name is never the author of a rewritten room. Each batch commit can be published to every local remote that serves the comments branch. The index and the files it points at are part of that commit.
+Curator commits use the service id `clevertree-chat-ai`. A person's name is never the author of a rewritten room. On pub1, set `CLEVERTREE_GIT_SIGNING_KEY` (SSH) so SoT commits are signed; gated writes also carry trailers `Approved-By:`, `Approval-Id:`, `Host: pub1` after `#staff` approval. Each batch commit can be published to every local remote that serves the comments branch. The index and the files it points at are part of that commit.
 
 ## Any URL
 
@@ -24,7 +24,7 @@ The always-on path is this site's API, `POST /api/debate` and `GET /api/debate`.
 
 The batch path is the curator (heuristic today; providers when wired). Drain consumes the intake queue, then runs the phase-1 engine plus `batch_hooks` on **accepted** content.
 
-Owner answers on IRC (`!answer …` or `si answer: …`) fold into `owner-answers.md` and `rules.md`.
+Owner answers on IRC (`!answer …` or `si answer: …`) are **proposed** into the staff approval queue (see `staff.md` / `#staff`); they land in `owner-answers.md` / `rules.md` only after an authenticated administrator approves.
 
 Full comments SoT: mount via PVC (or `scripts/bootstrap_comments_checkout.sh`). Marker `.clevertree-full-sot` skips fixture seed. Set `CLEVERTREE_SEED_FIXTURES=0` on Intake.
 

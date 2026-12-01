@@ -100,28 +100,70 @@ def _int_env(name: str, default: int) -> int:
 
 
 def investigate_cooldown_s() -> int:
-    return _int_env("CLEVERTREE_INVESTIGATE_COOLDOWN_S", 600)
+    ceiling = _int_env("CLEVERTREE_INVESTIGATE_COOLDOWN_S", 600)
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.rate_hint(
+            "investigate_cooldown_s", env_ceiling=ceiling, default=600
+        )
+    except Exception:
+        return ceiling
 
 
 def investigate_daily_max() -> int:
-    return _int_env("CLEVERTREE_INVESTIGATE_DAILY_MAX", 48)
+    ceiling = _int_env("CLEVERTREE_INVESTIGATE_DAILY_MAX", 48)
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.rate_hint(
+            "investigate_daily_max", env_ceiling=ceiling, default=48
+        )
+    except Exception:
+        return ceiling
 
 
 def asr_soft_rpd() -> int:
-    return _int_env("CLEVERTREE_ASR_SOFT_RPD", 1500)
+    ceiling = _int_env("CLEVERTREE_ASR_SOFT_RPD", 1500)
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.rate_hint("asr_soft_rpd", env_ceiling=ceiling, default=1500)
+    except Exception:
+        return ceiling
 
 
 def asr_soft_rpm() -> int:
-    return _int_env("CLEVERTREE_ASR_SOFT_RPM", 15)
+    ceiling = _int_env("CLEVERTREE_ASR_SOFT_RPM", 15)
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.rate_hint("asr_soft_rpm", env_ceiling=ceiling, default=15)
+    except Exception:
+        return ceiling
 
 
 def vision_soft_rpd() -> int:
     # Free-tier qwen ITPM is tight (~7k); keep day volume modest.
-    return _int_env("CLEVERTREE_VISION_SOFT_RPD", 200)
+    ceiling = _int_env("CLEVERTREE_VISION_SOFT_RPD", 200)
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.rate_hint(
+            "vision_soft_rpd", env_ceiling=ceiling, default=200
+        )
+    except Exception:
+        return ceiling
 
 
 def vision_soft_rpm() -> int:
-    return _int_env("CLEVERTREE_VISION_SOFT_RPM", 4)
+    ceiling = _int_env("CLEVERTREE_VISION_SOFT_RPM", 4)
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.rate_hint("vision_soft_rpm", env_ceiling=ceiling, default=4)
+    except Exception:
+        return ceiling
 
 
 def vision_cooldown_floor_s() -> float:
@@ -130,12 +172,28 @@ def vision_cooldown_floor_s() -> float:
 
 def translate_soft_rpd() -> int:
     # Leave room under Groq Free-tier 1,000 RPD for !investigate and bursts.
-    return _int_env("CLEVERTREE_TRANSLATE_SOFT_RPD", 600)
+    ceiling = _int_env("CLEVERTREE_TRANSLATE_SOFT_RPD", 600)
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.rate_hint(
+            "translate_soft_rpd", env_ceiling=ceiling, default=600
+        )
+    except Exception:
+        return ceiling
 
 
 def translate_soft_rpm() -> int:
     # Leave room under Groq Free-tier 30 RPM (and 8K TPM).
-    return _int_env("CLEVERTREE_TRANSLATE_SOFT_RPM", 12)
+    ceiling = _int_env("CLEVERTREE_TRANSLATE_SOFT_RPM", 12)
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.rate_hint(
+            "translate_soft_rpm", env_ceiling=ceiling, default=12
+        )
+    except Exception:
+        return ceiling
 
 
 def translate_cooldown_floor_s() -> float:

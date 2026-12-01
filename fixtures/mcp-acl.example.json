@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "subjects": {
+    "clevertree": { "role": "admin", "repos": ["*"] },
+    "ops-token": { "role": "admin", "repos": ["*"] },
+    "reviewer@example.com": {
+      "role": "repo_reviewer",
+      "repos": ["clevertree-chat-comments"]
+    },
+    "all-review@example.com": {
+      "role": "all_repos_reviewer",
+      "repos": ["*"]
+    }
+  }
+}

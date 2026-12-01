@@ -146,6 +146,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
             self.path.startswith("/api/chat")
             or self.path.startswith("/api/debate")
             or self.path.startswith("/api/inbox")
+            or self.path.startswith("/mcp")
+            or self.path.startswith("/api/mcp")
         ):
             self.send_response(204)
             self._cors()
@@ -174,6 +176,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
         path = parsed.path or "/"
         if parsed.path in ("/api/chat/ws", "/api/chat/ws/"):
             return self._websocket(parsed)
+        if path in {"/mcp", "/mcp/", "/api/mcp", "/api/mcp/", "/api/mcp/tools"}:
+            return self._mcp_http(parsed, {}, method="GET")
         if parsed.path.startswith("/api/chat") or parsed.path.startswith("/api/debate"):
             return self._api(parsed, {})
         if path == "/robots.txt":
@@ -226,6 +230,15 @@ class ChatHandler(SimpleHTTPRequestHandler):
             return self._inbox_index_upsert(parsed)
         if parsed.path in INBOX_UPLOAD_PATHS or parsed.path.startswith("/api/inbox/"):
             return self._inbox_upload(parsed)
+        if (
+            parsed.path.startswith("/mcp")
+            or parsed.path.startswith("/api/mcp")
+        ):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BYTES + 1024:
+                return self._json(413, {"error": "file_too_large", "max_bytes": MAX_BYTES})
+            payload = json.loads(self.rfile.read(length).decode() or "{}") if length else {}
+            return self._mcp_http(parsed, payload, method="POST")
         if parsed.path.startswith("/api/chat") or parsed.path.startswith("/api/debate"):
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BYTES + 1024:
@@ -508,6 +521,89 @@ class ChatHandler(SimpleHTTPRequestHandler):
         )
         return self._json(200, result)
 
+    def _mcp_http(self, parsed, payload: dict, *, method: str = "GET"):
+        """Public-read curation/fleet MCP over HTTP (Grok + curl). Writes need Bearer."""
+        from clevertree_chat import mcp_curation
+
+        auth = self.headers.get("Authorization") or ""
+        path = (parsed.path or "").rstrip("/") or "/mcp"
+        try:
+            if method == "GET" or (
+                isinstance(payload, dict)
+                and not payload
+                and path.endswith(("/mcp", "/api/mcp", "/api/mcp/tools"))
+            ):
+                body = {
+                    "name": "clevertree-curation",
+                    "auth_model": "public_read_authenticated_write",
+                    "inbox": "admin_only",
+                    "tools": mcp_curation.tool_schemas(),
+                    "how": {
+                        "list": "GET /mcp",
+                        "call": 'POST /mcp {"tool":"get_decide_context","arguments":{"tip":"web"}}',
+                        "write": "Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN",
+                        "clients": {"Grok": "MCP client", "Cursor": "stdio scripts/mcp_curation_server.py", "Groq": "live host backend only"},
+                    },
+                }
+                return self._json(200, body)
+
+            # JSON-RPC tools/call or convenience {tool, arguments}
+            if isinstance(payload, dict) and payload.get("method") == "tools/call":
+                params = payload.get("params") or {}
+                name = (params.get("name") or "").strip()
+                arguments = params.get("arguments") or {}
+                result = mcp_curation.call_tool(
+                    name,
+                    arguments if isinstance(arguments, dict) else {},
+                    authorization=auth,
+                )
+                return self._json(
+                    200,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": payload.get("id"),
+                        "result": result,
+                    },
+                )
+            if isinstance(payload, dict) and payload.get("method") == "tools/list":
+                return self._json(
+                    200,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": payload.get("id"),
+                        "result": {"tools": mcp_curation.tool_schemas()},
+                    },
+                )
+
+            name = str(payload.get("tool") or payload.get("name") or "").strip()
+            arguments = payload.get("arguments") or payload.get("args") or {}
+            if not name:
+                return self._json(400, {"ok": False, "error": "tool_required"})
+            if not isinstance(arguments, dict):
+                arguments = {}
+            subject = payload.get("subject")
+            result = mcp_curation.call_tool(
+                name,
+                arguments,
+                authorization=auth or payload.get("authorization"),
+                subject=str(subject) if subject else None,
+            )
+            code = 200
+            if result.get("error") in {
+                "authentication_required",
+                "authentication_required_for_write",
+                "admin_only: email inbox is not public",
+                "admin_required_for_approve",
+                "admin_required_for_fleet_mutate",
+                "repo_not_allowed",
+                "write_denied",
+            }:
+                code = 401 if "auth" in str(result.get("error")) else 403
+            return self._json(code, result)
+        except Exception as exc:
+            sys.stderr.write(traceback.format_exc())
+            return self._json(500, {"ok": False, "error": str(exc)[:300]})
+
     def _api(self, parsed, payload: dict):
         query = {key: values[-1] for key, values in parse_qs(parsed.query).items()}
         try:
@@ -518,6 +614,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
                 headers={
                     "Idempotency-Key": self.headers.get("Idempotency-Key") or "",
                     "X-Client-Ip": self._client_ip(),
+                    "Authorization": self.headers.get("Authorization") or "",
                 },
             )
             if isinstance(body, dict) and "view" in body:

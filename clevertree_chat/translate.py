@@ -53,7 +53,13 @@ def enabled() -> bool:
 def groq_translate_model() -> str:
     from clevertree_chat.providers import groq_text_model
 
-    return (os.environ.get("GROQ_TRANSLATE_MODEL") or groq_text_model()).strip()
+    env = (os.environ.get("GROQ_TRANSLATE_MODEL") or groq_text_model()).strip()
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.model_for("translate", env_fallback=env) or env
+    except Exception:
+        return env
 
 
 def batch_size() -> int:
@@ -537,6 +543,13 @@ def drain_one_batch() -> dict[str, Any] | None:
 
 def drain_pending(*, max_batches: int = 4) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
+    try:
+        from clevertree_chat import ai_backends
+
+        if not ai_backends.job_enabled("translate", default=True):
+            return results
+    except Exception:
+        pass
     if not _drain_mutex.acquire(blocking=False):
         return results
     try:

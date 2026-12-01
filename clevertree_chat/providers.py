@@ -1,8 +1,9 @@
-"""Metered text providers: Groq free tier first, Bedrock on rate-limit failover.
+"""Metered text providers: Bedrock → Groq → Akamai (Converse + OpenAI-compat peers).
 
-Text SI / curation / gray-zone calls use ``complete_text``. Channel Whisper ASR
-stays on Groq only — there is no Bedrock drop-in for transcription here (do not
-invent Marketplace Whisper). See MyProblem ``docs/providers-ai.md``.
+Text SI / curation / gray-zone / governor calls use ``complete_text`` or
+``complete_on_provider``. Channel Whisper ASR stays on Groq only — there is no
+Bedrock/Akamai drop-in for transcription here. See MyProblem ``docs/providers-ai.md``
+and Clevertree ``docs/ai-backends.md``.
 """
 
 from __future__ import annotations
@@ -22,8 +23,13 @@ from urllib.parse import quote
 log = logging.getLogger("clevertree.providers")
 
 DEFAULT_GROQ_TEXT_MODEL = "openai/gpt-oss-20b"
-DEFAULT_BEDROCK_MODEL = "anthropic.claude-3-haiku-20240307-v1:0"
-DEFAULT_BEDROCK_REGION = "us-east-1"
+DEFAULT_AKAMAI_BASE_URL = "https://api.akamai-inference.com/v1"
+DEFAULT_AKAMAI_TEXT_MODEL = "qwen3.5-9b"
+# Claude 3 Haiku is EOL; use the US cross-Region inference profile for Haiku 4.5.
+DEFAULT_BEDROCK_MODEL = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+DEFAULT_BEDROCK_REGION = "us-east-2"
+
+GROQ_OPENAI_BASE = "https://api.groq.com/openai/v1"
 
 
 class ProviderError(RuntimeError):
@@ -38,7 +44,7 @@ class ProviderError(RuntimeError):
 @dataclass(frozen=True)
 class TextCompletion:
     text: str
-    provider: str  # groq | bedrock
+    provider: str  # groq | akamai | bedrock
     model: str
     failover: bool = False
 
@@ -53,7 +59,7 @@ def _truthy(name: str, default: str = "0") -> bool:
 
 
 def failover_enabled() -> bool:
-    """CLEVERTREE_PROVIDER_FAILOVER defaults on when unset (prefer Groq→Bedrock)."""
+    """CLEVERTREE_PROVIDER_FAILOVER defaults on when unset."""
     raw = os.environ.get("CLEVERTREE_PROVIDER_FAILOVER")
     if raw is None or not str(raw).strip():
         return True
@@ -68,12 +74,59 @@ def groq_api_key() -> str:
     return (os.environ.get("GROQ_API_KEY") or "").strip()
 
 
+def _ignore_interpreted() -> bool:
+    return _truthy("CLEVERTREE_IGNORE_INTERPRETED", "0")
+
+
 def groq_text_model() -> str:
-    return (
+    env = (
         os.environ.get("GROQ_TEXT_MODEL")
         or os.environ.get("GROQ_SI_MODEL")
         or DEFAULT_GROQ_TEXT_MODEL
     ).strip()
+    if _ignore_interpreted():
+        return env
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.model_for("text", env_fallback=env) or env
+    except Exception:
+        return env
+
+
+def akamai_api_key() -> str:
+    return (
+        os.environ.get("AKAMAI_INFERENCE_API_KEY")
+        or os.environ.get("AKAMAI_API_KEY")
+        or ""
+    ).strip()
+
+
+def akamai_base_url() -> str:
+    return (
+        os.environ.get("AKAMAI_INFERENCE_BASE_URL")
+        or DEFAULT_AKAMAI_BASE_URL
+    ).strip().rstrip("/")
+
+
+def akamai_text_model() -> str:
+    env = (
+        os.environ.get("AKAMAI_INFERENCE_TEXT_MODEL")
+        or os.environ.get("AKAMAI_TEXT_MODEL")
+        or DEFAULT_AKAMAI_TEXT_MODEL
+    ).strip()
+    if _ignore_interpreted():
+        return env
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.model_for("akamai", env_fallback=env) or env
+    except Exception:
+        return env
+
+
+def akamai_configured() -> bool:
+    return bool(akamai_api_key())
 
 
 def bedrock_region() -> str:
@@ -86,11 +139,19 @@ def bedrock_region() -> str:
 
 
 def bedrock_model_id() -> str:
-    return (
+    env = (
         os.environ.get("CLEVERTREE_BEDROCK_MODEL_ID")
         or os.environ.get("BEDROCK_MODEL_ID")
         or DEFAULT_BEDROCK_MODEL
     ).strip()
+    if _ignore_interpreted():
+        return env
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.model_for("bedrock", env_fallback=env) or env
+    except Exception:
+        return env
 
 
 def bedrock_credentials() -> tuple[str, str, str] | None:
@@ -126,11 +187,10 @@ def is_rate_limit_error(status: int | None, body: str = "") -> bool:
 
 
 def parse_retry_after_s(body: str = "", *, default: float = 15.0) -> float:
-    """Best-effort seconds until Groq says we may retry (from JSON error text)."""
+    """Best-effort seconds until a peer says we may retry (from JSON error text)."""
     import re
 
     text = body or ""
-    # "Please try again in 2.185714285s"
     m = re.search(r"try again in\s+([0-9]+(?:\.[0-9]+)?)\s*s", text, re.I)
     if m:
         try:
@@ -150,6 +210,20 @@ def should_failover(status: int | None, body: str = "") -> bool:
     if is_rate_limit_error(status, body):
         return True
     if failover_on_5xx() and status is not None and 500 <= status <= 599:
+        return True
+    # Bedrock Anthropic first-time-use / model-access gates (propagate up to ~15m).
+    lower = (body or "").lower()
+    if status in {403, 404} and any(
+        needle in lower
+        for needle in (
+            "use case",
+            "model use case",
+            "access denied",
+            "not authorized",
+            "is not authorized",
+            "agreement",
+        )
+    ):
         return True
     return False
 
@@ -197,18 +271,27 @@ def _body_str(payload: dict[str, Any] | str) -> str:
         return str(payload)
 
 
-def complete_groq(
+def complete_openai_compat(
     messages: list[dict[str, str]],
     *,
-    model: str | None = None,
+    provider: str,
+    base_url: str,
+    api_key: str,
+    model: str,
     temperature: float = 0.2,
     max_tokens: int = 1024,
     response_json: bool = False,
+    timeout: float = 60.0,
 ) -> TextCompletion:
-    api_key = groq_api_key()
+    """POST ``{base_url}/chat/completions`` (OpenAI-compatible)."""
     if not api_key:
-        raise ProviderError("missing_GROQ_API_KEY", provider="groq")
-    use_model = (model or groq_text_model()).strip()
+        raise ProviderError(f"missing_{provider}_api_key", provider=provider)
+    use_model = (model or "").strip()
+    if not use_model:
+        raise ProviderError(f"{provider}_missing_model", provider=provider)
+    root = (base_url or "").strip().rstrip("/")
+    if not root:
+        raise ProviderError(f"{provider}_missing_base_url", provider=provider)
     payload: dict[str, Any] = {
         "model": use_model,
         "temperature": temperature,
@@ -218,22 +301,23 @@ def complete_groq(
     if response_json:
         payload["response_format"] = {"type": "json_object"}
     status, data = _http_json(
-        "https://api.groq.com/openai/v1/chat/completions",
+        f"{root}/chat/completions",
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         },
         body=json.dumps(payload).encode("utf-8"),
+        timeout=timeout,
     )
     if status >= 400 or not isinstance(data, dict):
         raise ProviderError(
-            f"groq_http_{status}:{_body_str(data)[:300]}",
+            f"{provider}_http_{status}:{_body_str(data)[:300]}",
             status=status,
-            provider="groq",
+            provider=provider,
         )
     choices = data.get("choices") or []
     if not choices:
-        raise ProviderError("groq_empty_choices", status=status, provider="groq")
+        raise ProviderError(f"{provider}_empty_choices", status=status, provider=provider)
     message = choices[0].get("message") or {}
     text = str(message.get("content") or "").strip()
     # gpt-oss class: completion budget can be spent on `reasoning` with empty content.
@@ -242,8 +326,48 @@ def complete_groq(
         if text and len(text) > 1200:
             text = text[:1197] + "…"
     if not text:
-        raise ProviderError("groq_empty_content", status=status, provider="groq")
-    return TextCompletion(text=text, provider="groq", model=use_model, failover=False)
+        raise ProviderError(f"{provider}_empty_content", status=status, provider=provider)
+    return TextCompletion(text=text, provider=provider, model=use_model, failover=False)
+
+
+def complete_groq(
+    messages: list[dict[str, str]],
+    *,
+    model: str | None = None,
+    temperature: float = 0.2,
+    max_tokens: int = 1024,
+    response_json: bool = False,
+) -> TextCompletion:
+    return complete_openai_compat(
+        messages,
+        provider="groq",
+        base_url=GROQ_OPENAI_BASE,
+        api_key=groq_api_key(),
+        model=(model or groq_text_model()).strip(),
+        temperature=temperature,
+        max_tokens=max_tokens,
+        response_json=response_json,
+    )
+
+
+def complete_akamai(
+    messages: list[dict[str, str]],
+    *,
+    model: str | None = None,
+    temperature: float = 0.2,
+    max_tokens: int = 1024,
+    response_json: bool = False,
+) -> TextCompletion:
+    return complete_openai_compat(
+        messages,
+        provider="akamai",
+        base_url=akamai_base_url(),
+        api_key=akamai_api_key(),
+        model=(model or akamai_text_model()).strip(),
+        temperature=temperature,
+        max_tokens=max_tokens,
+        response_json=response_json,
+    )
 
 
 def _sign_bedrock(
@@ -264,15 +388,17 @@ def _sign_bedrock(
     date_stamp = now.strftime("%Y%m%d")
     content_type = "application/json"
     payload_hash = hashlib.sha256(body).hexdigest()
-    canonical_headers = (
-        f"content-type:{content_type}\n"
-        f"host:{host}\n"
-        f"x-amz-date:{amz_date}\n"
-    )
-    signed_headers = "content-type;host;x-amz-date"
+    # Match botocore: include x-amz-content-sha256 in the signed header set.
+    header_map: dict[str, str] = {
+        "content-type": content_type,
+        "host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
     if session_token:
-        canonical_headers += f"x-amz-security-token:{session_token}\n"
-        signed_headers += ";x-amz-security-token"
+        header_map["x-amz-security-token"] = session_token
+    signed_headers = ";".join(sorted(header_map))
+    canonical_headers = "".join(f"{k}:{header_map[k]}\n" for k in sorted(header_map))
     canonical_request = "\n".join(
         [
             method,
@@ -308,6 +434,7 @@ def _sign_bedrock(
     headers = {
         "Content-Type": content_type,
         "Host": host,
+        "X-Amz-Content-Sha256": payload_hash,
         "X-Amz-Date": amz_date,
         "Authorization": authorization,
     }
@@ -351,32 +478,47 @@ def complete_bedrock(
     if system_parts:
         payload["system"] = [{"text": "\n\n".join(system_parts)}]
     body = json.dumps(payload).encode("utf-8")
-    # modelId in path must be URL-encoded (includes :)
-    encoded_model = quote(use_model, safe="")
-    path = f"/model/{encoded_model}/converse"
-    host = f"bedrock-runtime.{region}.amazonaws.com"
-    headers = _sign_bedrock(
-        method="POST",
-        host=host,
-        path=path,
+    # Prefer botocore signing+HTTP when present: urllib.request re-encodes %3A in
+    # inference-profile paths to %253A and breaks stdlib SigV4.
+    data = _bedrock_converse_via_botocore(
         region=region,
+        model_id=use_model,
         body=body,
         access_key=access_key,
         secret_key=secret_key,
         session_token=session_token,
     )
-    status, data = _http_json(
-        f"https://{host}{path}",
-        headers=headers,
-        body=body,
-        timeout=90.0,
-    )
-    if status >= 400 or not isinstance(data, dict):
-        raise ProviderError(
-            f"bedrock_http_{status}:{_body_str(data)[:300]}",
-            status=status,
-            provider="bedrock",
+    if data is None:
+        encoded_model = quote(use_model, safe="-._~")
+        # Sign the URI AWS expects (`:` → `%3A`). Send the raw model id so
+        # http.client percent-encodes once; sending `%3A` gets double-encoded to
+        # `%253A` and SigV4 fails with 403 (masking real 429 TPD / quota errors).
+        sign_path = f"/model/{encoded_model}/converse"
+        send_path = f"/model/{use_model}/converse"
+        host = f"bedrock-runtime.{region}.amazonaws.com"
+        headers = _sign_bedrock(
+            method="POST",
+            host=host,
+            path=sign_path,
+            region=region,
+            body=body,
+            access_key=access_key,
+            secret_key=secret_key,
+            session_token=session_token,
         )
+        status, data = _http_json_raw(
+            host=host,
+            path=send_path,
+            headers=headers,
+            body=body,
+            timeout=90.0,
+        )
+        if status >= 400 or not isinstance(data, dict):
+            raise ProviderError(
+                f"bedrock_http_{status}:{_body_str(data)[:300]}",
+                status=status,
+                provider="bedrock",
+            )
     output = data.get("output") or {}
     message = output.get("message") or {}
     parts = message.get("content") or []
@@ -386,8 +528,135 @@ def complete_bedrock(
             texts.append(str(part["text"]))
     text = "\n".join(texts).strip()
     if not text:
-        raise ProviderError("bedrock_empty_content", status=status, provider="bedrock")
+        raise ProviderError("bedrock_empty_content", provider="bedrock")
     return TextCompletion(text=text, provider="bedrock", model=use_model, failover=False)
+
+
+def _bedrock_converse_via_botocore(
+    *,
+    region: str,
+    model_id: str,
+    body: bytes,
+    access_key: str,
+    secret_key: str,
+    session_token: str,
+) -> dict[str, Any] | None:
+    """Return Converse JSON via boto3, or None if boto3/botocore is unavailable.
+
+    Prefer the official client over hand-rolled SigV4+http.client: inference-profile
+    model ids contain ``:``, and percent-encoding mismatches show up as 403 signature
+    errors that hide the real Bedrock 429 TPD / quota responses.
+    """
+    try:
+        import boto3
+        from botocore.exceptions import ClientError
+    except Exception:
+        return None
+    client = boto3.client(
+        "bedrock-runtime",
+        region_name=region,
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        aws_session_token=session_token or None,
+    )
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except Exception as exc:
+        raise ProviderError(f"bedrock_bad_payload:{exc}", provider="bedrock") from exc
+    try:
+        return client.converse(modelId=model_id, **payload)
+    except ClientError as exc:
+        resp = getattr(exc, "response", None) or {}
+        meta = resp.get("ResponseMetadata") or {}
+        status = int(meta.get("HTTPStatusCode") or 0) or None
+        err = resp.get("Error") or {}
+        msg = err.get("Message") or str(exc)
+        raise ProviderError(
+            f"bedrock_http_{status or 'err'}:{msg[:300]}",
+            status=status,
+            provider="bedrock",
+        ) from exc
+
+
+def _http_json_raw(
+    *,
+    host: str,
+    path: str,
+    headers: dict[str, str],
+    body: bytes,
+    timeout: float = 60.0,
+) -> tuple[int, dict[str, Any] | str]:
+    """POST JSON over HTTPS without urllib re-encoding the path."""
+    import http.client
+
+    hdrs = {"User-Agent": "clevertree-chat/1.0"}
+    hdrs.update(headers)
+    # http.client sets Host itself; avoid duplicate/conflicting Host values.
+    hdrs.pop("Host", None)
+    hdrs.pop("host", None)
+    conn = http.client.HTTPSConnection(host, timeout=timeout)
+    try:
+        conn.request("POST", path, body=body, headers=hdrs)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        status = int(resp.status)
+        try:
+            return status, json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            return status, raw
+    finally:
+        conn.close()
+
+
+def complete_on_provider(
+    provider: str,
+    messages: list[dict[str, str]],
+    *,
+    model: str | None = None,
+    temperature: float = 0.2,
+    max_tokens: int = 1024,
+    response_json: bool = False,
+) -> TextCompletion:
+    """Force a single named peer (governor cross-check). No automatic failover."""
+    name = (provider or "").strip().lower()
+    if name == "groq":
+        return complete_groq(
+            messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_json=response_json,
+        )
+    if name == "akamai":
+        return complete_akamai(
+            messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_json=response_json,
+        )
+    if name == "bedrock":
+        return complete_bedrock(
+            messages,
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+    raise ProviderError(f"unknown_provider:{provider}", provider=name or "unknown")
+
+
+def _text_failover_order() -> list[str]:
+    if _ignore_interpreted():
+        return ["bedrock", "groq", "akamai"]
+    try:
+        from clevertree_chat import ai_backends
+
+        order = ai_backends.failover_order()
+        if order:
+            return order
+    except Exception:
+        pass
+    return ["bedrock", "groq", "akamai"]
 
 
 def complete_text(
@@ -397,27 +666,57 @@ def complete_text(
     max_tokens: int = 1024,
     response_json: bool = False,
     groq_model: str | None = None,
+    akamai_model: str | None = None,
     bedrock_model: str | None = None,
 ) -> TextCompletion:
-    """Prefer Groq; on rate-limit / optional 5xx, fall back to Bedrock when configured.
+    """Failover order from interpreted snapshot (default bedrock → groq → akamai).
 
-    If Groq key is absent but Bedrock creds exist, use Bedrock directly.
-    If Bedrock failover is needed but creds are missing, log and re-raise Groq error.
+    Env kill-switch: CLEVERTREE_IGNORE_INTERPRETED=1.
     """
-    has_groq = bool(groq_api_key())
-    has_bedrock = bedrock_configured()
-
-    if not has_groq and not has_bedrock:
+    available = {
+        "groq": bool(groq_api_key()),
+        "akamai": akamai_configured(),
+        "bedrock": bedrock_configured(),
+    }
+    if not any(available.values()):
         raise ProviderError("no_text_provider_configured")
 
-    if not has_groq and has_bedrock:
-        log.info("text_si: no GROQ_API_KEY — using Bedrock directly")
-        result = complete_bedrock(
+    builders = {
+        "groq": lambda: complete_groq(
+            messages,
+            model=groq_model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_json=response_json,
+        ),
+        "akamai": lambda: complete_akamai(
+            messages,
+            model=akamai_model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_json=response_json,
+        ),
+        "bedrock": lambda: complete_bedrock(
             messages,
             model=bedrock_model,
             temperature=temperature,
             max_tokens=max_tokens,
-        )
+        ),
+    }
+    chain: list[tuple[str, Any]] = []
+    for name in _text_failover_order():
+        if available.get(name) and name in builders:
+            chain.append((name, builders[name]))
+    # Any configured peer omitted from order still usable as last resort.
+    for name, ok in available.items():
+        if ok and name not in {n for n, _ in chain}:
+            chain.append((name, builders[name]))
+
+    if len(chain) == 1:
+        name, call = chain[0]
+        if name != "groq":
+            log.info("text_si: using %s directly (no earlier peer key)", name)
+        result = call()
         return TextCompletion(
             text=result.text,
             provider=result.provider,
@@ -425,41 +724,35 @@ def complete_text(
             failover=False,
         )
 
-    try:
-        return complete_groq(
-            messages,
-            model=groq_model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            response_json=response_json,
-        )
-    except ProviderError as exc:
-        body = str(exc)
-        if not (failover_enabled() and should_failover(exc.status, body)):
-            raise
-        if not has_bedrock:
-            log.warning(
-                "text_si: Groq rate-limit/5xx (%s) but Bedrock creds missing — staying failed",
-                exc.status,
+    last_exc: ProviderError | None = None
+    for idx, (name, call) in enumerate(chain):
+        try:
+            result = call()
+            return TextCompletion(
+                text=result.text,
+                provider=result.provider,
+                model=result.model,
+                failover=idx > 0,
             )
-            raise
-        log.warning(
-            "text_si: Groq %s — failing over to Bedrock model=%s",
-            exc.status or "error",
-            bedrock_model or bedrock_model_id(),
-        )
-        result = complete_bedrock(
-            messages,
-            model=bedrock_model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-        return TextCompletion(
-            text=result.text,
-            provider=result.provider,
-            model=result.model,
-            failover=True,
-        )
+        except ProviderError as exc:
+            last_exc = exc
+            body = str(exc)
+            more = idx + 1 < len(chain)
+            if not more:
+                raise
+            if not (failover_enabled() and should_failover(exc.status, body)):
+                raise
+            nxt = chain[idx + 1][0]
+            log.warning(
+                "text_si: %s %s — failing over to %s",
+                name,
+                exc.status or "error",
+                nxt,
+            )
+            continue
+    if last_exc:
+        raise last_exc
+    raise ProviderError("no_text_provider_configured")
 
 
 def provider_status() -> dict[str, Any]:
@@ -467,14 +760,20 @@ def provider_status() -> dict[str, Any]:
     return {
         "groq_key": bool(groq_api_key()),
         "groq_text_model": groq_text_model(),
+        "akamai_key": akamai_configured(),
+        "akamai_base_url": akamai_base_url(),
+        "akamai_text_model": akamai_text_model(),
         "failover_enabled": failover_enabled(),
         "failover_on_5xx": failover_on_5xx(),
+        "failover_order": _text_failover_order(),
+        "ignore_interpreted": _ignore_interpreted(),
         "bedrock_configured": bedrock_configured(),
         "bedrock_region": bedrock_region(),
         "bedrock_model_id": bedrock_model_id(),
         "asr": {
             "provider": "groq_whisper_only",
             "bedrock_failover": False,
-            "note": "Whisper ASR has no Bedrock drop-in; use GROQ_API_KEY or CLEVERTREE_ASR_DRY_RUN",
+            "akamai_failover": False,
+            "note": "Whisper ASR has no Bedrock/Akamai drop-in; use GROQ_API_KEY or CLEVERTREE_ASR_DRY_RUN",
         },
     }

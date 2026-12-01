@@ -19,3 +19,5 @@ ios/**/*.xcodeproj/
 ios/**/xcuserdata/
 ios/dist/
 dist/chrome-web-store/
+.cursor/mcp.json
+.cursor/mcp.local.json

@@ -502,6 +502,7 @@ RETIRED_TOPIC_ALIASES: dict[str, str] = {
 }
 
 PUBLIC_WEB_CHANNEL = "#web"
+STAFF_CHANNEL = "#staff"
 
 
 def _pt_consolidated() -> bool:
@@ -531,6 +532,8 @@ def channel_for_topic(prefix: str, topic: str) -> str:
     p = "".join(ch for ch in (prefix or "pt").lower() if ch.isalnum())[:8] or "pt"
     if t == "web":
         return PUBLIC_WEB_CHANNEL
+    if t == "staff":
+        return STAFF_CHANNEL
     if p == "pt" and _pt_consolidated():
         return f"#{p}"
     if not t or t in {"lobby", "home"}:
@@ -543,6 +546,7 @@ def topic_for_channel(prefix: str, channel: str) -> str | None:
 
     Consolidated #pt maps to general; finer topic comes from [[t:N]] in the body.
     #web maps to topic slug ``web``; domain comes from [[d:]] in the body.
+    #staff maps to topic slug ``staff`` (approval / status — not debate SoT).
     """
     ch_norm = normalize_channel(channel)
     for topic, craft_ch in CRAFT_CHANNELS.items():
@@ -552,6 +556,8 @@ def topic_for_channel(prefix: str, channel: str) -> str | None:
     ch = ch_norm.lstrip("#")
     if ch == "web":
         return "web"
+    if ch == "staff":
+        return "staff"
     if ch == p:
         return "general"
     if p == "pt" and _pt_consolidated():

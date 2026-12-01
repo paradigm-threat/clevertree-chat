@@ -60,8 +60,8 @@
 | `GROQ_API_KEY` | Groq key for Whisper ASR, text SI, **and** vision media review; omit → ASR/review jobs stay pending (or dry-run); paste on pub1 (do not commit) |
 | `GROQ_WHISPER_MODEL` | Default `whisper-large-v3-turbo` |
 | `GROQ_VISION_MODEL` | Default `qwen/qwen3.8-27b` (current Groq multimodal). Override if your account uses another vision model |
-| `GROQ_TEXT_MODEL` / `GROQ_SI_MODEL` | Default `openai/gpt-oss-20b` for text SI / `action=text_complete` / `!investigate` |
-| `CLEVERTREE_INVESTIGATE` | Default on — manual `!investigate` text SI (not per-message) |
+| `GROQ_TEXT_MODEL` / `GROQ_SI_MODEL` | Default `openai/gpt-oss-20b` for text SI / `action=text_complete` / `!question` |
+| `CLEVERTREE_INVESTIGATE` / `CLEVERTREE_QUESTION` | Default on — manual `!question` / `!investigate` (aliases; not per-message) |
 | `CLEVERTREE_INVESTIGATE_COOLDOWN_S` | Default `600` (per-channel) |
 | `CLEVERTREE_INVESTIGATE_DAILY_MAX` | Default `48` org/day soft Free-tier budget |
 | `CLEVERTREE_ASR_SOFT_RPD` / `CLEVERTREE_ASR_SOFT_RPM` | Soft Whisper caps ahead of Groq Free (defaults `1500` / `15`) |
@@ -74,15 +74,26 @@
 | `CLEVERTREE_HISTORY_SQLITE` | Override path for `history.sqlite` (default under live root) |
 | `GROQ_TRANSLATE_MODEL` | Optional override (defaults to `GROQ_TEXT_MODEL`) |
 | `CLEVERTREE_ASR_DRY_RUN=1` | Stub in-channel transcript without calling Groq |
-| `CLEVERTREE_PROVIDER_FAILOVER` | Default on — text SI prefers Groq, falls back to Bedrock on 429 / rate-limit (and 5xx when enabled) |
-| `CLEVERTREE_BEDROCK_FAILOVER_ON_5XX` | Default `1` — also failover text SI on Groq 5xx |
-| `CLEVERTREE_BEDROCK_REGION` / `AWS_REGION` | Bedrock region (default `us-east-1`) |
-| `CLEVERTREE_BEDROCK_MODEL_ID` | Default `anthropic.claude-3-haiku-20240307-v1:0` |
-| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | Bedrock creds; if missing on Groq rate-limit, log + fail clearly (no invented keys) |
+| `CLEVERTREE_PROVIDER_FAILOVER` | Default on — text SI prefers Bedrock → Groq → Akamai on 429 / rate-limit (and 5xx when enabled) |
+| `CLEVERTREE_BEDROCK_FAILOVER_ON_5XX` | Default `1` — also failover text SI on peer 5xx |
+| `CLEVERTREE_BEDROCK_REGION` / `AWS_REGION` | Bedrock region (default `us-east-2`) |
+| `CLEVERTREE_BEDROCK_MODEL_ID` | Default `us.anthropic.claude-haiku-4-5-20251001-v1:0` (US inference profile) |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | Bedrock creds; if missing when needed, log + fail clearly (no invented keys) |
+| `AKAMAI_INFERENCE_API_KEY` | Akamai Serverless Inference key (`sk_aka_…`); closed beta — request at [akamai.com/lp/serverless-inference-access](https://www.akamai.com/lp/serverless-inference-access); paste on pub1 (do not commit). `$100` Cloud credit does **not** cover Inference (beta usage is separately free with a monthly token quota → 429) |
+| `AKAMAI_INFERENCE_BASE_URL` | Default `https://api.akamai-inference.com/v1` |
+| `AKAMAI_INFERENCE_TEXT_MODEL` | Default `qwen3.5-9b` (pick from Cloud Manager Model Library after approval) |
+| `CLEVERTREE_GOVERNOR` | Default on — scheduled markdown-governed backends tick |
+| `CLEVERTREE_GOVERNOR_MIN_INTERVAL_S` | Hard min seconds between governor ticks (default `600`) |
+| `CLEVERTREE_GOVERNOR_MAX_TICKS_PER_HOUR` | Hard cap (default `6`) |
+| `CLEVERTREE_GOVERNOR_MAX_CALLS_PER_TICK` | Hard cap on peer completes per tick (default `4`) |
 
-**Channel media AI:** audio priority → Groq Whisper; video (after delay) → ffmpeg frames → Groq VL + stripped audio → Whisper; VL miss → ASR-only reply. Whisper has no Bedrock drop-in (optional AWS Transcribe). Soft/429 → `pending` + `not_before`.
+**Channel media AI:** audio priority → Groq Whisper; video (after delay) → ffmpeg frames → Groq VL + stripped audio → Whisper; VL miss → ASR-only reply. Whisper has no Bedrock/Akamai drop-in (optional AWS Transcribe). Soft/429 → `pending` + `not_before`.
 
-**Text SI:** not per-message. Manual `!investigate` / room **Investigate** button → soft quota → Groq→Bedrock (`action=drain_investigate`, `action=quota_status`). Probe: `action=provider_status`, `action=text_complete`. Replies are **chat lines only** (not auto-filed into SoT). Groq HTTP from pub1 must include `User-Agent` (stdlib clients send `clevertree-chat/1.0`) or Cloudflare returns 403/1010. With `openai/gpt-oss-20b`, use generous `max_tokens` so reasoning does not starve `content`.
+**Text SI (Q&A):** not per-message. Manual `!question` / `!investigate` (same path) → soft quota → **Groq** (`action=drain_question` / `drain_investigate`, `action=quota_status`). Brief IRC summary + Bunny markdown link; permanent FAQ only via staff propose. Probe: `action=provider_status`, `action=text_complete`. Groq HTTP from pub1 must include `User-Agent` (stdlib clients send `clevertree-chat/1.0`) or Cloudflare returns 403/1010. With `openai/gpt-oss-20b`, use generous `max_tokens` so reasoning does not starve `content`.
+
+**Markdown-governed backends:** posted protocol in [`ai-backends.md`](ai-backends.md); host override at `var/clevertree-live/ai-backends.md`. A single governor SI interprets that file on a schedule (drain worker + `action=drain_governor`), publishes `var/clevertree-live/governor/interpreted.json` (failover order, models, soft-rate intent, job enablement/reply shapes, drain cadence), and may run scheduled cross-check / `drain` / **`propose`** ops (propose queues `#staff` approval — never writes SoT directly). Investigate, translate, ASR, and vision runners **read the snapshot** when fresh (&lt;24h); env vars remain non-waivable ceilings (`CLEVERTREE_IGNORE_INTERPRETED=1` forces env-only). Live chat is still not multi-model voting. Notes under `var/clevertree-live/governor/`. Governor hard caps above cannot be waived by markdown.
+
+**Staff approval:** comments `staff.md` (default [`default-staff.md`](default-staff.md)); public `#staff` + PM; authenticated administrator nick `clevertree` only. Queue on host disk `var/clevertree-live/approvals/`. Signed commits: `CLEVERTREE_GIT_SIGNING_KEY` / `CLEVERTREE_GIT_ALLOWED_SIGNERS` / `CLEVERTREE_GIT_HOST_LABEL`. Ops when pub1 is up: [`scripts/ops_register_clevertree_nick.md`](../scripts/ops_register_clevertree_nick.md).
 
 **Provider context inspector:** every investigate / translate / media-review call records request+response context under `var/clevertree-live/provider_traces/` (ring buffer: ~50/topic, ~200 global; image data-URIs redacted). Room menu → Advanced → **SI context** lists recent calls and can dry-run assemble via:
 

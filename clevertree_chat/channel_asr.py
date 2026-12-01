@@ -72,7 +72,13 @@ def _video_drain_limit() -> int:
 
 
 def _vision_model() -> str:
-    return (os.environ.get("GROQ_VISION_MODEL") or DEFAULT_VISION_MODEL).strip()
+    env = (os.environ.get("GROQ_VISION_MODEL") or DEFAULT_VISION_MODEL).strip()
+    try:
+        from clevertree_chat import ai_backends
+
+        return ai_backends.model_for("vision", env_fallback=env) or env
+    except Exception:
+        return env
 
 
 def queue_dir() -> Path:
@@ -267,7 +273,13 @@ def _transcribe_groq(path: Path) -> dict[str, str]:
     api_key = (os.environ.get("GROQ_API_KEY") or "").strip()
     if not api_key:
         raise RuntimeError("missing_GROQ_API_KEY")
-    model = (os.environ.get("GROQ_WHISPER_MODEL") or "whisper-large-v3-turbo").strip()
+    env_model = (os.environ.get("GROQ_WHISPER_MODEL") or "whisper-large-v3-turbo").strip()
+    try:
+        from clevertree_chat import ai_backends
+
+        model = ai_backends.model_for("whisper", env_fallback=env_model) or env_model
+    except Exception:
+        model = env_model
     boundary = f"----clevertree{uuidlib.uuid4().hex}"
     filename = path.name
     file_bytes = path.read_bytes()

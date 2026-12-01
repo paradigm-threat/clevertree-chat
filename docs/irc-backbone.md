@@ -11,7 +11,8 @@ Realtime updates flow through **Ergo IRC** on the chat primary (`pub1.relaygatew
 | Primary | `pub1.relaygateway.net` — Ergo TLS **`:6697`** (CertFP); plaintext `:6667` is **loopback-only** for chat-edge/bots |
 | Mirrors | `mesh1.relaygateway.net`, `mesh2.relaygateway.net` — proxy `/chat/*`; clients auto-failover on WSS |
 | Bridge nick | `clevertree-si` (`CLEVERTREE_IRC_NICK`) |
-| Bot denylist | `CLEVERTREE_IRC_BOT_NICKS` (default includes `clevertree-si`, `clevertree-ai`, …) — never act on these nicks |
+| Bot denylist | `CLEVERTREE_IRC_BOT_NICKS` (default `clevertree-si`, `clevertree-ai`, `relay-bot`) — never act on these nicks. Human administrator nick **`clevertree` is not a bot**. |
+| Staff | `#staff` (public) + PM — SI approval/status; only SASL account matching `staff.md` role **administrator** may `!approve` / `!deny` |
 | Enable | `CLEVERTREE_IRC_ENABLE=1` |
 
 **Browser fan-out (one plane):** park sites prefer **same-origin `/chat/ws`** (chat-edge → Ergo). Clevertree host `wss://api.clevertree.chat/api/chat/ws` is the Clevertree-origin path / failover — same Ergo underneath. Do not treat the two WSS URLs as independent chat networks.
@@ -29,7 +30,7 @@ One **Clevertree Chat** browser extension works on **all websites**. Default pan
 See [`fronts/room/channel-policy.json`](../fronts/room/channel-policy.json) and [`context-tags.md`](context-tags.md).
 
 - **`#web` front door:** neutral lobby for clevertree.chat, the Clevertree Chat app, QuizGate, and every non-product site (extension default). Tied to **no region**. Topics are routing only — say hi and what you want to find/do/need help with; a person or the SI suggests `#ga-general` / `#il-general` / a product site, or notes a new-channel request for admins. Domain attribution `[[d:example.com]]` — not page path. SI panel: [`fronts/room/si/web/panel.md`](../fronts/room/si/web/panel.md).
-- **Network channels** (`channel-policy.json` `network_channels`): `#web`, `#ga-general` (MyProblem Georgia), `#il-general` (MyProblem Israel). These ship in every room dropdown.
+- **Network channels** (`channel-policy.json` `network_channels`): `#web`, `#ga-general` (MyProblem Georgia), `#il-general` (MyProblem Israel), `#staff` (approval / status). These ship in every room dropdown.
 - **Site-only products** (`listed: false`): `#flashback`, `#pt`, `#songwalker`, `#snesology`. They appear in the picker only when the embedding site passes its channel (`channel` / `data-channel` / `siteChannels`). Hosts still resolve via `product_hosts` / `channel-route.js`.
 - **Paradigm Threat:** **one** channel `#pt` (`CLEVERTREE_IRC_CONSOLIDATE_PT=1`). Topics via trailing `[[t:N]]` from human `chat/topics.json` (`0` = general).
 - **SongWalker:** `#songwalker` (`songwalker.net`).
@@ -62,7 +63,8 @@ WS fans `topic.update` / `pin.update` (and the same fields on `hello`). Shared m
 - Human `PRIVMSG` → intake (anonymous nick; no chat visitor UUID required for room UX).
 - Room/API → `PRIVMSG`; echo skipped for bridge + bot denylist.
 - **Outbound soft limit:** `IRC_PRIVMSG_SOFT_MAX = 400` characters (`irc_client.privmsg`). Long `SI batch:` / `SI investigate:` posts keep **full text** in the room log/WS and send a short IRC teaser (“Full steps in the room.”).
-- Owner answers: `!answer …` / `si answer:` → `owner-answers.md` / `rules.md`.
+- Owner answers: `!answer …` / `si answer:` → **queued** for `#staff` approval (`staff.md`); applied only after authenticated administrator `!approve` (commits as `clevertree-chat-ai` with `Approved-By` trailer).
+- Staff decisions: `!approve <id|all>` / `!deny <id|all>` in `#staff` or PM — require IRCv3 `account` tag matching the administrator nick (Ergo SASL). Ops: [`scripts/ops_register_clevertree_nick.md`](../scripts/ops_register_clevertree_nick.md).
 - **Ephemeral channel logs:** wire cache may vanish after consolidation into the tip/collection repo.
 - Extensions and embeds use **HTTPS/WSS adapters** to chat-edge / room host, not raw IRC TCP from the browser. The adapter is transport only; **Ergo remains SoT**.
 - **Shared room UI:** [`fronts/room/`](../fronts/room/) — one component for dock, lobby, and extension side panel. Intelligent docking (shared header, edge resize, SI/chat toggles, non-dockable shells) — [`portable-site-chrome.md`](portable-site-chrome.md).
@@ -78,7 +80,11 @@ WS fans `topic.update` / `pin.update` (and the same fields on `hello`). Shared m
 | `CLEVERTREE_IRC_NICK` | `clevertree-si` | Bridge nick |
 | `CLEVERTREE_IRC_PREFIX` | `pt` | Default prefix |
 | `CLEVERTREE_IRC_CONSOLIDATE_PT` | `1` | Map all PT topics → `#pt` |
-| `CLEVERTREE_IRC_BOT_NICKS` | si/ai/… | Self-ignore denylist |
+| `CLEVERTREE_IRC_BOT_NICKS` | si/ai/relay-bot | Self-ignore denylist (not human `clevertree`) |
+| `CLEVERTREE_GIT_SIGNING_KEY` | unset | SSH key path for signed SoT commits |
+| `CLEVERTREE_GIT_ALLOWED_SIGNERS` | unset | `allowed_signers` file for verify |
+| `CLEVERTREE_GIT_HOST_LABEL` | `pub1` | `Host:` commit trailer |
+| `CLEVERTREE_STAFF_TRUST_NICK_ONLY` | off | Dev-only: skip SASL account check (never on pub1) |
 
 ## External networks (planned)
 
@@ -90,4 +96,4 @@ Relay Ergo is the product home. A separate **peer bot** plan covers monitoring a
 
 ## Display nick (web visitors)
 
-Web users share the bridge connection (`CLEVERTREE_IRC_NICK`). The composer **Name for IRC posts** field is the human-facing nick in the room UI and in PRIVMSG body prefixes — not a distinct Ergo NICK. Native IRC users still map `uuid5(irc:…:nick)`. **Planned:** Ergo account + SASL for verified global nick ownership.
+Web users share the bridge connection (`CLEVERTREE_IRC_NICK`). The composer **Name for IRC posts** field is the human-facing nick in the room UI and in PRIVMSG body prefixes — not a distinct Ergo NICK. Native IRC users still map `uuid5(irc:…:nick)`. **Administrator authority** uses a real Ergo account + SASL for nick `clevertree` (role in comments `staff.md`). Soft-claim alone is not enough to approve. Broader browser SASL for all guests remains planned.
