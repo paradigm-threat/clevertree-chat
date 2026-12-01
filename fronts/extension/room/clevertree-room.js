@@ -8928,7 +8928,25 @@
       );
     }
 
+    var PUBLIC_POST_ACK_KEY = "clevertree.room.publicPostAck.v1";
+    function publicPostAcked() {
+      try {
+        return localStorage.getItem(PUBLIC_POST_ACK_KEY) === "1";
+      } catch (eAck) {
+        return false;
+      }
+    }
+    function persistPublicPostAck() {
+      try {
+        localStorage.setItem(PUBLIC_POST_ACK_KEY, "1");
+      } catch (eSet) {}
+    }
     function confirmPublic(onOk) {
+      /* Once the visitor confirms "Post publicly", never ask again (web + APK WebView). */
+      if (publicPostAcked()) {
+        onOk();
+        return;
+      }
       modal.innerHTML =
         '<div class="eyebrow">PUBLIC IRC ROOM</div>' +
         "<h2>Send to the public room?</h2>" +
@@ -8946,6 +8964,7 @@
         overlay.classList.remove("open");
       };
       $(modal, '[data-role="confirm"]').onclick = function () {
+        persistPublicPostAck();
         overlay.hidden = true;
         overlay.classList.remove("open");
         onOk();
