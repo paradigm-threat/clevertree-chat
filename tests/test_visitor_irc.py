@@ -93,6 +93,30 @@ class VisitorIrcTopicTests(unittest.TestCase):
         self.assertTrue(sess._search_done.is_set())
         self.assertIn("clevertree-si", [r["nick"] for r in sess._search_buf])
 
+    def test_who_reply_star_channel_and_names(self):
+        sess = visitor_irc.VisitorSession("t", "CtTest")
+        sess._search_kind = "users"
+        sess._search_buf = []
+        sess._on_numeric(
+            {
+                "numeric": "352",
+                "rest": (
+                    "CtTest * ~u host.irc chat.example clevertree-si Hr "
+                    ":0 Cleverchat durable bridge"
+                ),
+            }
+        )
+        self.assertEqual(sess._search_buf[-1]["nick"], "clevertree-si")
+        sess._on_numeric(
+            {
+                "numeric": "353",
+                "rest": "CtTest = #staff :CtTest @clevertree-si +alice",
+            }
+        )
+        nicks = {r["nick"] for r in sess._search_buf}
+        self.assertIn("alice", nicks)
+        self.assertIn("clevertree-si", nicks)
+
 
 class VisitorIrcStorageMigrateUi(unittest.TestCase):
     """Document the room UI storage keys used with visitor IRC."""

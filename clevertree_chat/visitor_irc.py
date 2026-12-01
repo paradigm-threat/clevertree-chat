@@ -40,6 +40,13 @@ _who_cache: dict[str, Any] = {"at": 0.0, "users": []}
 _WHO_ALWAYS_HIDE = frozenset({"nickserv", "chanserv", "histserv"})
 # Hide from empty browse only — include when the query matches (MCP bridge, etc.).
 _WHO_BOT_BROWSE_HIDE = frozenset({"clevertree-si", "clevertree-ai", "relay-bot"})
+# Exact WHO targets (Ergo does not expand nick masks like clevertre*).
+_WHO_KNOWN_NICKS = (
+    "clevertree",
+    "clevertree-si",
+    "clevertree-ai",
+    "relay-bot",
+)
 
 
 def _who_browse_channels() -> list[str]:
@@ -196,6 +203,7 @@ class VisitorSession:
         self._search_done = threading.Event()
         self._search_kind = ""
         self._who_pending = 0
+        self._await_join_end = False
 
     def touch(self) -> None:
         self.last_used = time.time()
@@ -405,9 +413,31 @@ class VisitorSession:
                     )
             elif num == "323":
                 self._search_done.set()
-        elif self._search_kind == "users" and num in {"352", "315"}:
-            if num == "352":
+        elif self._await_join_end and num == "366":
+            self._await_join_end = False
+            self._search_done.set()
+        elif self._search_kind == "users" and num in {"352", "315", "353"}:
+            if num == "353":
+                # RPL_NAMREPLY: <me> <type> <channel> :[@@+]nick ...
+                bits = rest.split(" ", 3)
+                channel = ""
+                names = ""
+                for b in bits:
+                    if b.startswith("#"):
+                        channel = b
+                if " :" in rest:
+                    names = rest.split(" :", 1)[-1]
+                elif rest.startswith(":"):
+                    names = rest[1:]
+                for tok in names.split():
+                    nick = tok.lstrip("@%+~&")
+                    if nick:
+                        self._search_buf.append(
+                            {"nick": nick, "channel": channel, "title": nick}
+                        )
+            elif num == "352":
                 # RPL_WHOREPLY: <me> <chan> <user> <host> <server> <nick> <flags> :<hop> <real>
+                # Chan may be "*" for nick-targeted WHO.
                 bits = rest.split(" ")
                 nick = ""
                 channel = ""
@@ -429,10 +459,21 @@ class VisitorSession:
                 if self._who_pending <= 0:
                     self._search_done.set()
 
-    def _who_wait_one(self, timeout: float) -> None:
+    def _who_one(self, target: str, timeout: float) -> None:
+        assert self.client
         self._who_pending = 1
         self._search_done.clear()
+        self.client.raw(f"WHO {target}")
         self._search_done.wait(timeout)
+
+    def _join_channel(self, channel: str, timeout: float = 3.0) -> None:
+        assert self.client
+        ch = normalize_channel(channel)
+        self._await_join_end = True
+        self._search_done.clear()
+        self.client.raw(f"JOIN {ch}")
+        self._search_done.wait(timeout)
+        self._await_join_end = False
 
     def list_channels(self, q: str = "", *, timeout: float = 8.0) -> list[dict[str, Any]]:
         self.connect()
@@ -463,29 +504,28 @@ class VisitorSession:
         self._search_kind = "users"
         self._search_buf = []
 
-        # Mask-first when the visitor typed a nick fragment (finds +i shared hosts less,
-        # but catches bridge nicks and exact matches via Ergo WHO mask).
-        if len(mask) >= 2 and "*" not in mask:
-            self._who_pending = 1
-            self._search_done.clear()
-            self.client.raw(f"WHO {mask}*")
-            self._search_done.wait(min(4.0, timeout))
-            self._who_pending = 1
-            self._search_done.clear()
-            self.client.raw(f"WHO {mask}")
-            self._search_done.wait(min(3.0, timeout))
+        # Ergo: nick masks (clevertre*) do not expand. Exact WHO does.
+        exact_targets: list[str] = []
+        if len(mask) >= 2:
+            exact_targets.append(mask)
+        for known in _WHO_KNOWN_NICKS:
+            if needle and needle not in known.lower():
+                continue
+            if known.lower() not in {t.lower() for t in exact_targets}:
+                exact_targets.append(known)
+        for target in exact_targets:
+            self._who_one(target, min(3.0, timeout))
 
-        # Sequential channel WHO so one ENDOFWHO cannot abort the rest.
+        # Channel WHO only works after JOIN on Ergo (non-members get empty 315).
         channels = _who_browse_channels()
-        per = max(1.5, min(3.0, float(timeout) / max(1, len(channels))))
+        per = max(2.0, min(4.0, float(timeout) / max(1, len(channels))))
         for ch in channels:
-            self._who_pending = 1
-            self._search_done.clear()
-            self.client.raw(f"WHO {ch}")
-            self._search_done.wait(per)
+            self._join_channel(ch, timeout=min(3.0, per))
+            self._who_one(ch, timeout=per)
 
         self._search_kind = ""
         self._who_pending = 0
+        self._await_join_end = False
         out = filter_who_rows(list(self._search_buf), needle)
         self.touch()
         return out
