@@ -52,29 +52,53 @@ def claims_dir() -> Path:
     return path
 
 
-def sanitize_nick(raw: str) -> str:
-    """Normalize display nick; raises ValueError if empty/invalid/reserved."""
+def fold_nick(raw: str) -> str:
+    """Fold display nick to IRC-ish form (no reserved check)."""
     cleaned = " ".join((raw or "").strip().split())
     if not cleaned:
         raise ValueError("name is empty")
-    # Allow spaces in display → fold to hyphen for claim key / IRC-ish form
     folded = cleaned.replace(" ", "-")
     if len(folded) > 32:
         folded = folded[:32]
     if not _NICK_RE.match(folded):
-        # Soften: strip illegal chars
         first = re.sub(r"[^A-Za-z\[\]\\`_^{|}]", "", folded[:1]) or "n"
         rest = re.sub(r"[^A-Za-z0-9\[\]\\`_^{|}-]", "", folded[1:])
         folded = (first + rest)[:32]
     if not folded or not _NICK_RE.match(folded):
         raise ValueError("name has invalid characters")
+    return folded
+
+
+def is_administrator_display_nick(nick: str) -> bool:
+    """True when nick is the staff.md administrator (e.g. clevertree)."""
+    try:
+        from clevertree_chat.staff_roles import is_administrator_nick
+
+        return is_administrator_nick(fold_nick(nick))
+    except Exception:
+        return fold_nick(nick).lower() == "clevertree"
+
+
+def sanitize_nick(raw: str, *, allow_reserved_admin: bool = False) -> str:
+    """Normalize display nick; raises ValueError if empty/invalid/reserved.
+
+    Administrator nick (staff.md) may pass when ``allow_reserved_admin`` is set —
+    guests still cannot soft-claim reserved names.
+    """
+    folded = fold_nick(raw)
     if folded.lower() in _RESERVED:
+        if allow_reserved_admin and is_administrator_display_nick(folded):
+            return folded
         raise ValueError("name is reserved")
     return folded
 
 
+def admin_nickserv_password() -> str:
+    return (os.environ.get("CLEVERTREE_ADMIN_NICKSERV_PASSWORD") or "").strip()
+
+
 def claim_path(nick: str) -> Path:
-    return claims_dir() / f"{sanitize_nick(nick).lower()}.json"
+    return claims_dir() / f"{fold_nick(nick).lower()}.json"
 
 
 def load_claim(nick: str) -> dict[str, Any] | None:
@@ -97,8 +121,11 @@ def write_claim(
     visitor: str,
     locked: bool = False,
     passphrase_hash: str = "",
+    irc: dict[str, Any] | None = None,
+    allow_reserved_admin: bool = False,
 ) -> dict[str, Any]:
-    clean = sanitize_nick(nick)
+    clean = sanitize_nick(nick, allow_reserved_admin=allow_reserved_admin)
+    prior = load_claim(clean) or {}
     record = {
         "nick": clean,
         "nick_lc": clean.lower(),
@@ -107,10 +134,37 @@ def write_claim(
         "passphrase_hash": passphrase_hash or "",
         "updated_at": _utc_now(),
     }
+    # Preserve existing irc block unless explicitly replaced
+    if irc is not None:
+        record["irc"] = irc
+    elif isinstance(prior.get("irc"), dict):
+        record["irc"] = prior["irc"]
     path = claims_dir() / f"{clean.lower()}.json"
     with _lock:
         path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return record
+
+
+def patch_claim_irc(nick: str, irc: dict[str, Any]) -> dict[str, Any] | None:
+    """Merge irc metadata onto an existing claim."""
+    try:
+        allow = is_administrator_display_nick(nick)
+        clean = sanitize_nick(nick, allow_reserved_admin=allow)
+    except ValueError:
+        return None
+    prior = load_claim(clean)
+    if not prior:
+        return None
+    merged = dict(prior.get("irc") or {})
+    merged.update(irc or {})
+    return write_claim(
+        clean,
+        visitor=str(prior.get("visitor") or ""),
+        locked=bool(prior.get("locked")),
+        passphrase_hash=str(prior.get("passphrase_hash") or ""),
+        irc=merged,
+        allow_reserved_admin=allow,
+    )
 
 
 def clear_visitor_claims(visitor: str, *, keep_nick_lc: str = "") -> None:
@@ -155,7 +209,12 @@ def next_available_nick(desired: str) -> str:
 
 
 def passphrase_hash(nick: str, passphrase: str, pepper: bytes | str) -> str:
-    nick_lc = sanitize_nick(nick).lower()
+    try:
+        nick_lc = sanitize_nick(
+            nick, allow_reserved_admin=is_administrator_display_nick(nick)
+        ).lower()
+    except ValueError:
+        nick_lc = fold_nick(nick).lower()
     pep = pepper.encode() if isinstance(pepper, str) else pepper
     raw = f"{nick_lc}\0{passphrase}".encode()
     return hmac.new(pep, raw, hashlib.sha256).hexdigest()
@@ -202,30 +261,75 @@ def claim_nick_for_visitor(
 
 
 def set_passphrase(nick: str, visitor: str, passphrase: str) -> dict[str, Any]:
-    clean = sanitize_nick(nick)
+    allow = is_administrator_display_nick(nick)
+    clean = sanitize_nick(nick, allow_reserved_admin=allow)
     prior = load_claim(clean)
     if prior and str(prior.get("visitor") or "") not in {"", visitor}:
         if prior.get("locked") and str(prior.get("visitor")) != visitor:
             raise NickTakenError(clean)
+    # Admin nick: only lock with NickServ password (env) or prior owner
+    if allow:
+        admin_pw = admin_nickserv_password()
+        if not admin_pw:
+            raise PermissionError("admin_nickserv_password_unset")
+        if not hmac.compare_digest(passphrase.strip(), admin_pw):
+            raise PermissionError("bad_passphrase")
     h = passphrase_hash(clean, passphrase, auth_pepper()) if passphrase.strip() else ""
-    clear_visitor_claims(visitor, keep_nick_lc=clean.lower())
-    return write_claim(clean, visitor=visitor, locked=True, passphrase_hash=h)
-
-
-def reclaim_with_passphrase(nick: str, visitor: str, passphrase: str) -> dict[str, Any]:
-    clean = sanitize_nick(nick)
-    prior = load_claim(clean)
-    if prior is None:
-        raise ValueError("nick_not_claimed")
-    stored = str(prior.get("passphrase_hash") or "")
-    if not stored:
-        raise PermissionError("nick_has_no_passphrase")
-    if not hmac.compare_digest(stored, passphrase_hash(clean, passphrase, auth_pepper())):
-        raise PermissionError("bad_passphrase")
     clear_visitor_claims(visitor, keep_nick_lc=clean.lower())
     return write_claim(
         clean,
         visitor=visitor,
         locked=True,
-        passphrase_hash=stored,
+        passphrase_hash=h,
+        allow_reserved_admin=allow,
+    )
+
+
+def reclaim_with_passphrase(nick: str, visitor: str, passphrase: str) -> dict[str, Any]:
+    allow = is_administrator_display_nick(nick)
+    clean = sanitize_nick(nick, allow_reserved_admin=allow)
+    prior = load_claim(clean)
+    admin_pw = admin_nickserv_password()
+    pw = (passphrase or "").strip()
+    stored = str((prior or {}).get("passphrase_hash") or "")
+
+    def _ok_pass() -> bool:
+        if stored and hmac.compare_digest(
+            stored, passphrase_hash(clean, pw, auth_pepper())
+        ):
+            return True
+        # Administrator bootstrap / unlock: NickServ password from host env
+        if allow and admin_pw and hmac.compare_digest(pw, admin_pw):
+            return True
+        return False
+
+    if prior is None:
+        if not allow:
+            raise ValueError("nick_not_claimed")
+        if not admin_pw:
+            raise PermissionError("admin_nickserv_password_unset")
+        if not hmac.compare_digest(pw, admin_pw):
+            raise PermissionError("bad_passphrase")
+        h = passphrase_hash(clean, pw, auth_pepper())
+        clear_visitor_claims(visitor, keep_nick_lc=clean.lower())
+        return write_claim(
+            clean,
+            visitor=visitor,
+            locked=True,
+            passphrase_hash=h,
+            allow_reserved_admin=True,
+        )
+
+    if not _ok_pass():
+        if not stored and not (allow and admin_pw):
+            raise PermissionError("nick_has_no_passphrase")
+        raise PermissionError("bad_passphrase")
+    h = stored or passphrase_hash(clean, pw, auth_pepper())
+    clear_visitor_claims(visitor, keep_nick_lc=clean.lower())
+    return write_claim(
+        clean,
+        visitor=visitor,
+        locked=True,
+        passphrase_hash=h,
+        allow_reserved_admin=allow,
     )

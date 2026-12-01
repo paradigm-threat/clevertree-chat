@@ -54,6 +54,31 @@ class NickSanitizeTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     nick_claims.reclaim_with_passphrase("Dana", "vis-c", "wrong")
 
+    def test_admin_reclaim_with_nickserv_env(self):
+        from clevertree_chat import nick_claims
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "CLEVERTREE_LIVE_ROOT": tmp,
+                    "CLEVERTREE_AUTH_PEPPER": "test-pepper",
+                    "CLEVERTREE_ADMIN_NICKSERV_PASSWORD": "admin-secret-pw",
+                },
+            ):
+                with self.assertRaises(ValueError):
+                    nick_claims.sanitize_nick("clevertree")
+                claim = nick_claims.reclaim_with_passphrase(
+                    "clevertree", "vis-phone", "admin-secret-pw"
+                )
+                self.assertEqual(claim["nick"], "clevertree")
+                self.assertEqual(claim["visitor"], "vis-phone")
+                self.assertTrue(claim["locked"])
+                with self.assertRaises(PermissionError):
+                    nick_claims.reclaim_with_passphrase(
+                        "clevertree", "vis-other", "wrong"
+                    )
+
 
 class NameActionDispatchTests(unittest.TestCase):
     def test_action_name_returns_filed_nick(self):

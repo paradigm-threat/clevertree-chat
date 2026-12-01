@@ -866,6 +866,18 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .channel-search-modal{display:flex;flex-direction:column;gap:10px;min-width:min(22rem,100%)}
 .room .channel-search-modal h3{margin:0;font:700 1.05rem/1.25 var(--sans)}
 .room .channel-search-modal .menu-hint{margin:0}
+.room .channel-search-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.room .channel-search-tab{
+  border:1px solid var(--line);background:var(--panel);color:var(--ink);
+  font:700 12px/1.2 var(--sans);padding:6px 10px;border-radius:8px;cursor:pointer
+}
+.room .channel-search-tab.active{background:var(--green2);border-color:var(--green);color:var(--green)}
+.room.ct-dm-mode .si-panel{display:none !important}
+.room .menu-server{margin:8px 0 4px}
+.room .menu-secondary{
+  margin-top:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);
+  font:700 12px/1.2 var(--sans);padding:8px 12px;border-radius:8px;cursor:pointer
+}
 .room .channel-search-input{
   width:100%;
   box-sizing:border-box;

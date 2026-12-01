@@ -1,16 +1,25 @@
-# Display nicks (IRC-style)
+# Display nicks + Ergo registration
 
-Clevertree Chat uses a **display nick** on posts (not a per-user Ergo NICK). Visitor UUID stays in `localStorage` (`clevertree.visitor`); the nick is `clevertree.nick`.
+Clevertree Chat soft-claims a **display nick** on the chat host and, on first successful claim / first post, also takes a live **Ergo NICK** for that visitor. Visitor UUID stays in `localStorage` (`clevertree.visitor`); the nick is `clevertree.nick`.
+
+Host soft-claim: [`clevertree_chat/nick_claims.py`](../clevertree_chat/nick_claims.py). Per-visitor IRC: [`clevertree_chat/visitor_irc.py`](../clevertree_chat/visitor_irc.py).
 
 ## Guest forest nicks
 
-If someone sends without a real name (empty / `anon` / `you`), the room **mints** a forest/nature guest nick on that first send only — e.g. `Fern7k` — from [`fronts/room/guest-nicks.js`](../fronts/room/guest-nicks.js), fills the composer name field, soft-claims it on the host (`action=name`, unlocked), then continues the public post confirm.
+If someone sends without a real name (empty / `anon` / `you`), the room **mints** a forest/nature guest nick on that first send only — e.g. `Fern7k` — from [`fronts/room/guest-nicks.js`](../fronts/room/guest-nicks.js), fills the composer name field, soft-claims it on the host (`action=name`, unlocked), **ensures an Ergo NICK session**, then continues the public post confirm.
 
 - Same device keeps the nick in localStorage.
-- Another browser: type the same unlocked nick to keep posting under it (host claim rules).
-- **Lock with passphrase** / passkey (Identity menu) when they want the nick reserved.
+- Another browser: type the same unlocked nick to keep posting under it (host claim rules); a new visitor session gets its own Ergo connection under that nick when possible (suffix on collision).
+- **Lock with passphrase** / passkey (Identity menu) when they want the nick reserved — locked claims also best-effort **NickServ REGISTER** on Ergo; credentials stay on the host claim record, never in public channels.
+- Unlocked guests may stay unregistered on NickServ but still hold a live NICK while the session is up.
 
-No mint on cold load — only when about to post.
+No mint on cold load — only when about to post / name claim.
+
+## Human speech vs SI bridge
+
+- Channel and DM **egress** uses the visitor’s Ergo session (real NICK on the wire).
+- The shared [`clevertree-si`](../clevertree_chat/irc_bridge.py) bridge remains the **channel ingest** observer and speaks only for SI digests / system / staff bots — not for human room speech once visitor sessions exist.
+- **DMs** are real IRC `PRIVMSG` queries. Room UI stores them under Direct (`@nick`); SI panel is hidden for DM targets. Logs are visitor-private on the host (`dm:<visitor>:<peer>`).
 
 ## Administrator nick vs bots
 

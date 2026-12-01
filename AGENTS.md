@@ -5,14 +5,16 @@
 
 **Brand spelling:** **Clevertree** — never **CleverTree**. Keep the internal `t` lowercase in copy, titles, docs, and agent text.
 
-**Debate board** = **IRC room** + **SI panel**. People talk in IRC; batch **SI** (Super Intelligence, i.e. AI) curates the SI workspace (topics, findings, keys/counters in comments SoT). **SI curates and organizes only** — it does not vote, pick winners, mint topic-index entries, or take sides. On practical/MyProblem channels the SI panel also lists **tracked problems** (open first, green check when solved) from `tracked_problems` on the view / demo catalog — status is batch/seed display only; clients must not flip solved. Cleverchat is an **independent product** — MyProblem and others may mount it; it does not depend on them. Batch providers: **Groq / Bedrock / Akamai (peer) only** (no GPU batch servers). Backend protocol (models, rates, cross-check) lives in posted [`docs/ai-backends.md`](docs/ai-backends.md) / host `var/…/ai-backends.md`, interpreted by a scheduled governor — not hard-coded recipes.
+**Debate board** = **IRC room** + **SI panel**. People talk in IRC; batch **SI** (Super Intelligence, i.e. AI) curates the SI workspace (topics, findings, keys/counters in comments SoT). **SI curates and organizes only** — it does not vote, pick winners, mint topic-index entries, or take sides. On practical/MyProblem channels the SI panel also lists **tracked problems** (open first, green check when solved) from `tracked_problems` on the view / demo catalog — status is batch/seed display only; clients must not flip solved. Cleverchat is an **independent product** — MyProblem and others may mount it; it does not depend on them.
+
+**Phase 1 curator:** MCP only (Cursor + Grok → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0` — no governor, `!question`, ASR, media VL, translate, or heuristic claim auto-drain. MCP exposes SoT / rules / queues / alerts / fleet — **not** inference vendors or model routing.
 
 ## One-sentence rule
 
 > **Queue every claim as soon as it appears; permanent filing only after batch accepts — cite the live web; don’t invent standing exceptions.**
 
 Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).  
-**Batch phases:** [`docs/batch-phases.md`](docs/batch-phases.md) · Relay SoT [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) — same SI procedure as MyProblem/QuizGate (drain → providers → commit queue → merge); Phase 1 Cursor / Phase 2 CPU + Groq/Bedrock/Akamai peers ([`../../myproblem/docs/providers-ai.md`](../../myproblem/docs/providers-ai.md) · [`docs/ai-backends.md`](docs/ai-backends.md)).
+**Batch phases:** [`docs/batch-phases.md`](docs/batch-phases.md) · Relay SoT [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) — same SI procedure as MyProblem/QuizGate (drain → commit queue → merge); Phase 1 is Cursor/Grok via MCP ([`docs/offline-curation.md`](docs/offline-curation.md)).
 
 ## Where things live
 
@@ -44,10 +46,8 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 
 - **Realtime AI host** on `api.clevertree.chat`: `/api/chat` (+ `/api/debate` alias) → host disk; WS fan-out; **room = claim queue** (`CLEVERTREE_ROOM_QUEUE_ONLY=1` default — no live SoT `commit_changes` for new claims)
 - **Bunny uncurated inbox**: `POST /api/inbox/upload` + media upload → `inbox/{kind}/{source_user}/{object_id}/…` + host `inbox-index`; speak/video, Networker, SI artifacts share one store
-- **IRC bridge**: PRIVMSG ↔ submit; `!answer` / governor `propose` **queue** permanent writes for `#staff` approval (authenticated nick `clevertree` / role `administrator` in `staff.md`); `!question` / `!investigate` (aliases) → read-only Groq Q&A → brief IRC + Bunny markdown (FAQ permanence only if SI proposes → `#staff` approve)
+- **IRC bridge**: PRIVMSG ↔ submit; `!answer` / staff `propose` **queue** permanent writes for `#staff` approval (authenticated nick `clevertree` / role `administrator` in `staff.md`). Host `!question` / ASR / governor drains are **paused** while `CLEVERTREE_LIVE_AI=0` (use MCP instead).
 - **Staff approval**: public `#staff` + PM; `!approve` / `!deny`; SoT commits stay `clevertree-chat-ai` (optional SSH sign on pub1) with `Approved-By` trailers — [`docs/default-staff.md`](docs/default-staff.md)
-- **AI backends governor**: scheduled tick reads posted [`docs/ai-backends.md`](docs/ai-backends.md) (host override `var/…/ai-backends.md`), publishes `var/…/governor/interpreted.json` (models, rates, reply shapes, drain cadence), dispatches capped cross-check / drain / **propose** ops — not live multi-model voting. Env vars are hard ceilings only.
-- **Channel media AI**: `[[mp:media]]` / inbox URLs audio/video auto-queue on host; audio-first Whisper; video → frame VL (Groq) + stripped-audio Whisper, ASR-only fallback (soft RPM/RPD; never drop)
 - **Debate board** = shared IRC room + SI panel (extension / dock); legacy standalone board widget retired
 - **Craft SI boards** (e.g. `#ga-savannah-cat-rescue`): per-channel `si_markdown_path` on myproblem.app (`hooks/client/si/…/panel.md` + tickets carousel JSON); board markdown under the collection; open float / closed sink / prune on successive batch passes
 - Fetch (`CLEVERTREE_FETCH=1`), associations, spam-state hooks
@@ -56,14 +56,19 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 
 ## Offline curation + MCP (Phase 1) — host backends paused
 
-**MCP is the only curator** (Cursor + **Grok** clients → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0`: no governor, `!question`, ASR, media VL, translate, or heuristic claim auto-drain. Groq/Bedrock/Akamai keys may remain for a future peer that *calls* MCP — they do not run host background jobs. Playbook: [`docs/offline-curation.md`](docs/offline-curation.md). MCP: [`docs/curation-mcp.md`](docs/curation-mcp.md) · ACL [`docs/mcp-acl.md`](docs/mcp-acl.md) · alerts journal + `#alerts`: [`docs/alerts.md`](docs/alerts.md) · skill `.cursor/skills/clevertree-curation/`.
+**MCP is the only curator** (Cursor + **Grok** clients → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0`: no governor, `!question`, ASR, media VL, translate, or heuristic claim auto-drain. Playbook: [`docs/offline-curation.md`](docs/offline-curation.md). MCP: [`docs/curation-mcp.md`](docs/curation-mcp.md) · ACL [`docs/mcp-acl.md`](docs/mcp-acl.md) · alerts journal + `#alerts`: [`docs/alerts.md`](docs/alerts.md) · skill `.cursor/skills/clevertree-curation/`.
+
+### Dormant / future peer (not MCP)
+
+Host vendor inference (Groq / Bedrock / Akamai) and the scheduled governor are **off**. Protocol docs remain for a future *isolated* peer that **calls MCP as a client** — never as tools *on* MCP, and never as something an MCP auditor must configure: [`docs/ai-backends.md`](docs/ai-backends.md) · [`../../myproblem/docs/providers-ai.md`](../../myproblem/docs/providers-ai.md). Keys on the host do not imply live jobs.
+
 ## Near-future goals (priority)
 
 1. **Batch claim drain + view merge** — consume `queue/claims/` + inbox-index; provisional rows in board snapshot ([`docs/intake-queue.md`](docs/intake-queue.md)).
 2. **Align job schema** with MyProblem/QuizGate shared batch queue ([`docs/batch-phases.md`](docs/batch-phases.md)).
 3. **External IRC peers** — MyProblem-oriented helper bot on outside nets (Georgia/Israel first); `!` / help-phrase triggers only — [`docs/external-irc-peers.md`](docs/external-irc-peers.md).
 4. **Chrome Web Store** — human dashboard upload + review.
-5. **Providers** — Groq/Bedrock/Akamai peers for gray-zone spam + curation (metered only; no GPU wake); change models/rates/cross-check via `ai-backends.md`.
+5. **Isolated MCP-client peers** — optional metered peers that call Clevertree MCP (not host background jobs); protocol in `ai-backends.md` when re-enabled.
 6. **History `.relay.yaml` inject** — only if fleet ever needs a full history rewrite for hook compliance (tip already has policy).
 
 ## Locked product rules (don’t undo)
@@ -76,9 +81,11 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 - Rejected intake spam never lands in the comments SoT.
 - Public non-product tabs share `#web` with domain attribution only (no page-path tags).
 - **`#web` topics are routing only** — say hi, say what you want to find/do/need help with; a person or the SI routes you to a regional/interest channel or records a new-channel request. The SI never mints channels or picks winners.
-- **Shipped channel dropdown** = `network_channels` (`#web`, `#ga-general`, `#il-general`, `#staff`, `#alerts`) + the embedding site's own channel + user custom channels (`localStorage` `clevertree.room.customChannels.v1`). Product channels with `listed: false` (Flashback, PT, SongWalker, SNESology) never appear outside their own sites. `#alerts` carries compact digest lines only — live ~1m; historic/catch-up hourly (see [`docs/alerts.md`](docs/alerts.md)).
+- **Shipped channel dropdown** = `network_channels` (`#web`, `#ga-general`, `#il-general`, `#staff`, `#alerts`) + the embedding site's own channel + user custom channels (`localStorage` `clevertree.room.customChannels.v1`) + Direct messages (`clevertree.room.queries.v1` as `@nick`). Product channels with `listed: false` (Flashback, PT, SongWalker, SNESology) never appear outside their own sites. `#alerts` carries compact digest lines only — live ~1m; historic/catch-up hourly (see [`docs/alerts.md`](docs/alerts.md)).
+- **Chat server** = room menu Settings (`clevertree.room.apiBase.v1`); add-channel no longer picks a per-channel server. Search uses IRC LIST/WHO (`action=search_irc`) for Channels | People on that host.
+- **Visitor IRC** — first post soft-claim also ensures an Ergo NICK ([`docs/nicks.md`](docs/nicks.md)); human egress uses visitor sessions; `clevertree-si` is system/ingest only.
 - **Permanent SoT / rules / collections / tickets** — SI may propose only; authenticated **administrator** (`clevertree`) must approve in `#staff` or PM before `clevertree-chat-ai` commits.
-- Users may add a custom channel (and optional foreign chat-host URL) via the add-channel icon left of the dropdown; defaults to `api.clevertree.chat`.
+- Users may add a custom channel via the add-channel icon left of the dropdown (current chat host only).
 
 ## Tests
 

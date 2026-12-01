@@ -23,11 +23,37 @@ CI job **Android room AAR** also assembles the APK and uploads artifact `clevert
 
 ## Install (device)
 
+Rebuild after any `fronts/room` change — Gradle `syncRoomAssets` bundles the room UI into the AAR/APK. A stale APK will miss Direct messages, Search People, and Settings.
+
 ```bash
-adb install -r android/clevertree-app/build/outputs/apk/debug/clevertree-app-debug.apk
+cd android
+./gradlew :clevertree-app:assembleDebug
+adb -s <device> install -r clevertree-app/build/outputs/apk/debug/clevertree-app-debug.apk
 ```
 
 Do not auto-launch after install unless you intend to; use the launcher / Leanback row on TV.
+
+## Local IRC notifications (APK)
+
+While the app process holds a live WebSocket (no FCM):
+
+1. Open the room menu → **Notifications**.
+2. Turn on **Enable alerts** (grants `POST_NOTIFICATIONS` on Android 13+).
+3. Check channels / Direct `@nick` rows to alert on, or use **Select all** / **Clear all**.
+4. Leave that channel (or press Home) so the room is not focused-and-visible; inbound IRC lines for opted-in topics raise a local notification. Tap opens the app on that channel when possible.
+
+See [`mobile-and-notifications.md`](./mobile-and-notifications.md).
+
+## Fleet mail via Direct `@relay-ops`
+
+While the app is open (visitor IRC + WS stay up — no background IRC / FCM):
+
+1. **Settings** → confirm chat server (`https://api.clevertree.chat`).
+2. **Identity** → reclaim/unlock nick **`clevertree`** with the host admin NickServ passphrase (`CLEVERTREE_ADMIN_NICKSERV_PASSWORD` on pub1). Soft-claim guests cannot take that reserved nick.
+3. **Search → People** (or add channel) → open Direct **`@relay-ops`** (SI panel hides in DM mode).
+4. In the DM thread: `!mail list` / `!mail latest`, then `!mail read <id>` for the body (capped ~1.5–2KB). Auth is Ergo **`account=clevertree`** after NickServ IDENTIFY on the visitor session.
+
+`relay-ops` must be online with `RELAY_OPS_MAIL_IRC=1` (same laptop/user unit that feeds Fleet). Channel `!mail` is ignored; guest nicks do not get bodies. OS push notifications are out of scope — see [`mobile-and-notifications.md`](./mobile-and-notifications.md).
 
 ## Android TV remote
 

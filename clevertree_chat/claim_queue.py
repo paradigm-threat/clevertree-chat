@@ -88,6 +88,21 @@ def list_pending(*, limit: int = 100) -> list[dict[str, Any]]:
     return out
 
 
+def get_claim(claim_id: str) -> dict[str, Any] | None:
+    """Load one claim JSON by id (any status). Returns None if missing/invalid."""
+    cid = (claim_id or "").strip()
+    if not cid or "/" in cid or ".." in cid:
+        return None
+    path = claims_dir() / f"{cid}.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def mark_status(claim_id: str, status: str) -> bool:
     path = claims_dir() / f"{claim_id}.json"
     if not path.is_file():

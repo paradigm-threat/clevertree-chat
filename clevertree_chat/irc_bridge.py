@@ -12,8 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from clevertree_chat.irc_client import (
+    ALERTS_CHANNEL,
     IrcClient,
     PUBLIC_WEB_CHANNEL,
+    STAFF_CHANNEL,
     channel_for_topic,
     ensure_trailing_tag,
     parse_context_tags,
@@ -171,6 +173,9 @@ class IrcBridge:
         backoff = 2.0
         while not self._stop.is_set():
             try:
+                nickserv_pw = (
+                    os.environ.get("CLEVERTREE_IRC_NICKSERV_PASSWORD") or ""
+                ).strip()
                 client = IrcClient(
                     host=self.host,
                     port=self.port,
@@ -178,6 +183,7 @@ class IrcBridge:
                     user="clevertree",
                     real="Cleverchat durable bridge",
                     tls=self.tls,
+                    account_password=nickserv_pw or None,
                     on_privmsg=self._on_privmsg,
                     on_topic=self._on_topic,
                     on_metadata=self._on_metadata,
@@ -199,6 +205,8 @@ class IrcBridge:
                     "snesology",
                 ):
                     self.ensure_channel(topic)
+                # Public-read / staff-only-speak for #staff
+                self._ensure_staff_modes()
                 lobby = channel_for_topic(self.prefix, "")
                 client.join(lobby)
                 self._joined.add(lobby)
@@ -230,6 +238,133 @@ class IrcBridge:
             irc_chrome.on_bridge_metadata(ev)
         except Exception as exc:
             log.debug("metadata handler: %s", exc)
+
+    def _reply_mcp(self, *, nick: str, target: str, text: str) -> None:
+        """Reply in-channel for #staff cmds, else PM. Never used for one-time codes."""
+        client = self._client
+        if client is None:
+            return
+        dest = target if (target or "").startswith("#") else nick
+        client.privmsg(dest, text)
+
+    def _flag_unauthorized_mcp(self, nick: str, body: str) -> None:
+        client = self._client
+        if client is None:
+            return
+        snippet = (body or "").strip().replace("\n", " ")[:80]
+        try:
+            client.privmsg(
+                ALERTS_CHANNEL,
+                f"unauthorized !mcp from {nick}: {snippet}",
+            )
+        except Exception:
+            pass
+
+    def _handle_mcp_auth(
+        self,
+        nick: str,
+        body: str,
+        *,
+        target: str,
+        tags: dict[str, Any] | None = None,
+    ) -> bool:
+        """Handle !mcp allow|deny|status|revoke in PM or #staff. Returns True if consumed."""
+        text = (body or "").strip()
+        lower = text.lower()
+        if not lower.startswith("!mcp"):
+            return False
+        from clevertree_chat import mcp_auth
+        from clevertree_chat.staff_roles import is_authoritative_admin
+
+        client = self._client
+        if client is None:
+            return True
+        in_channel = (target or "").startswith("#")
+        if not is_authoritative_admin(nick, tags):
+            self._reply_mcp(
+                nick=nick,
+                target=target,
+                text="mcp auth: SASL administrator required.",
+            )
+            self._flag_unauthorized_mcp(nick, text)
+            return True
+        parts = text.split()
+        cmd = (parts[1].lower() if len(parts) > 1 else "status").strip()
+        arg = parts[2].strip() if len(parts) > 2 else ""
+        account = nick.strip().lower()
+
+        def say(msg: str) -> None:
+            self._reply_mcp(nick=nick, target=target, text=msg)
+
+        if cmd in {"allow", "a"}:
+            if not arg:
+                say("usage: !mcp allow <challenge_id>")
+                return True
+            out = mcp_auth.allow_challenge(arg, account=account)
+            if out.get("ok"):
+                # Code is PMed by mcp_auth (+ Fleet banner). Never echo code in #staff.
+                say(
+                    f"allowed {arg} — one-time code sent in PM + Fleet UI Auth banner "
+                    f"(expires {out.get('expires_at')})"
+                )
+                if not in_channel:
+                    # PM path: also show code here for convenience (private).
+                    client.privmsg(
+                        nick,
+                        f"code={out.get('code')} (Fleet banner too). Do not paste in #staff.",
+                    )
+            else:
+                say(f"allow failed: {out.get('error')} status={out.get('status')}")
+            return True
+        if cmd in {"deny", "d"}:
+            if not arg:
+                say("usage: !mcp deny <challenge_id>")
+                return True
+            out = mcp_auth.deny_challenge(arg, account=account)
+            say(f"deny: ok={out.get('ok')} error={out.get('error')}")
+            return True
+        if cmd in {"revoke", "r"}:
+            out = mcp_auth.revoke_sessions(account=account)
+            say(f"revoked {out.get('revoked')} session(s) for {account}")
+            return True
+        # status (default) — no tokens
+        out = mcp_auth.list_admin_status(account=account)
+        pending = out.get("pending") or []
+        sessions = out.get("sessions") or []
+        lines = [f"mcp status: pending={len(pending)} sessions={len(sessions)}"]
+        for p in pending[:5]:
+            lines.append(
+                f"  challenge {p.get('challenge_id')} {p.get('status')} "
+                f"agent={p.get('agent_label')} exp={p.get('expires_at')}"
+            )
+        for s_row in sessions[:5]:
+            lines.append(
+                f"  session {s_row.get('session_id')} role={s_row.get('role')} "
+                f"exp={s_row.get('expires_at')}"
+            )
+        if len(lines) == 1:
+            lines.append("  (none)")
+        for line in lines:
+            say(line)
+        return True
+
+    def _ensure_staff_modes(self) -> None:
+        """Best-effort: keep #staff +ntm and voice/op staff + bots (when we have ops)."""
+        client = self._client
+        if client is None or not client.ready:
+            return
+        try:
+            client.mode(STAFF_CHANNEL, "+ntm")
+            from clevertree_chat.staff_roles import load_staff_config
+
+            cfg = load_staff_config()
+            for admin in cfg.administrators:
+                client.mode(STAFF_CHANNEL, f"+v {admin}")
+            # Ensure bridge can speak under +m
+            client.mode(STAFF_CHANNEL, f"+o {client.nick}")
+            client.mode(STAFF_CHANNEL, f"+v {client.nick}")
+        except Exception as exc:
+            log.debug("staff mode ensure: %s", exc)
 
     def _on_privmsg(self, msg: dict[str, Any]) -> None:
         nick = (msg.get("nick") or "").strip()
@@ -280,8 +415,30 @@ class IrcBridge:
                 return
         except Exception as exc:
             log.warning("staff approval handler: %s", exc)
-        if not is_channel:
-            return
+        # MCP IRC auth — PM or #staff (code never in-channel)
+        try:
+            from clevertree_chat.staff_roles import load_staff_config
+
+            staff_ch = (load_staff_config().channel or STAFF_CHANNEL).lower()
+        except Exception:
+            staff_ch = STAFF_CHANNEL
+        if (not is_channel) or (target or "").lower() == staff_ch:
+            try:
+                if self._handle_mcp_auth(nick, body, target=target, tags=tags):
+                    return
+            except Exception as exc:
+                log.warning("mcp auth irc handler: %s", exc)
+            if not is_channel:
+                return
+        # Visitor sessions already fan-out their own channel sends on the web path.
+        # Skip re-ingest to avoid duplicate post.live (SI remains observer for natives).
+        try:
+            from clevertree_chat import visitor_irc
+
+            if visitor_irc.visitor_for_nick(nick):
+                return
+        except Exception:
+            pass
         topic = topic_for_channel(self.prefix, target)
         if not topic:
             return

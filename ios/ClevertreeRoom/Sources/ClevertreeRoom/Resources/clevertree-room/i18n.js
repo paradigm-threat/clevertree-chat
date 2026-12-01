@@ -113,7 +113,7 @@
     "menu.affirmSkip": "Skip ownership / content confirmations (this device)",
     "menu.affirmHint": "Turning this off restores the confirmations before movies and other covered content play.",
     "menu.identity": "Identity security",
-    "menu.identityHint": "Free to chat under any name. A passkey protects your nick across browsers. IRC account (SASL) comes later.",
+    "menu.identityHint": "Free to chat under any name. First post registers that nick on IRC. A passkey can lock it; NickServ/SASL follows when locked.",
     "menu.passkeyRegister": "Register passkey",
     "menu.passkeyLogin": "Sign in with passkey",
     "menu.passphraseLabel": "Nick passphrase (optional)",
@@ -275,7 +275,22 @@
     "channels.remove": "Remove channel",
     "tracked.label": "Problems",
     "tracked.aria": "Tracked problems",
-    "channels.none": "No matching channels"
+    "channels.none": "No matching channels",
+    "menu.server": "Chat server",
+    "menu.serverHint": "Clevertree chat host for this room (relay network). Channels and people search use this server.",
+    "menu.serverUrl": "Server URL",
+    "menu.serverSave": "Connect",
+    "menu.serverInvalid": "Enter a URL like https://api.clevertree.chat",
+    "menu.serverSaved": "Server updated",
+    "channels.addOnServerHint": "Adds a channel on the server you are connected to (see Settings).",
+    "channels.direct": "Direct messages",
+    "chat.searchTitle": "Search channels & people",
+    "chat.searchHint": "Uses IRC LIST / WHO on the connected server.",
+    "chat.searchChannelsTab": "Channels",
+    "chat.searchPeopleTab": "People",
+    "chat.searchPeoplePlaceholder": "Nick to find…",
+    "chat.searchLoading": "Searching…",
+    "chat.searchEmpty": "No matches on this server."
   },
   "he": {
     "meta": {
@@ -353,7 +368,7 @@
     "menu.affirmSkip": "דלג על אישורי בעלות / תוכן (במכשיר זה)",
     "menu.affirmHint": "כיבוי האפשרות יחזיר את האישורים לפני הפעלת סרטים ותוכן מוגן אחר.",
     "menu.identity": "אבטחת זהות",
-    "menu.identityHint": "אפשר לשוחח בכל שם. מפתח גישה מגן על הכינוי בין דפדפנים. חשבון IRC (SASL) יגיע בהמשך.",
+    "menu.identityHint": "אפשר לדבר בכל שם. פוסט ראשון רושם את הכינוי ב־IRC. מפתח גישה יכול לנעול אותו.",
     "menu.passkeyRegister": "רישום מפתח גישה",
     "menu.passkeyLogin": "התחברות עם מפתח גישה",
     "menu.passphraseLabel": "סיסמת כינוי (רשות)",
@@ -515,7 +530,22 @@
     "channels.remove": "הסרת ערוץ",
     "tracked.label": "בעיות",
     "tracked.aria": "בעיות במעקב",
-    "channels.none": "אין ערוצים תואמים"
+    "channels.none": "אין ערוצים תואמים",
+    "menu.server": "שרת צ'אט",
+    "menu.serverHint": "מארח Clevertree לחדר זה. חיפוש ערוצים ואנשים על השרת המחובר.",
+    "menu.serverUrl": "כתובת שרת",
+    "menu.serverSave": "התחבר",
+    "menu.serverInvalid": "הזן כתובת כמו https://api.clevertree.chat",
+    "menu.serverSaved": "השרת עודכן",
+    "channels.addOnServerHint": "מוסיף ערוץ בשרת שאליו אתה מחובר (בהגדרות).",
+    "channels.direct": "הודעות ישירות",
+    "chat.searchTitle": "חיפוש ערוצים ואנשים",
+    "chat.searchHint": "LIST / WHO בשרת המחובר.",
+    "chat.searchChannelsTab": "ערוצים",
+    "chat.searchPeopleTab": "אנשים",
+    "chat.searchPeoplePlaceholder": "כינוי לחיפוש…",
+    "chat.searchLoading": "מחפש…",
+    "chat.searchEmpty": "אין תוצאות בשרת זה."
   }
 };
 /* </embedded-packs> */

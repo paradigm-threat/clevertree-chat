@@ -1,6 +1,9 @@
 {
-  "meta": { "lang": "he", "dir": "rtl", "name": "עברית" },
-
+  "meta": {
+    "lang": "he",
+    "dir": "rtl",
+    "name": "עברית"
+  },
   "room.publicTitle": "חדר ציבורי",
   "room.menu": "תפריט החדר",
   "room.closeMenu": "סגור תפריט",
@@ -35,19 +38,16 @@
   "room.sending": "שולח",
   "room.notDelivered": "לא נמסר",
   "room.deliveredIn": "נמסר תוך {sec}",
-
   "layout.label": "פריסה",
   "layout.mode": "מצב פריסה",
   "layout.modes": "מצבי פריסה",
   "layout.chat": "יומן צ׳אט",
   "layout.si": "לוח SI",
   "layout.split": "מפוצל",
-
   "theme.label": "ערכת נושא",
   "theme.toggle": "החלף ערכת נושא",
   "theme.toLight": "עבור לערכת נושא בהירה",
   "theme.toDark": "עבור לערכת נושא כהה",
-
   "lang.label": "שפה",
   "lang.selectAria": "שפת חדר הצ׳אט",
   "lang.switchShort": "שפה: {name}",
@@ -55,7 +55,6 @@
   "trans.good": "תרגום טוב",
   "trans.improve": "התרגום דורש שיפור",
   "trans.limitReached": "הגעת למגבלת המשוב (עד 5)",
-
   "nick.label": "שם",
   "nick.prefix": "כינוי:",
   "nick.locked": "נעול",
@@ -70,13 +69,12 @@
   "nick.saved": "הכינוי נשמר.",
   "nick.filedSuffix": "הכינוי נרשם כ־{nick} (סיומת).",
   "nick.unreachable": "לא ניתן להתחבר לשרת לשמירת הכינוי.",
-
   "menu.advanced": "מתקדם",
   "menu.confirmations": "אישורים",
   "menu.affirmSkip": "דלג על אישורי בעלות / תוכן (במכשיר זה)",
   "menu.affirmHint": "כיבוי האפשרות יחזיר את האישורים לפני הפעלת סרטים ותוכן מוגן אחר.",
   "menu.identity": "אבטחת זהות",
-  "menu.identityHint": "אפשר לשוחח בכל שם. מפתח גישה מגן על הכינוי בין דפדפנים. חשבון IRC (SASL) יגיע בהמשך.",
+  "menu.identityHint": "אפשר לדבר בכל שם. פוסט ראשון רושם את הכינוי ב־IRC. מפתח גישה יכול לנעול אותו.",
   "menu.passkeyRegister": "רישום מפתח גישה",
   "menu.passkeyLogin": "התחברות עם מפתח גישה",
   "menu.passphraseLabel": "סיסמת כינוי (רשות)",
@@ -121,7 +119,6 @@
   "menu.siContextRequest": "בקשה",
   "menu.siContextResponse": "תגובה",
   "menu.siContextCloseDetail": "סגור פירוט",
-
   "si.browse": "עיון",
   "log.attrActive": "הנושא / העמוד הזה",
   "log.attrAll": "כל הערוץ",
@@ -136,7 +133,6 @@
   "si.exitFullscreen": "יציאה ממסך מלא",
   "networker.label": "Networker",
   "networker.disabled": "מצב Networker כבוי. האתר לא מזוהה כרשת חברתית.",
-
   "rail.chat": "צ׳אט",
   "rail.siPanel": "לוח SI",
   "rail.hideChat": "צ׳אט",
@@ -145,7 +141,6 @@
   "rail.showSi": "לוח SI",
   "header.more": "עוד",
   "launcher.dockMenu": "מיקום עגינה",
-
   "chat.channels": "רשימת ערוצים",
   "chat.channelMenu": "ערוצי IRC",
   "chat.searchLog": "חיפוש ביומן…",
@@ -161,7 +156,6 @@
   "chat.searchChannelsLoading": "טוען ערוצים…",
   "chat.searchChannelsJoin": "הצטרף",
   "chat.searchChannelsClose": "סגור",
-
   "composer.privacy": "זו שיחה ציבורית. נא לא לשתף כתובות, מספרי טלפון, פרטי תשלום או מידע רגיש אחר.",
   "composer.draftAria": "הודעה לחדר הציבורי",
   "composer.placeholder.generic": "במה אפשר לעזור?",
@@ -172,7 +166,6 @@
   "composer.recordVideo": "הקלט וידאו",
   "composer.stopRecord": "עצור הקלטה",
   "composer.send": "שלח",
-
   "launcher.chat": "צ׳אט",
   "launcher.open": "פתח את Clevertree Chat",
   "launcher.close": "סגור צ׳אט",
@@ -183,7 +176,6 @@
   "launcher.dockRight": "עגן לימין",
   "launcher.dockBottom": "עגן לתחתית",
   "launcher.dockTop": "עגן לראש",
-
   "media.openExternally": "פתח חיצונית",
   "media.openExternallyMenu": "פתח חיצונית ▾",
   "media.playbackFailed": "הניגון נכשל בדפדפן שלך",
@@ -217,7 +209,6 @@
   "media.resolving": "פותר…",
   "media.failed": "נכשל",
   "media.playing": "מנגן",
-
   "affirm.movieTitle": "לפני הניגון",
   "affirm.movieBody": "אשרו שיש לכם זכות לצפות בזה, או שהתוכן משותף בחופשיות.",
   "affirm.movieLabel": "אני מאשר/ת שמותר לי לצפות בזה",
@@ -245,5 +236,28 @@
   "channels.remove": "הסרת ערוץ",
   "tracked.label": "בעיות",
   "tracked.aria": "בעיות במעקב",
-  "channels.none": "אין ערוצים תואמים"
+  "channels.none": "אין ערוצים תואמים",
+  "menu.server": "שרת צ'אט",
+  "menu.serverHint": "מארח Clevertree לחדר זה. חיפוש ערוצים ואנשים על השרת המחובר.",
+  "menu.serverUrl": "כתובת שרת",
+  "menu.serverSave": "התחבר",
+  "menu.serverInvalid": "הזן כתובת כמו https://api.clevertree.chat",
+  "menu.serverSaved": "השרת עודכן",
+  "menu.notifications": "התראות",
+  "menu.notificationsHint": "התראות מקומיות בזמן שהאפליקציה מחוברת (לא דחיפה תמידית). בחרו ערוצים או הודעות ישירות.",
+  "menu.notificationsEnable": "הפעלת התראות",
+  "menu.notificationsChannels": "התראה עבור",
+  "menu.notificationsSelectAll": "בחר הכול",
+  "menu.notificationsClearAll": "נקה הכול",
+  "menu.notificationsEmpty": "אין ערוצים עדיין. הוסיפו ערוצים או הודעות ישירות.",
+  "menu.notificationsOsDenied": "הרשאת התראות נדחתה בהגדרות המערכת.",
+  "channels.addOnServerHint": "מוסיף ערוץ בשרת שאליו אתה מחובר (בהגדרות).",
+  "channels.direct": "הודעות ישירות",
+  "chat.searchTitle": "חיפוש ערוצים ואנשים",
+  "chat.searchHint": "LIST / WHO בשרת המחובר.",
+  "chat.searchChannelsTab": "ערוצים",
+  "chat.searchPeopleTab": "אנשים",
+  "chat.searchPeoplePlaceholder": "כינוי לחיפוש…",
+  "chat.searchLoading": "מחפש…",
+  "chat.searchEmpty": "אין תוצאות בשרת זה."
 }

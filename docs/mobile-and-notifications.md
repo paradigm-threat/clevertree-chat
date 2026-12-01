@@ -22,12 +22,20 @@ Browser or WebView  --WSS-->  chat-edge or Clevertree room host  --IRC-->  Ergo
 | OS push (Web Push / FCM / APNs) | **Deferred** | If added: **sparse wake + deep link** (“open #pt”), then catch up via CHATHISTORY |
 
 **iOS v0.1** (`ios/docs/HANDOFF.md`): no background modes, no push.  
-**Android APK**: INTERNET (and media) only — no FGS / notification channel for chat.
+**Android APK**: INTERNET, media, and **`POST_NOTIFICATIONS`** for **local** IRC alerts (no FGS, no FCM).
+
+### Android local alerts (while connected)
+
+- Settings → **Notifications** (APK WebView only, when `AndroidRoom` is present): master **Enable alerts**, per-channel / Direct checkboxes, **Select all** / **Clear all**.
+- Prefs: `localStorage` `clevertree.room.channelAlerts.v1` (`{ enabled, channels }`).
+- Live `post.live` / `privmsg` → `AndroidRoom.notifyMessage` when the topic is opted in, the message is not from self/bots/history, and the user is **not** already focused on that topic with the document visible.
+- Notifications are ordinary status-bar locals (channel id `clevertree.chat`). Tap deep-links via launcher intent `channel` extra.
+- The room does **not** tear down the WebSocket on `visibilitychange` today; leaving it up while the process lives is what allows alerts after Home / screen-off until the OS kills the app. Still **not** always-on push.
 
 ## Reconnect policy
 
 - While the room is **visible**, reconnect with **exponential backoff** (not a fixed 800ms hammer on flaky mobile networks).
-- When the room is **hidden/stopped**, **close the socket** — do not reconnect in the background.
+- Product intent for browsers: when the room is **hidden/stopped**, prefer closing the socket (not yet wired as `visibilitychange` → `stopChat` in room JS). **APK** keeps the socket for local alerts while the process is alive — do not add FCM or a foreground service as a substitute.
 - Prefer park same-origin `/chat/ws` (chat-edge → Ergo); Clevertree host WSS is failover / Clevertree-origin — same Ergo plane.
 
 ## MyProblem tickets

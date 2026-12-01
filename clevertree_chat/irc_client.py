@@ -102,6 +102,7 @@ class IrcClient:
         on_topic: Callable[[dict[str, Any]], None] | None = None,
         on_metadata: Callable[[dict[str, Any]], None] | None = None,
         on_numeric: Callable[[dict[str, Any]], None] | None = None,
+        account_password: str | None = None,
     ) -> None:
         self.host = host
         self.port = int(port)
@@ -114,6 +115,8 @@ class IrcClient:
         self.on_topic = on_topic
         self.on_metadata = on_metadata
         self.on_numeric = on_numeric
+        # Ergo PASS account:password before NICK (optional NickServ account login).
+        self.account_password = (account_password or "").strip() or None
         self._sock: socket.socket | None = None
         self._buf = b""
         self._ready = threading.Event()
@@ -148,6 +151,9 @@ class IrcClient:
         self._buf = b""
         # CAP first, then NICK/USER (Ergo accepts CAP before registration).
         self.raw("CAP LS 302")
+        if self.account_password:
+            # PASS account:password logs into NickServ account at connect (Ergo).
+            self.raw(f"PASS {self.nick}:{self.account_password}")
         self.raw(f"NICK {self.nick}")
         self.raw(f"USER {self.user} 0 * :{self.real}")
         self._thread = threading.Thread(target=self._read_loop, name="irc-reader", daemon=True)
@@ -189,15 +195,30 @@ class IrcClient:
             self.raw(f"METADATA {ch} SUB {PIN_MSGID_KEY}")
             self.raw(f"METADATA {ch} GET {PIN_MSGID_KEY}")
 
+    def mode(self, channel: str, change: str) -> None:
+        """Set channel modes (requires ops), e.g. ``+ntm`` or ``+v nick``."""
+        ch = normalize_channel(channel)
+        body = (change or "").strip()
+        if not ch or not body:
+            return
+        self.raw(f"MODE {ch} {body}")
+
     def privmsg(self, target: str, text: str) -> None:
-        ch = normalize_channel(target) if target.startswith("#") or "/" not in target else target
-        if not ch:
+        raw_t = (target or "").strip()
+        if raw_t.startswith("#"):
+            dest = normalize_channel(raw_t)
+        else:
+            # Nick / query target — do not force a leading '#'
+            dest = "".join(
+                ch for ch in raw_t if ch.isalnum() or ch in "-_[]\\`^{}|"
+            )[:32]
+        if not dest:
             return
         body = (text or "").replace("\r", " ").replace("\n", " ").strip()
         if not body:
             return
         body = truncate_utf8(body, IRC_PRIVMSG_SOFT_MAX)
-        self.raw(f"PRIVMSG {ch} :{body}")
+        self.raw(f"PRIVMSG {dest} :{body}")
 
     def set_topic(self, channel: str, text: str) -> None:
         """Set channel TOPIC (ops / privileged nick only)."""
@@ -337,6 +358,18 @@ class IrcClient:
                 )
             # 761/RPL_KEYVALUE style: nick target key visibility :value
             self._maybe_keyvalue(cmd_u, rest)
+            return
+        # LIST / WHO / NAMES numerics for search helpers
+        if cmd_u in {"321", "322", "323", "352", "315", "353", "366", "401", "421"}:
+            if self.on_numeric:
+                self.on_numeric(
+                    {
+                        "numeric": cmd_u,
+                        "nick": nick,
+                        "rest": rest,
+                        "tags": tags,
+                    }
+                )
             return
         if cmd_u == "PRIVMSG" and self.on_privmsg:
             sp = rest.find(" :")

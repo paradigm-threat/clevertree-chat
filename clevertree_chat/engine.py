@@ -435,9 +435,11 @@ class Debate:
 
     def set_name(self, user_uuid: str, name: str, session=None) -> None:
         self._authorize(user_uuid, session)
-        from clevertree_chat.nick_claims import sanitize_nick
+        from clevertree_chat.nick_claims import is_administrator_display_nick, sanitize_nick
 
-        cleaned = sanitize_nick(name)
+        cleaned = sanitize_nick(
+            name, allow_reserved_admin=is_administrator_display_nick(name)
+        )
         if user_uuid not in self._index()["by_uuid"]:
             self.ensure_user(user_uuid)
         index = self._index()

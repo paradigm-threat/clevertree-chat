@@ -12,7 +12,7 @@ Realtime updates flow through **Ergo IRC** on the chat primary (`pub1.relaygatew
 | Mirrors | `mesh1.relaygateway.net`, `mesh2.relaygateway.net` — proxy `/chat/*`; clients auto-failover on WSS |
 | Bridge nick | `clevertree-si` (`CLEVERTREE_IRC_NICK`) |
 | Bot denylist | `CLEVERTREE_IRC_BOT_NICKS` (default `clevertree-si`, `clevertree-ai`, `relay-bot`) — never act on these nicks. Human administrator nick **`clevertree` is not a bot**. |
-| Staff | `#staff` (public) + PM — SI approval/status; only SASL account matching `staff.md` role **administrator** may `!approve` / `!deny` |
+| Staff | `#staff` (public **read**, moderated **speak** `+m`) + PM — SI approval/status; only SASL **administrator** may `!approve` / `!deny` / `!mcp`; MCP codes stay PM + Fleet banner |
 | Enable | `CLEVERTREE_IRC_ENABLE=1` |
 
 **Browser fan-out (one plane):** park sites prefer **same-origin `/chat/ws`** (chat-edge → Ergo). Clevertree host `wss://api.clevertree.chat/api/chat/ws` is the Clevertree-origin path / failover — same Ergo underneath. Do not treat the two WSS URLs as independent chat networks.
@@ -94,6 +94,12 @@ Relay Ergo is the product home. A separate **peer bot** plan covers monitoring a
 
 - [chat-host.md](chat-host.md) · [context-tags.md](context-tags.md) · [intake-queue.md](intake-queue.md) · [external-irc-peers.md](external-irc-peers.md) · PT mesh chat ops in fan-edits `ops/chat/README.md`
 
-## Display nick (web visitors)
+## Display nick + visitor Ergo sessions
 
-Web users share the bridge connection (`CLEVERTREE_IRC_NICK`). The composer **Name for IRC posts** field is the human-facing nick in the room UI and in PRIVMSG body prefixes — not a distinct Ergo NICK. Native IRC users still map `uuid5(irc:…:nick)`. **Administrator authority** uses a real Ergo account + SASL for nick `clevertree` (role in comments `staff.md`). Soft-claim alone is not enough to approve. Broader browser SASL for all guests remains planned.
+Web visitors soft-claim a display nick on the host, then get a **real Ergo NICK** on first claim/post via [`visitor_irc.py`](../clevertree_chat/visitor_irc.py) (same Ergo as the SI bridge: `CLEVERTREE_IRC_*`). Channel and DM egress uses that session; the SI bridge (`CLEVERTREE_IRC_NICK` / `clevertree-si`) stays for **ingest + system speech** only.
+
+- `action=search_irc` runs LIST / WHO (visitor session if present, else short-lived search nick).
+- DMs: client topic `dm:<peer>` / `@peer`; host stores and fans out per visitor.
+- Locked claims: best-effort NickServ REGISTER. Unlocked: live NICK without REGISTER.
+
+Native IRC users still map `uuid5(irc:…:nick)`. **Administrator authority** uses a real Ergo account + SASL for nick `clevertree` (role in comments `staff.md`). Soft-claim alone is not enough to approve.

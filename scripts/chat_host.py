@@ -8,6 +8,7 @@ Production: api.clevertree.chat (see docs/chat-host.md).
 from __future__ import annotations
 
 import json
+import os
 import sys
 import traceback
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -178,6 +179,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
             return self._websocket(parsed)
         if path in {"/mcp", "/mcp/", "/api/mcp", "/api/mcp/", "/api/mcp/tools"}:
             return self._mcp_http(parsed, {}, method="GET")
+        if path in {"/api/mcp-auth/fleet", "/api/mcp-auth/fleet/"}:
+            return self._mcp_auth_fleet()
         if parsed.path.startswith("/api/chat") or parsed.path.startswith("/api/debate"):
             return self._api(parsed, {})
         if path == "/robots.txt":
@@ -237,7 +240,33 @@ class ChatHandler(SimpleHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
             if length > MAX_BYTES + 1024:
                 return self._json(413, {"error": "file_too_large", "max_bytes": MAX_BYTES})
-            payload = json.loads(self.rfile.read(length).decode() or "{}") if length else {}
+            raw = self.rfile.read(length).decode() if length else ""
+            if not raw.strip():
+                payload = {}
+            else:
+                try:
+                    payload = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    return self._json(
+                        400,
+                        {
+                            "jsonrpc": "2.0",
+                            "id": None,
+                            "error": {
+                                "code": -32700,
+                                "message": f"Parse error: {exc}",
+                            },
+                        },
+                    )
+            if not isinstance(payload, dict):
+                return self._json(
+                    400,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": None,
+                        "error": {"code": -32600, "message": "Invalid Request: object required"},
+                    },
+                )
             return self._mcp_http(parsed, payload, method="POST")
         if parsed.path.startswith("/api/chat") or parsed.path.startswith("/api/debate"):
             length = int(self.headers.get("Content-Length") or 0)
@@ -259,19 +288,32 @@ class ChatHandler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Credentials", "true")
         self.send_header(
             "Access-Control-Allow-Headers",
-            "Content-Type, Idempotency-Key, X-Visitor-Id, X-Networker-Id, X-SI-Service",
+            "Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version, "
+            "Idempotency-Key, X-Visitor-Id, X-Networker-Id, X-SI-Service",
         )
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
 
-    def _json(self, code: int, body: dict):
+    def _json(self, code: int, body: dict, *, extra_headers: dict | None = None):
         raw = json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self._cors()
+        if extra_headers:
+            for k, v in extra_headers.items():
+                if v is not None:
+                    self.send_header(k, str(v))
+        if code in (401, 403) and "auth" in str((body or {}).get("error") or "").lower():
+            self.send_header("WWW-Authenticate", 'Bearer realm="clevertree-mcp"')
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def _empty(self, code: int = 202):
+        self.send_response(code)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _client_ip(self) -> str:
         xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
@@ -346,6 +388,18 @@ class ChatHandler(SimpleHTTPRequestHandler):
 
     def _inbox_index_upsert(self, parsed):
         """POST /api/inbox/index — twin writers (e.g. MyProblem) register Bunny objects."""
+        # Twin index writes require the shared write/ops token (same as MCP admin).
+        # Public visitors upload via /api/inbox/upload; they must not mint arbitrary index rows.
+        auth = (self.headers.get("Authorization") or "").strip()
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        ops = (
+            os.environ.get("CLEVERTREE_MCP_WRITE_TOKEN")
+            or os.environ.get("CLEVERTREE_IRC_OPS_TOKEN")
+            or os.environ.get("CLEVERTREE_INBOX_INDEX_TOKEN")
+            or ""
+        ).strip()
+        if not ops or not token or token != ops:
+            return self._json(401, {"ok": False, "error": "authentication_required"})
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0:
             return self._json(400, {"error": "missing_body"})
@@ -521,84 +575,88 @@ class ChatHandler(SimpleHTTPRequestHandler):
         )
         return self._json(200, result)
 
+    def _mcp_auth_fleet(self):
+        """Fleet UI snapshot (may include one-time codes).
+
+        Allowed when:
+        - Direct loopback (relay-ops colocated; no X-Forwarded-*), or
+        - ``X-Clevertree-Fleet-Auth`` matches ``CLEVERTREE_MCP_AUTH_FLEET_SECRET``
+          (operator laptop Fleet UI → public URL with shared secret).
+        """
+        from clevertree_chat import mcp_auth
+
+        secret = (os.environ.get("CLEVERTREE_MCP_AUTH_FLEET_SECRET") or "").strip()
+        got = (self.headers.get("X-Clevertree-Fleet-Auth") or "").strip()
+        if secret and got == secret:
+            return self._json(200, mcp_auth.fleet_snapshot())
+
+        client = (self.client_address[0] if self.client_address else "") or ""
+        fwd = (
+            self.headers.get("X-Forwarded-For")
+            or self.headers.get("X-Real-IP")
+            or self.headers.get("Forwarded")
+            or ""
+        ).strip()
+        if not fwd and client in {"127.0.0.1", "::1"}:
+            return self._json(200, mcp_auth.fleet_snapshot())
+
+        return self._json(
+            403,
+            {
+                "ok": False,
+                "error": "fleet_auth_required",
+                "hint": (
+                    "Set CLEVERTREE_MCP_AUTH_FLEET_SECRET on chat-host and the same "
+                    "value on relay-ops (sends X-Clevertree-Fleet-Auth), or call "
+                    "loopback without a reverse proxy"
+                ),
+            },
+        )
+
     def _mcp_http(self, parsed, payload: dict, *, method: str = "GET"):
-        """Public-read curation/fleet MCP over HTTP (Grok + curl). Writes need Bearer."""
-        from clevertree_chat import mcp_curation
+        """Public-read curation/fleet MCP over HTTP (Streamable HTTP + convenience)."""
+        from clevertree_chat import mcp_http
 
         auth = self.headers.get("Authorization") or ""
         path = (parsed.path or "").rstrip("/") or "/mcp"
         try:
+            # Catalog: GET or empty POST {}
             if method == "GET" or (
                 isinstance(payload, dict)
                 and not payload
                 and path.endswith(("/mcp", "/api/mcp", "/api/mcp/tools"))
             ):
-                body = {
-                    "name": "clevertree-curation",
-                    "auth_model": "public_read_authenticated_write",
-                    "inbox": "admin_only",
-                    "tools": mcp_curation.tool_schemas(),
-                    "how": {
-                        "list": "GET /mcp",
-                        "call": 'POST /mcp {"tool":"get_decide_context","arguments":{"tip":"web"}}',
-                        "write": "Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN",
-                        "clients": {"Grok": "MCP client", "Cursor": "stdio scripts/mcp_curation_server.py", "Groq": "live host backend only"},
-                    },
-                }
-                return self._json(200, body)
+                return self._json(200, mcp_http.catalog_body())
 
-            # JSON-RPC tools/call or convenience {tool, arguments}
-            if isinstance(payload, dict) and payload.get("method") == "tools/call":
-                params = payload.get("params") or {}
-                name = (params.get("name") or "").strip()
-                arguments = params.get("arguments") or {}
-                result = mcp_curation.call_tool(
-                    name,
-                    arguments if isinstance(arguments, dict) else {},
+            # JSON-RPC Streamable HTTP
+            if isinstance(payload, dict) and payload.get("jsonrpc") == "2.0" and payload.get("method"):
+                code, body = mcp_http.handle_jsonrpc(payload, authorization=auth)
+                if body is None:
+                    return self._empty(202)
+                session = None
+                if isinstance(body, dict) and body.get("_mcp_session_id"):
+                    session = body.pop("_mcp_session_id", None)
+                extra = {"Mcp-Session-Id": session} if session else None
+                return self._json(code, body, extra_headers=extra)
+
+            # Legacy bare method without jsonrpc field
+            if isinstance(payload, dict) and payload.get("method"):
+                code, body = mcp_http.handle_jsonrpc(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": payload.get("id"),
+                        "method": payload.get("method"),
+                        "params": payload.get("params") or {},
+                    },
                     authorization=auth,
                 )
-                return self._json(
-                    200,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": payload.get("id"),
-                        "result": result,
-                    },
-                )
-            if isinstance(payload, dict) and payload.get("method") == "tools/list":
-                return self._json(
-                    200,
-                    {
-                        "jsonrpc": "2.0",
-                        "id": payload.get("id"),
-                        "result": {"tools": mcp_curation.tool_schemas()},
-                    },
-                )
+                if body is None:
+                    return self._empty(202)
+                if isinstance(body, dict):
+                    body.pop("_mcp_session_id", None)
+                return self._json(code, body)
 
-            name = str(payload.get("tool") or payload.get("name") or "").strip()
-            arguments = payload.get("arguments") or payload.get("args") or {}
-            if not name:
-                return self._json(400, {"ok": False, "error": "tool_required"})
-            if not isinstance(arguments, dict):
-                arguments = {}
-            subject = payload.get("subject")
-            result = mcp_curation.call_tool(
-                name,
-                arguments,
-                authorization=auth or payload.get("authorization"),
-                subject=str(subject) if subject else None,
-            )
-            code = 200
-            if result.get("error") in {
-                "authentication_required",
-                "authentication_required_for_write",
-                "admin_only: email inbox is not public",
-                "admin_required_for_approve",
-                "admin_required_for_fleet_mutate",
-                "repo_not_allowed",
-                "write_denied",
-            }:
-                code = 401 if "auth" in str(result.get("error")) else 403
+            code, result = mcp_http.handle_convenience(payload, authorization=auth)
             return self._json(code, result)
         except Exception as exc:
             sys.stderr.write(traceback.format_exc())
@@ -634,7 +692,14 @@ class ChatHandler(SimpleHTTPRequestHandler):
                 and topic
                 and not (isinstance(body, dict) and body.get("idempotent_replay"))
             ):
-                live.fanout_submit(topic, visitor, body if isinstance(body, dict) else {})
+                live.fanout_submit(
+                    topic,
+                    visitor,
+                    body if isinstance(body, dict) else {},
+                    nick=str(
+                        payload.get("name") or payload.get("nick") or ""
+                    ),
+                )
             if action == "drain" and code == 200 and topic:
                 HUB.broadcast(
                     topic,
@@ -684,12 +749,19 @@ class ChatHandler(SimpleHTTPRequestHandler):
             self.send_error(400, "Missing Sec-WebSocket-Key")
             return
         query = {k: v[-1] for k, v in parse_qs(parsed.query).items()}
-        topic = (query.get("topic") or "").strip()
+        topic_raw = (query.get("topic") or "").strip()
         visitor = (query.get("visitor") or "").strip()
         ws_lang = (query.get("lang") or "").strip()
-        if not topic:
+        if not topic_raw:
             self.send_error(400, "topic required")
             return
+        try:
+            from clevertree_chat import visitor_irc
+
+            topic = visitor_irc.resolve_topic(topic_raw, visitor)
+        except Exception:
+            topic = topic_raw
+        client_topic = topic_raw
 
         self.send_response(101, "Switching Protocols")
         self.send_header("Upgrade", "websocket")
@@ -705,7 +777,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
         try:
             from clevertree_chat import irc_log_cache
 
-            view = live.view_topic(topic, visitor)
+            view = live.view_topic(client_topic, visitor)
             history = irc_log_cache.recent(topic, target_lang=ws_lang)
             media_reviews = {}
             try:
@@ -731,15 +803,17 @@ class ChatHandler(SimpleHTTPRequestHandler):
             chrome = {}
             try:
                 from clevertree_chat import irc_chrome
+                from clevertree_chat import visitor_irc as _virc
 
-                chrome = irc_chrome.snapshot_for_hello(topic)
+                if not _virc.is_dm_topic(client_topic):
+                    chrome = irc_chrome.snapshot_for_hello(client_topic)
             except Exception:
                 chrome = {}
             send_raw(
                 json.dumps(
                     {
                         "type": "hello",
-                        "topic": topic,
+                        "topic": client_topic,
                         "view": view,
                         "activity": activity_from_view(view, visitor),
                         "chat_history": history,
@@ -754,13 +828,17 @@ class ChatHandler(SimpleHTTPRequestHandler):
                 json.dumps(
                     {
                         "type": "chat.history",
-                        "topic": topic,
+                        "topic": client_topic,
                         "lines": history,
                     }
                 )
             )
         except Exception:
-            send_raw(json.dumps({"type": "hello", "topic": topic, "view": {"exists": False}}))
+            send_raw(
+                json.dumps(
+                    {"type": "hello", "topic": client_topic, "view": {"exists": False}}
+                )
+            )
 
         buf = bytearray()
         try:
@@ -897,6 +975,14 @@ def main() -> None:
             print("IRC bridge off (set CLEVERTREE_IRC_ENABLE=1)", flush=True)
     except Exception as exc:
         print(f"IRC bridge not started: {exc}", flush=True)
+    try:
+        from clevertree_chat import visitor_irc
+
+        if visitor_irc.enabled():
+            visitor_irc.start_idle_worker()
+            print("Visitor IRC sessions enabled", flush=True)
+    except Exception as exc:
+        print(f"Visitor IRC not started: {exc}", flush=True)
     server = ThreadingHTTPServer(("0.0.0.0", port), ChatHandler)
     print(f"clevertree realtime AI host http://127.0.0.1:{port}/chat", flush=True)
     print(f"websocket ws://127.0.0.1:{port}/api/chat/ws", flush=True)

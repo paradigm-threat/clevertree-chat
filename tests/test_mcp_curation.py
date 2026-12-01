@@ -29,6 +29,23 @@ class AclTests(unittest.TestCase):
         admin = {"role": "admin", "repos": ["*"], "authenticated": True, "subject": "a"}
         self.assertTrue(mcp_acl.authorize_tool("mail_list", admin)["ok"])
 
+    def test_subject_spoof_without_token_is_anonymous(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "CLEVERTREE_MCP_WRITE_TOKEN": "secret-write",
+                "CLEVERTREE_MCP_AUTO_AUTH": "0",
+            },
+            clear=False,
+        ):
+            spoof = mcp_acl.resolve_principal(None, subject="clevertree")
+            self.assertEqual(spoof["role"], "anonymous")
+            self.assertFalse(mcp_acl.authorize_tool("mail_list", spoof)["ok"])
+            # ACL subject names as Bearer values must not authenticate
+            named = mcp_acl.resolve_principal("Bearer clevertree")
+            self.assertEqual(named["role"], "anonymous")
+            self.assertFalse(mcp_acl.authorize_tool("drain_ready", named)["ok"])
+
     def test_write_token_admin(self):
         with mock.patch.dict(
             os.environ,
@@ -39,9 +56,30 @@ class AclTests(unittest.TestCase):
             self.assertTrue(p["authenticated"])
             self.assertEqual(p["role"], "admin")
             self.assertTrue(mcp_acl.authorize_tool("ops_sync", p)["ok"])
+            self.assertTrue(mcp_acl.authorize_tool("mail_list", p)["ok"])
+            # Subject only narrows after token verifies
+            reviewer = mcp_acl.resolve_principal(
+                "Bearer secret-write", subject="reviewer@example.com"
+            )
+            # Without a host ACL file, unknown subject defaults to admin under token
+            self.assertTrue(reviewer["authenticated"])
             # Without Bearer and without AUTO_AUTH, stay anonymous
             p2 = mcp_acl.resolve_principal(None)
             self.assertEqual(p2["role"], "anonymous")
+
+    def test_no_token_configured_never_authenticates(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "CLEVERTREE_MCP_WRITE_TOKEN": "",
+                "CLEVERTREE_IRC_OPS_TOKEN": "",
+                "CLEVERTREE_MCP_AUTO_AUTH": "1",
+            },
+            clear=False,
+        ):
+            p = mcp_acl.resolve_principal("Bearer clevertree", subject="clevertree")
+            self.assertEqual(p["role"], "anonymous")
+            self.assertFalse(mcp_acl.authorize_tool("mail_list", p)["ok"])
 
     def test_auto_auth_stdio_only(self):
         with mock.patch.dict(
@@ -68,6 +106,55 @@ class CheckUpdatesTests(unittest.TestCase):
         self.assertIn("needs_attention", out)
         self.assertIn("next_poll_hint_s", out)
         self.assertIn("alerts_channel", out)
+        self.assertIn("actionable_work", out)
+        self.assertIn("audit_hint", out)
+        counts = out.get("counts") or {}
+        self.assertIn("claims_actionable", counts)
+        self.assertIn("bot_topic_spam", counts)
+        if out.get("alerts"):
+            prior = out["alerts"][0].get("prior_actions") or {}
+            self.assertIn("count", prior)
+            self.assertNotIn("ids", prior)
+            self.assertNotIn("sample_ids", out["alerts"][0])
+
+
+class QueueItemTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.env = mock.patch.dict(
+            os.environ,
+            {"CLEVERTREE_LIVE_ROOT": str(root / "live")},
+            clear=False,
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_get_queue_item_resolves_spam_sample_ids(self):
+        from clevertree_chat import claim_queue
+
+        rec = claim_queue.enqueue_claim(
+            topic="il-general",
+            page="il-general",
+            body="clevertree-si set the channel topic to: MyProblem Israel",
+            visitor="HistServ",
+            nick="HistServ",
+            source="irc",
+        )
+        queues = mcp_curation.list_queues()
+        self.assertEqual(queues["counts"]["claims_actionable"], 0)
+        self.assertGreaterEqual(queues["counts"]["bot_topic_spam"], 1)
+        sample_id = queues["bot_topic_spam_samples"][0]["id"]
+        self.assertEqual(sample_id, rec["id"])
+        # Must resolve even though actionable `claims` list is empty
+        self.assertEqual(queues["claims"], [])
+        out = mcp_curation.call_tool(
+            "get_queue_item", {"kind": "claim", "id": sample_id}
+        )
+        self.assertTrue(out.get("ok"))
+        self.assertTrue(out["item"]["bot_topic_spam"])
+        self.assertEqual(out["item"]["id"], sample_id)
 
 
 class DecideContextTests(unittest.TestCase):

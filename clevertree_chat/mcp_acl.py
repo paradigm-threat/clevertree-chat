@@ -36,6 +36,9 @@ PUBLIC_READ_TOOLS = frozenset(
         "mesh_log",
         "mesh_repo_status",
         "get_drain_report",
+        "mcp_auth_begin",
+        "mcp_auth_status",
+        "mcp_auth_complete",
     }
 )
 
@@ -155,48 +158,84 @@ def load_acl() -> dict[str, Any]:
 
 
 def resolve_principal(authorization: str | None = None, subject: str | None = None) -> dict[str, Any]:
-    """Return {subject, role, repos, authenticated}."""
+    """Return {subject, role, repos, authenticated}.
+
+    Auth paths (first match wins):
+    1. Shared ops Bearer ``CLEVERTREE_MCP_WRITE_TOKEN`` / ``CLEVERTREE_IRC_OPS_TOKEN``
+       (break-glass / Cursor stdio with AUTO_AUTH).
+    2. IRC-minted session Bearer from ``mcp_auth`` (``ctmcp_…``).
+
+    A bare ``subject`` claim never authenticates by itself.
+    """
     sub = (subject or "").strip()
     token = (authorization or "").strip()
     if token.lower().startswith("bearer "):
         token = token[7:].strip()
-    # Shared ops / MCP write token maps to admin unless subject claim provided
-    ops = (os.environ.get("CLEVERTREE_MCP_WRITE_TOKEN") or os.environ.get("CLEVERTREE_IRC_OPS_TOKEN") or "").strip()
+    ops = (
+        os.environ.get("CLEVERTREE_MCP_WRITE_TOKEN")
+        or os.environ.get("CLEVERTREE_IRC_OPS_TOKEN")
+        or ""
+    ).strip()
     # Stdio/Cursor only: set CLEVERTREE_MCP_AUTO_AUTH=1 so the process env token
     # authenticates writes without a Bearer header. Never enable on public HTTP hosts.
-    if not token and ops and (os.environ.get("CLEVERTREE_MCP_AUTO_AUTH") or "").strip().lower() in {
+    auto = (os.environ.get("CLEVERTREE_MCP_AUTO_AUTH") or "").strip().lower() in {
         "1",
         "true",
         "on",
         "yes",
-    }:
+    }
+    if not token and ops and auto:
         token = ops
-    if token and ops and token == ops:
+
+    # 1) Shared ops token (break-glass)
+    if ops and token and token == ops:
         acl = load_acl()
         if sub:
             row = (acl.get("subjects") or {}).get(sub) or {}
-            role = str(row.get("role") or "admin")
+            role = str(row.get("role") or "admin").strip() or "admin"
+            if role not in ROLES:
+                role = "admin"
             repos = list(row.get("repos") or ["*"])
-            return {"subject": sub or "ops-token", "role": role, "repos": repos, "authenticated": True}
-        return {"subject": "ops-token", "role": "admin", "repos": ["*"], "authenticated": True}
-    if not sub and token:
-        # Treat bare token as subject key lookup in ACL (dev keys)
-        sub = token
-    if not sub:
-        return {"subject": "", "role": "anonymous", "repos": [], "authenticated": False}
-    acl = load_acl()
-    row = (acl.get("subjects") or {}).get(sub) or {}
-    role = str(row.get("role") or "").strip() or "anonymous"
-    if role not in ROLES:
-        role = "anonymous"
-    repos = list(row.get("repos") or [])
-    authenticated = role != "anonymous"
-    return {
-        "subject": sub,
-        "role": role if authenticated else "anonymous",
-        "repos": repos,
-        "authenticated": authenticated,
-    }
+            return {
+                "subject": sub,
+                "role": role,
+                "repos": repos,
+                "authenticated": True,
+                "auth_via": "ops_token",
+            }
+        return {
+            "subject": "ops-token",
+            "role": "admin",
+            "repos": ["*"],
+            "authenticated": True,
+            "auth_via": "ops_token",
+        }
+
+    # 2) IRC session Bearer
+    if token:
+        try:
+            from clevertree_chat import mcp_auth
+
+            session = mcp_auth.resolve_session_token(token)
+            if session and session.get("authenticated"):
+                if sub:
+                    # Optional subject may narrow role but not escalate
+                    acl = load_acl()
+                    row = (acl.get("subjects") or {}).get(sub) or {}
+                    want = str(row.get("role") or session.get("role") or "admin").strip()
+                    order = ["repo_reviewer", "all_repos_reviewer", "admin"]
+                    cur = session.get("role") or "admin"
+                    if want in order and cur in order and order.index(want) <= order.index(cur):
+                        session = dict(session)
+                        session["subject"] = sub
+                        session["role"] = want
+                        if row.get("repos"):
+                            session["repos"] = list(row.get("repos") or session.get("repos") or ["*"])
+                return session
+        except Exception:
+            pass
+
+    return {"subject": "", "role": "anonymous", "repos": [], "authenticated": False}
 
 
 def repo_allowed(principal: dict[str, Any], repo: str) -> bool:
@@ -222,24 +261,32 @@ def authorize_tool(
     name = (tool or "").strip()
     role = principal.get("role") or "anonymous"
 
+    known = PUBLIC_READ_TOOLS | WRITE_TOOLS | ADMIN_ONLY_TOOLS
+    if name not in known:
+        # Typos must not look like auth failures
+        return {"ok": False, "error": "unknown_tool"}
+
     if name in ADMIN_ONLY_TOOLS:
         if role != "admin":
-            return {"ok": False, "error": "admin_only: email inbox is not public"}
+            return {
+                "ok": False,
+                "error": "admin_only: email inbox is not public",
+                "hint": "Use case 2: Bearer token with admin role",
+            }
         return {"ok": True, "error": ""}
 
     if name in PUBLIC_READ_TOOLS:
         return {"ok": True, "error": ""}
 
-    if name not in WRITE_TOOLS:
-        # Unknown tools: deny writes by default; allow if listed public
-        if not principal.get("authenticated"):
-            return {"ok": False, "error": "authentication_required"}
-        if role == "admin":
-            return {"ok": True, "error": ""}
-        return {"ok": False, "error": "unknown_tool_denied"}
-
     if not principal.get("authenticated"):
-        return {"ok": False, "error": "authentication_required_for_write"}
+        return {
+            "ok": False,
+            "error": "authentication_required_for_write",
+            "hint": (
+                "Use case 1 (audit) is read-only. For use case 2 set "
+                "Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN"
+            ),
+        }
 
     if name == "decide_approval":
         if role != "admin":

@@ -29,7 +29,7 @@ assert.strictEqual(he.meta.dir, "rtl");
 I18n.activate("en");
 assert.strictEqual(I18n.lang, "en");
 assert.strictEqual(I18n.dir, "ltr");
-assert.strictEqual(I18n.t("rail.hideChat"), "Hide chat");
+assert.strictEqual(I18n.t("rail.hideChat"), "Chat");
 assert.strictEqual(
   I18n.t("composer.placeholder.generic"),
   "What do you need help with?"
@@ -38,7 +38,7 @@ assert.strictEqual(
 I18n.activate("he");
 assert.strictEqual(I18n.lang, "he");
 assert.strictEqual(I18n.dir, "rtl");
-assert.strictEqual(I18n.t("rail.hideChat"), "הסתר צ׳אט");
+assert.strictEqual(I18n.t("rail.hideChat"), "צ׳אט");
 assert.strictEqual(I18n.t("menu.advanced"), "מתקדם");
 assert.ok(I18n.t("composer.placeholder.generic").indexOf("עזור") >= 0);
 
@@ -50,7 +50,7 @@ assert.strictEqual(missing, "__no_such_key__");
 /* Unknown language → English. */
 I18n.activate("zz");
 assert.strictEqual(I18n.lang, "en");
-assert.strictEqual(I18n.t("rail.hideChat"), "Hide chat");
+assert.strictEqual(I18n.t("rail.hideChat"), "Chat");
 
 /* Aliases + resolve helpers. */
 assert.strictEqual(I18n.normalizeCode("he-IL"), "he");
@@ -83,7 +83,7 @@ assert.ok(auto, "vm boots ClevertreeI18n");
 auto.activate("");
 assert.strictEqual(auto.lang, "he", "auto-detects Hebrew from navigator.languages");
 assert.strictEqual(auto.dir, "rtl");
-assert.strictEqual(auto.t("rail.hideChat"), "הסתר צ׳אט");
+assert.strictEqual(auto.t("rail.hideChat"), "צ׳אט");
 store["clevertree.room.lang"] = "en";
 auto.activate("");
 assert.strictEqual(auto.lang, "en", "stored preference wins over navigator");

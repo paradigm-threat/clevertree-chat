@@ -25,10 +25,11 @@ Line shapes (pointers only — counts + tips, never full chat bodies):
 
 ## Cursor
 
-- Each agent keeps its own position (`cursor` = journal `seq`).
+- Each agent keeps its own position. Returned **`cursor` is the last scanned journal `seq`** after this poll window (not necessarily the last *returned* alert when filters apply).
 - **`cursor=0` or missing** means: start at the **oldest retained** journal entry and walk forward (including “old” alerts still in the window).
-- After each poll, the agent stores the returned `cursor` (last seq consumed). Optional: `set_agent_cursor` on the host for convenience.
-- Agents do not need history older than the journal window.
+- Retention defaults: **`max_age_hours: 48`**, **`max_lines: 500`** (see below). Agents do not need history older than the journal window.
+- Persistence is **opt-in**: `check_updates(..., persist_cursor=true, agent_id=…)` or explicit `set_agent_cursor`. `agent_id` alone does **not** write a watermark.
+- **`needs_attention` / `work_remaining`** is true when new alerts need handling **or** pending claims/approvals/questions remain — even at the journal tail.
 
 ## Digest tick (live)
 
@@ -86,10 +87,11 @@ The agent decides whether to update SoT, re-prompt `#staff`, or ask for warn/ban
 
 ## MCP poll loop
 
-1. `check_updates(agent_id, cursor)` — default `cursor=0` on first run  
-2. For each alert tip: `get_decide_context` / `get_alert` / assess  
-3. Auth writes: `propose_sot` / admin `decide_approval`  
-4. Save returned `cursor` for the next poll (~30s if `needs_attention`, else ~90s)
+1. `check_updates(cursor)` — default `cursor=0` on first run (audit: no token)  
+2. If `work_remaining`: inspect alerts + `list_queues` / `list_approvals`  
+3. For each tip under review: `get_decide_context` / `get_alert` / assess  
+4. **Audit stops here.** Use case 2 only: `propose_sot` / admin `decide_approval`  
+5. Pass returned `cursor` next poll (~30s if `work_remaining`, else ~90s)
 
 ## Defaults (host may load these keys)
 

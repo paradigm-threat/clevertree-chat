@@ -15,6 +15,27 @@ from clevertree_chat import mcp_acl
 
 DEFAULT_REPO = "clevertree-chat-comments"
 
+# Tools that require named args (validated in call_tool).
+TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
+    "get_decide_context": ("tip",),
+    "read_repo_file": ("path",),
+    "get_tip": ("tip",),
+    "read_irc_history": ("tip",),
+    "get_queue_item": ("id",),
+    "get_alert": ("seq",),
+    "propose_sot": ("summary",),
+    "decide_approval": ("approval_id", "decision"),
+    "mail_read": ("id",),
+    "mail_mark_read": ("id",),
+    "set_agent_cursor": ("agent_id", "cursor"),
+    "mcp_auth_status": ("challenge_id",),
+    "mcp_auth_complete": ("challenge_id", "code"),
+}
+
+
+class ToolValidationError(ValueError):
+    """Invalid or missing tool arguments (maps to JSON-RPC -32602 / HTTP 400)."""
+
 
 def _comments() -> Path:
     return mcp_acl.comments_root()
@@ -29,47 +50,201 @@ def _bundled_rules() -> str:
 
 def list_curation_tasks() -> dict[str, Any]:
     return {
+        "product": (
+            "Clevertree Chat: IRC debate rooms + SI panel backed by comments SoT. "
+            "SI organizes tips/keys/notes only — never votes, winners, or channel mint."
+        ),
+        "endpoint": "https://api.clevertree.chat/mcp",
         "auth_model": "public_read_authenticated_write",
+        "use_case_1": "anonymous_audit_read_only",
+        "use_case_2": "bearer_write_and_admin",
+        "rule_store": (
+            "Posted filing rules are returned by get_rules (comments SoT rules.md, "
+            "else bundled defaults). That is the schema/location for standing rules."
+        ),
+        "starter_tools": [
+            "list_curation_tasks",
+            "get_rules",
+            "check_updates",
+            "list_queues",
+            "list_approvals",
+            "get_decide_context",
+            "read_repo_file",
+            "read_irc_history",
+            "list_tips",
+            "get_alert",
+            "fleet_snapshot",
+        ],
+        "cold_start": {
+            "goal": "Understand backlog + rules + one tip; produce findings; stop.",
+            "default_tip": "web",
+            "calls": [
+                {"tool": "list_curation_tasks", "arguments": {}},
+                {"tool": "get_rules", "arguments": {}},
+                {
+                    "tool": "check_updates",
+                    "arguments": {"cursor": "0", "limit": 20},
+                    "note": "Read counts.claims_actionable vs bot_topic_spam",
+                },
+                {
+                    "tool": "list_queues",
+                    "arguments": {},
+                    "note": "Skip bot_topic_spam=true; sample a few actionable claims only",
+                },
+                {"tool": "list_approvals", "arguments": {}},
+                {
+                    "tool": "get_decide_context",
+                    "arguments": {"tip": "web"},
+                    "note": "Or first tip from alerts[].pointers.tips",
+                },
+                {
+                    "tool": "fleet_snapshot",
+                    "arguments": {},
+                    "note": "Optional; relay_ops_unreachable is OK — note and continue",
+                },
+                {"tool": "STOP", "arguments": {}, "note": "Write audit report; no writes"},
+            ],
+            "deliverable": {
+                "format": "markdown",
+                "sections": [
+                    "rules_summary (from get_rules)",
+                    "backlog (claims_actionable, bot_topic_spam, approvals, questions)",
+                    "alerts_sample (seq + tip + handling)",
+                    "tip_spotcheck (tip id + what decide_context showed)",
+                    "fleet_note",
+                    "blockers_for_write_mode (auth only — do not request keys in public)",
+                    "recommended_next_actions_for_staff",
+                ],
+            },
+        },
+        "glossary": {
+            "tip": "A comments SoT page under pages/<tip>/ (also often an IRC channel topic).",
+            "collection": "Optional sub-context under a tip (collections/).",
+            "SoT": "Source of truth git tree (clevertree-chat-comments); agents never push.",
+            "SI": "Room AI / system intelligence; proposes only — staff approve permanence.",
+            "claim": "Queued visitor/assertion awaiting batch/staff handling.",
+            "question": "Queued !question / investigate job.",
+            "fleet": "Relay mesh nodes + tips managed via relay-ops (when RELAY_OPS_URL reachable).",
+            "alert": "Ephemeral journal row from digests / backlog; also mirrored in #alerts.",
+            "approval": "Staff queue item for propose_sot (host commits after admin approve).",
+            "bot_topic_spam": (
+                "HistServ/clevertree-si 'set the channel topic' claim noise — summarize, do not file."
+            ),
+            "claims_actionable": "Pending claims that are not bot_topic_spam.",
+        },
         "decide_pack": [
             "repo context (SoT + tip)",
             "optional collection context",
             "recent chat log",
             "repo file access",
         ],
-        "steps": [
-            {
-                "step": 0,
-                "tool": "check_updates",
-                "why": "poll alert journal from cursor (0=retained head); digests also in #alerts",
+        "modes": {
+            "audit": {
+                "auth": "none",
+                "steps": [
+                    {"step": 0, "tool": "get_rules", "why": "standing filing rules before judging SoT"},
+                    {
+                        "step": 1,
+                        "tool": "check_updates",
+                        "arguments": {"cursor": "0", "limit": 20},
+                        "why": "journal + counts; prefer claims_actionable over raw claims",
+                    },
+                    {"step": 2, "tool": "get_alert", "why": "optional deep dive on one seq"},
+                    {
+                        "step": 3,
+                        "tool": "list_queues",
+                        "why": "pending claims/questions; skip bot_topic_spam",
+                    },
+                    {
+                        "step": 4,
+                        "tool": "list_approvals",
+                        "why": "what would be approved (redacted summary)",
+                    },
+                    {
+                        "step": 5,
+                        "tool": "get_decide_context",
+                        "arguments": {"tip": "web"},
+                        "why": "rules + chat + files for a tip under review",
+                    },
+                    {"step": 6, "tool": "list_tips", "why": "enumerate tips + updated watermarks"},
+                    {"step": 7, "tool": "read_repo_file", "why": "inspect standing paths"},
+                    {
+                        "step": 8,
+                        "tool": "fleet_snapshot",
+                        "why": "mesh health when RELAY_OPS_URL reachable; else note opaque",
+                    },
+                    {
+                        "step": 9,
+                        "tool": "STOP",
+                        "why": "produce audit findings only — no propose/approve/mutate/mail",
+                    },
+                ],
             },
-            {
-                "step": 1,
-                "tool": "get_alert",
-                "why": "optional: one journal seq with pointers + handling hints",
+            "write": {
+                "auth": "Bearer CLEVERTREE_MCP_WRITE_TOKEN + ACL role",
+                "steps": [
+                    {
+                        "step": 0,
+                        "tool": "propose_sot",
+                        "why": "queue permanent patch for staff",
+                        "auth": "repo_reviewer+",
+                    },
+                    {
+                        "step": 1,
+                        "tool": "decide_approval",
+                        "why": "admin approve → host commit as clevertree-chat-ai",
+                        "auth": "admin",
+                    },
+                    {
+                        "step": 2,
+                        "tool": "list_fleet_tasks",
+                        "why": "then ops_* / irc_resync / mail_* per role",
+                    },
+                ],
+                "propose_sot_writes_schema": {
+                    "type": "object",
+                    "description": "Map of relative SoT path → full file body (utf-8 text).",
+                    "additionalProperties": {"type": "string"},
+                    "example": {
+                        "summary": "File visitor note under ga-general topic key privacy",
+                        "writes": {
+                            "pages/ga-general/topics/privacy/notes/2026-12-01-mcp.md": (
+                                "# Note\n\nVisitor argument about privacy cameras.\n"
+                            )
+                        },
+                        "repo": "clevertree-chat-comments",
+                    },
+                },
             },
-            {"step": 2, "tool": "get_decide_context", "why": "load rules + chat + files for a tip"},
-            {"step": 3, "tool": "read_repo_file", "why": "pull any standing file by path"},
-            {
-                "step": 4,
-                "tool": "propose_sot",
-                "why": "auth reviewer: queue permanent patch for staff",
-                "auth": "repo_reviewer+",
-            },
-            {
-                "step": 5,
-                "tool": "decide_approval",
-                "why": "admin: approve → host commit",
-                "auth": "admin",
-            },
-        ],
+        },
+        "legacy_policy": (
+            "Do not mass-refile historical topics/*/uncategorized/ or slug-matching keys. "
+            "Auditors report; new writes follow rules.md. Refile only when an alert/job "
+            "explicitly targets those paths."
+        ),
+        "bot_topic_spam": (
+            "Claims whose body looks like 'clevertree-si set the channel topic' are noise; "
+            "dedup/skip in audit findings unless they block a real tip. "
+            "When counts.claims_actionable=0, summarize spam once and move on."
+        ),
         "donts": [
             "no votes/winners/sides",
             "no topic-index or channel mint",
             "no secrets in public channels",
             "email inbox is admin-only",
             "do not push from the agent; host commits after approve",
+            "use case 1: never call write/admin tools",
+            "ignore host-inference / governor / ASR ops in old docs; curation is SoT+queues via these tools",
+            "other connectors (Gmail, GitHub, …) are not this MCP — do not mix them into the audit",
         ],
-        "naming": {"Grok": "MCP client", "Groq": "live host backend", "Cursor": "MCP client"},
+        "naming": {
+            "Grok": "MCP client (xAI)",
+            "Cursor": "MCP client",
+        },
+        "host_inference": (
+            "paused (CLEVERTREE_LIVE_AI=0). Isolated peers may later call this MCP "
+            "as clients — they are not tools on this endpoint."
+        ),
     }
 
 
@@ -110,10 +285,11 @@ def get_rules(*, tip: str = "") -> dict[str, Any]:
             if cand.is_file():
                 tip_rules = cand.read_text(encoding="utf-8")[:8000]
                 break
+    rules_path = "rules.md" if posted.is_file() else "docs/default-rules.md"
     return mcp_acl.redact_obj(
         {
             "repo": DEFAULT_REPO,
-            "rules_path": str(posted) if posted.is_file() else "docs/default-rules.md",
+            "rules_path": rules_path,
             "rules": text[:20000],
             "tip": tip or None,
             "tip_rules": tip_rules or None,
@@ -124,15 +300,31 @@ def get_rules(*, tip: str = "") -> dict[str, Any]:
 def list_tips(*, limit: int = 200) -> dict[str, Any]:
     root = _comments() / "pages"
     tips: list[dict[str, Any]] = []
+    # Virtual tip for #alerts channel history (not a pages/ directory).
+    tips.append(
+        {
+            "id": "alerts",
+            "virtual": True,
+            "channel": "#alerts",
+            "updated": None,
+            "note": "Use read_irc_history(tip=alerts); digests also via check_updates",
+        }
+    )
     if root.is_dir():
         for path in sorted(root.iterdir()):
             if not path.is_dir():
                 continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0.0
             tips.append(
                 {
                     "id": path.name,
                     "has_listing": (path / "listing.json").is_file(),
                     "has_position": (path / "position.md").is_file(),
+                    "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mtime)),
+                    "updated_epoch": mtime,
                 }
             )
             if len(tips) >= max(1, limit):
@@ -141,7 +333,16 @@ def list_tips(*, limit: int = 200) -> dict[str, Any]:
 
 
 def get_tip(*, tip: str) -> dict[str, Any]:
-    t = (tip or "").strip()
+    t = (tip or "").strip().lstrip("#")
+    if t.lower() == "alerts":
+        return {
+            "ok": True,
+            "tip": "alerts",
+            "virtual": True,
+            "channel": "#alerts",
+            "files": [],
+            "how": "read_irc_history(tip='alerts') or check_updates / get_alert",
+        }
     page = _comments() / "pages" / t
     if not page.is_dir():
         return {"ok": False, "error": "tip_not_found", "tip": t}
@@ -150,7 +351,17 @@ def get_tip(*, tip: str) -> dict[str, Any]:
         for p in page.rglob("*")
         if p.is_file() and p.stat().st_size < 2_000_000
     )[:400]
-    return {"ok": True, "tip": t, "files": files}
+    try:
+        mtime = page.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    return {
+        "ok": True,
+        "tip": t,
+        "files": files,
+        "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(mtime)),
+        "updated_epoch": mtime,
+    }
 
 
 def read_repo_file(*, path: str, repo: str = DEFAULT_REPO) -> dict[str, Any]:
@@ -168,20 +379,43 @@ def read_repo_file(*, path: str, repo: str = DEFAULT_REPO) -> dict[str, Any]:
     )
 
 
-def read_irc_history(*, tip: str, limit: int = 80) -> dict[str, Any]:
+def read_irc_history(
+    *,
+    tip: str,
+    limit: int = 80,
+    since: str = "",
+    cursor: str = "",
+) -> dict[str, Any]:
     from clevertree_chat.irc_log_cache import recent
 
-    rows = recent(tip, limit=max(1, min(int(limit), 200)))
+    t = (tip or "").strip().lstrip("#") or "web"
+    rows = recent(t, limit=max(1, min(int(limit), 200)))
+    watermark = (since or cursor or "").strip()
     cleaned = []
     for row in rows:
+        ts = str(row.get("ts") or row.get("at") or "")
+        mid = str(row.get("id") or "")
+        if watermark:
+            # Keep lines at/after watermark when ts/id sorts >= (best-effort string compare).
+            if ts and ts < watermark and mid != watermark:
+                if not mid or mid < watermark:
+                    continue
         cleaned.append(
             {
+                "id": mid or None,
                 "nick": row.get("nick") or row.get("visitor") or "?",
                 "body": mcp_acl.redact_text(str(row.get("body") or "")),
-                "ts": row.get("ts") or row.get("at"),
+                "ts": ts or None,
             }
         )
-    return {"tip": tip, "lines": cleaned, "count": len(cleaned)}
+    next_cursor = cleaned[-1].get("ts") or cleaned[-1].get("id") if cleaned else watermark or None
+    return {
+        "tip": t,
+        "lines": cleaned,
+        "count": len(cleaned),
+        "cursor": next_cursor,
+        "how": "Pass cursor/since as last seen ts or message id for incremental reads",
+    }
 
 
 def get_decide_context(
@@ -191,9 +425,13 @@ def get_decide_context(
     collection: str = "",
     chat_limit: int = 60,
 ) -> dict[str, Any]:
-    t = (tip or "").strip() or "web"
-    rules = get_rules(tip=t)
+    t = (tip or "").strip().lstrip("#")
+    if not t:
+        raise ToolValidationError("tip is required")
     tip_info = get_tip(tip=t)
+    if not tip_info.get("ok"):
+        return {"ok": False, "error": "tip_not_found", "tip": t}
+    rules = get_rules(tip=t)
     chat = read_irc_history(tip=t, limit=chat_limit)
     collection_ctx = None
     if (collection or "").strip():
@@ -211,6 +449,7 @@ def get_decide_context(
         collection_ctx = {"id": coll, "files": bits}
     return mcp_acl.redact_obj(
         {
+            "ok": True,
             "repo": repo or DEFAULT_REPO,
             "tip": t,
             "collection": collection_ctx,
@@ -352,10 +591,14 @@ def check_updates(
     tips: list[str] | str | None = None,
     limit: int = 40,
     include_queues: bool = True,
+    persist_cursor: bool = False,
 ) -> dict[str, Any]:
     """Poll ephemeral alert journal from cursor (0 = retained head).
 
     Digests are also PRIVMSG'd to ``#alerts``. Fallback ring scan only if journal empty.
+
+    ``cursor`` is the **last scanned** journal seq after this window (not last returned
+    alert seq). Does **not** persist watermarks unless ``persist_cursor=true``.
     """
     from clevertree_chat import alerts_journal
 
@@ -367,7 +610,7 @@ def check_updates(
 
     raw_cursor = cursor if cursor not in (None, "") else since
     if raw_cursor in (None, ""):
-        # Prefer host-stored cursor when agent_id given
+        # Prefer host-stored cursor when agent_id given (read of watermark only)
         if (agent_id or "").strip():
             raw_cursor = alerts_journal.get_agent_cursor(agent_id)
         else:
@@ -381,9 +624,30 @@ def check_updates(
         enriched = dict(row)
         assessment = alerts_journal.assess_handling(row)
         enriched["handling"] = assessment.get("handling")
-        enriched["prior_actions"] = assessment.get("prior_actions") or []
+        prior = assessment.get("prior_actions") or []
+        # Count only — ids belong in list_queues / list_approvals (keeps cold start lean)
+        if isinstance(prior, list):
+            enriched["prior_actions"] = {"count": len(prior)}
+        else:
+            enriched["prior_actions"] = {"count": 0}
+        enriched.pop("sample_ids", None)
         pointers = enriched.get("pointers") if isinstance(enriched.get("pointers"), dict) else {}
-        tip_list = [str(t) for t in (pointers.get("tips") or []) if str(t).strip()]
+        tip_list = []
+        for t in pointers.get("tips") or []:
+            s = str(t).strip()
+            # Drop mangled tip ids (e.g. dm…clevertree-si)
+            if not s or "clevertree-si" in s.lower():
+                continue
+            if len(s) > 64:
+                continue
+            tip_list.append(s)
+        pointers = dict(pointers)
+        pointers["tips"] = tip_list
+        # Drop sample_ids without a fetch tool — keep count if present
+        if "sample_ids" in pointers:
+            samples = pointers.pop("sample_ids")
+            pointers["sample_count"] = len(samples) if isinstance(samples, list) else 0
+        enriched["pointers"] = pointers
         if tip_filter:
             want = {t.lstrip("#").lower() for t in tip_filter}
             if tip_list and not any(t.lower() in want for t in tip_list):
@@ -394,7 +658,6 @@ def check_updates(
             if enriched.get("kind") in {"claim_backlog", "approval_backlog"}
             else "normal"
         )
-        # Drop bulky sample bodies — pointers only
         alerts.append(mcp_acl.redact_obj(enriched))
 
     fallback_used = False
@@ -404,16 +667,29 @@ def check_updates(
         alerts = _legacy_ring_fallback(
             since_epoch=since_epoch, tip_filter=tip_filter, limit=max_alerts
         )
-        # Keep cursor at 0 so first real journal digest is still consumed
         next_cur = 0
 
+    queue_counts: dict[str, int] = {}
     if include_queues:
-        # Standing queue counts always attached for orientation
-        queue_counts = {"claims": 0, "approvals": 0, "questions": 0}
+        queue_counts = {
+            "claims": 0,
+            "claims_actionable": 0,
+            "bot_topic_spam": 0,
+            "approvals": 0,
+            "questions": 0,
+        }
         try:
             from clevertree_chat import claim_queue
 
-            queue_counts["claims"] = len(claim_queue.list_pending(limit=50))
+            pending = claim_queue.list_pending(limit=100)
+            spam_n = 0
+            for row in pending:
+                body = str(row.get("body") or row.get("text") or "")
+                if _is_bot_topic_spam(body):
+                    spam_n += 1
+            queue_counts["claims"] = len(pending)
+            queue_counts["bot_topic_spam"] = spam_n
+            queue_counts["claims_actionable"] = max(0, len(pending) - spam_n)
         except Exception:
             pass
         try:
@@ -425,45 +701,68 @@ def check_updates(
         try:
             from clevertree_chat.question import list_pending_jobs
 
-            queue_counts["questions"] = len(list_pending_jobs()[:20])
+            queue_counts["questions"] = len(list_pending_jobs()[:50])
         except Exception:
             pass
-    else:
-        queue_counts = {}
 
-    needs = any(
-        a.get("handling") in {"unhandled", "needs_review"} or a.get("kind")
-        for a in alerts
-    ) and len(alerts) > 0
+    alert_needs = any(
+        a.get("handling") in {"unhandled", "needs_review"} for a in alerts
+    ) or any(a.get("kind") in {"claim_backlog", "approval_backlog"} for a in alerts)
+    actionable_backlog = (
+        int(queue_counts.get("claims_actionable") or 0)
+        + int(queue_counts.get("approvals") or 0)
+        + int(queue_counts.get("questions") or 0)
+    )
+    spam_only = int(queue_counts.get("bot_topic_spam") or 0) > 0 and actionable_backlog == 0
+    # True when journal/actionable work exists; spam-only still flags attention but is labeled
+    work_remaining = bool(alert_needs or actionable_backlog > 0 or alerts or spam_only)
 
-    # Persist convenience cursor when agent_id provided
-    if (agent_id or "").strip() and not fallback_used:
+    # Opt-in only — no silent write when agent_id alone is set
+    persisted = False
+    if persist_cursor and (agent_id or "").strip() and not fallback_used:
         try:
             alerts_journal.set_agent_cursor(agent_id, next_cur)
+            persisted = True
         except Exception:
             pass
 
     rules = alerts_journal.load_rules()
+    audit_hint = (
+        "Prefer counts.claims_actionable. If claims_actionable=0 and bot_topic_spam>0, "
+        "summarize topic-spam once via list_queues — do not inspect every spam claim."
+        if spam_only or int(queue_counts.get("bot_topic_spam") or 0) > 0
+        else "Use get_decide_context(tip=…) for tips that need review; digests also in #alerts."
+    )
     return mcp_acl.redact_obj(
         {
             "ok": True,
-            "needs_attention": bool(alerts),
+            "needs_attention": work_remaining,
+            "work_remaining": work_remaining,
+            "actionable_work": bool(alert_needs or actionable_backlog > 0),
+            "spam_backlog_only": spam_only,
             "cursor": str(next_cur),
+            "cursor_meaning": "last_scanned_journal_seq",
             "agent_id": (agent_id or "").strip() or None,
+            "cursor_persisted": persisted,
             "alerts_channel": rules.get("alerts_channel") or "#alerts",
             "alerts_tip": "alerts",
             "journal_head": alerts_journal.journal_head_seq(),
             "journal_tail": alerts_journal.journal_tail_seq(),
+            "journal_retention_max_age_hours": rules.get("max_age_hours"),
+            "journal_retention_max_lines": rules.get("max_lines"),
             "fallback": fallback_used,
             "counts": {
                 "alerts": len(alerts),
                 **queue_counts,
             },
             "alerts": alerts,
-            "next_poll_hint_s": 30 if needs else 90,
+            "next_poll_hint_s": 30 if (alert_needs or actionable_backlog > 0) else 90,
+            "audit_hint": audit_hint,
             "how": (
-                "Pass cursor back on the next check_updates (0 = retained journal head). "
-                "Use get_alert(seq) or get_decide_context(tip=…). Digests also in #alerts."
+                "cursor is last scanned seq (not last returned). Pass it back next poll; "
+                "0 = retained journal head. counts.claims_actionable excludes bot_topic_spam. "
+                "persist_cursor=true opt-in to store watermark for agent_id. "
+                "Use list_queues / get_decide_context(tip=…). Digests also in #alerts."
             ),
         }
     )
@@ -477,7 +776,21 @@ def get_alert(*, seq: str | int = 0) -> dict[str, Any]:
         return {"ok": False, "error": "not_found", "seq": seq}
     assessment = alerts_journal.assess_handling(row)
     out = dict(row)
-    out.update(assessment)
+    out["handling"] = assessment.get("handling")
+    prior = assessment.get("prior_actions") or []
+    # Match check_updates: count only. Use list_queues / list_approvals for ids.
+    out["prior_actions"] = {"count": len(prior) if isinstance(prior, list) else 0}
+    out.pop("sample_ids", None)
+    pointers = out.get("pointers") if isinstance(out.get("pointers"), dict) else {}
+    pointers = dict(pointers)
+    if "sample_ids" in pointers:
+        samples = pointers.pop("sample_ids")
+        pointers["sample_count"] = len(samples) if isinstance(samples, list) else 0
+    out["pointers"] = pointers
+    out["how"] = (
+        "prior_actions is a count only. Use list_queues / list_approvals for ids; "
+        "get_decide_context(tip=…) for tip review."
+    )
     return mcp_acl.redact_obj({"ok": True, "alert": out})
 
 
@@ -490,47 +803,132 @@ def set_agent_cursor(*, agent_id: str = "", cursor: str | int = 0) -> dict[str, 
     return alerts_journal.set_agent_cursor(agent_id, cursor)
 
 
+def _is_bot_topic_spam(body: str) -> bool:
+    b = (body or "").lower()
+    return "set the channel topic" in b and "clevertree-si" in b
+
+
 def list_queues() -> dict[str, Any]:
     from clevertree_chat import claim_queue
     from clevertree_chat.question import list_pending_jobs as question_jobs
 
-    claims = []
+    actionable: list[dict[str, Any]] = []
+    spam_samples: list[dict[str, Any]] = []
+    spam = 0
+    total_claims = 0
     try:
-        for row in claim_queue.list_pending()[:50]:
-            claims.append(
-                {
-                    "id": row.get("id"),
-                    "topic": row.get("topic") or row.get("page"),
-                    "body": mcp_acl.redact_text(str(row.get("body") or row.get("text") or ""))[:500],
-                    "status": row.get("status"),
-                }
-            )
+        for row in claim_queue.list_pending(limit=100)[:100]:
+            total_claims += 1
+            body = mcp_acl.redact_text(str(row.get("body") or row.get("text") or ""))[:500]
+            item = {
+                "id": row.get("id"),
+                "kind": "claim",
+                "topic": row.get("topic") or row.get("page"),
+                "body": body,
+                "status": row.get("status"),
+                "nick": row.get("nick") or row.get("visitor") or row.get("from"),
+                "url": row.get("url") or row.get("href"),
+                "created_at": row.get("created_at") or row.get("ts") or row.get("updated_at"),
+                "bot_topic_spam": _is_bot_topic_spam(body),
+            }
+            if item["bot_topic_spam"]:
+                spam += 1
+                if len(spam_samples) < 3:
+                    spam_samples.append(item)
+            elif len(actionable) < 40:
+                actionable.append(item)
     except Exception as exc:
-        claims = [{"error": str(exc)[:200]}]
+        actionable = [{"error": str(exc)[:200]}]
     questions = []
     try:
-        for row in question_jobs()[:30]:
+        for row in question_jobs()[:50]:
             questions.append(
                 {
                     "id": row.get("id"),
+                    "kind": "question",
                     "topic": row.get("topic"),
                     "focus": mcp_acl.redact_text(str(row.get("focus") or ""))[:300],
                     "status": row.get("status"),
+                    "nick": row.get("nick") or row.get("visitor"),
+                    "created_at": row.get("created_at") or row.get("ts"),
                 }
             )
     except Exception:
         pass
-    return {"claims": claims, "questions": questions}
+    # Prefer actionable rows in `claims`; keep a tiny spam sample separately.
+    return {
+        "ok": True,
+        "claims": actionable,
+        "bot_topic_spam_samples": spam_samples,
+        "questions": questions,
+        "counts": {
+            "claims": total_claims,
+            "claims_actionable": max(0, total_claims - spam),
+            "claims_returned": len(actionable),
+            "questions": len(questions),
+            "bot_topic_spam": spam,
+        },
+        "how": (
+            "`claims` lists actionable rows only (cap 40). "
+            "`bot_topic_spam_samples` shows up to 3 noise examples — summarize, do not file. "
+            "get_queue_item(kind='claim'|'question', id=…) for one row."
+        ),
+    }
 
 
 def get_queue_item(*, kind: str = "claim", id: str = "") -> dict[str, Any]:
-    # Minimal: scan list
-    queues = list_queues()
-    key = "claims" if kind == "claim" else "questions"
-    for row in queues.get(key) or []:
-        if str(row.get("id")) == str(id):
-            return {"ok": True, "item": row}
-    return {"ok": False, "error": "not_found"}
+    k = (kind or "claim").strip().lower()
+    if k in {"claims", "claim"}:
+        k = "claim"
+    elif k in {"questions", "question"}:
+        k = "question"
+    else:
+        return {
+            "ok": False,
+            "error": "invalid_kind",
+            "hint": "kind must be 'claim' or 'question'",
+        }
+    if not str(id or "").strip():
+        raise ToolValidationError("id is required")
+    want = str(id).strip()
+    if k == "claim":
+        from clevertree_chat import claim_queue
+
+        row = claim_queue.get_claim(want)
+        if not row:
+            return {"ok": False, "error": "not_found", "kind": k, "id": want}
+        body = mcp_acl.redact_text(str(row.get("body") or row.get("text") or ""))[:500]
+        item = {
+            "id": row.get("id") or want,
+            "kind": "claim",
+            "topic": row.get("topic") or row.get("page"),
+            "body": body,
+            "status": row.get("status"),
+            "nick": row.get("nick") or row.get("visitor") or row.get("from"),
+            "url": row.get("url") or row.get("href"),
+            "created_at": row.get("created_at")
+            or row.get("enqueued_at")
+            or row.get("ts")
+            or row.get("updated_at"),
+            "bot_topic_spam": _is_bot_topic_spam(body),
+        }
+        return {"ok": True, "kind": k, "item": item}
+    # question
+    from clevertree_chat.question import list_pending_jobs as question_jobs
+
+    for row in question_jobs()[:200]:
+        if str(row.get("id")) == want:
+            item = {
+                "id": row.get("id"),
+                "kind": "question",
+                "topic": row.get("topic"),
+                "focus": mcp_acl.redact_text(str(row.get("focus") or ""))[:300],
+                "status": row.get("status"),
+                "nick": row.get("nick") or row.get("visitor"),
+                "created_at": row.get("created_at") or row.get("ts"),
+            }
+            return {"ok": True, "kind": k, "item": item}
+    return {"ok": False, "error": "not_found", "kind": k, "id": want}
 
 
 def list_approvals(*, include_payloads: bool = False, principal: dict | None = None) -> dict[str, Any]:
@@ -540,6 +938,8 @@ def list_approvals(*, include_payloads: bool = False, principal: dict | None = N
     out = []
     admin = (principal or {}).get("role") == "admin"
     for row in rows:
+        writes = row.get("writes") or {}
+        write_keys = list(writes.keys()) if isinstance(writes, dict) else []
         item = {
             "id": row.get("id"),
             "kind": row.get("kind"),
@@ -547,10 +947,20 @@ def list_approvals(*, include_payloads: bool = False, principal: dict | None = N
             "source": row.get("source"),
             "status": row.get("status"),
             "created_at": row.get("created_at"),
+            # Audit-friendly: paths that would be written (not full bodies unless admin)
+            "write_paths": write_keys[:40],
+            "write_path_count": len(write_keys),
+            "delete_count": len(row.get("deletes") or []),
         }
         if include_payloads and admin:
-            item["writes"] = list((row.get("writes") or {}).keys())
+            item["writes"] = write_keys
             item["deletes"] = row.get("deletes") or []
+            # Small body previews for review
+            previews = {}
+            if isinstance(writes, dict):
+                for path, body in list(writes.items())[:10]:
+                    previews[path] = mcp_acl.redact_text(str(body)[:400])
+            item["write_previews"] = previews
         out.append(item)
     return {"pending": out, "count": len(out)}
 
@@ -669,17 +1079,26 @@ def _relay_ops_url() -> str:
     return (os.environ.get("RELAY_OPS_URL") or "http://127.0.0.1:7780").rstrip("/")
 
 
+def _relay_ops_unreachable(exc: BaseException) -> dict[str, Any]:
+    return {
+        "ok": False,
+        "error": "relay_ops_unreachable",
+        "relay_ops_url": _relay_ops_url(),
+        "detail": str(exc)[:200],
+        "hint": (
+            "Set RELAY_OPS_URL on the chat host to a reachable relay-ops "
+            "(e.g. SSH reverse tunnel to laptop :7780). Comment curation still works."
+        ),
+    }
+
+
 def fleet_snapshot() -> dict[str, Any]:
     url = _relay_ops_url() + "/api/snapshot"
     try:
         with urllib.request.urlopen(url, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
-        return {
-            "ok": False,
-            "error": str(exc)[:200],
-            "hint": "relay-ops not reachable; public status unavailable from this host",
-        }
+        return _relay_ops_unreachable(exc)
     # Sanitize: drop mail, tokens, known_hosts
     if isinstance(data, dict):
         data = dict(data)
@@ -704,7 +1123,7 @@ def mesh_log(*, limit: int = 40) -> dict[str, Any]:
         with urllib.request.urlopen(url, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:200]}
+        return _relay_ops_unreachable(exc)
     if isinstance(data, list):
         data = data[-max(1, int(limit)) :]
     return mcp_acl.redact_obj({"ok": True, "log": data})
@@ -735,7 +1154,7 @@ def _ops_job(kind: str, **payload: Any) -> dict[str, Any]:
     except urllib.error.HTTPError as exc:
         return {"ok": False, "error": f"http_{exc.code}", "body": exc.read()[:500].decode("utf-8", "replace")}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:300]}
+        return _relay_ops_unreachable(exc)
 
 
 def ops_sync(*, fqdn: str | None = None) -> dict[str, Any]:
@@ -754,7 +1173,7 @@ def ops_point_dns(*, fqdn: str) -> dict[str, Any]:
         with urllib.request.urlopen(req, timeout=60) as resp:
             return {"ok": True, "result": json.loads(resp.read().decode())}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:300]}
+        return _relay_ops_unreachable(exc)
 
 
 def fleet_dns() -> dict[str, Any]:
@@ -780,7 +1199,7 @@ def ops_known_hosts_reset() -> dict[str, Any]:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return {"ok": True, "result": json.loads(resp.read().decode())}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:300]}
+        return _relay_ops_unreachable(exc)
 
 
 def irc_resync(*, node: str = "*") -> dict[str, Any]:
@@ -791,7 +1210,7 @@ def irc_resync(*, node: str = "*") -> dict[str, Any]:
         with urllib.request.urlopen(req, timeout=60) as resp:
             return {"ok": True, "result": json.loads(resp.read().decode())}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:300]}
+        return _relay_ops_unreachable(exc)
 
 
 def mail_list(**_kwargs: Any) -> dict[str, Any]:
@@ -800,7 +1219,7 @@ def mail_list(**_kwargs: Any) -> dict[str, Any]:
         with urllib.request.urlopen(url, timeout=15) as resp:
             return {"ok": True, "mail": json.loads(resp.read().decode())}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:300]}
+        return _relay_ops_unreachable(exc)
 
 
 def mail_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
@@ -811,7 +1230,7 @@ def mail_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
         with urllib.request.urlopen(url, timeout=15) as resp:
             return {"ok": True, "message": json.loads(resp.read().decode())}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:300]}
+        return _relay_ops_unreachable(exc)
 
 
 def mail_mark_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
@@ -824,7 +1243,7 @@ def mail_mark_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
         with urllib.request.urlopen(req, timeout=15) as resp:
             return {"ok": True, "result": json.loads(resp.read().decode())}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:300]}
+        return _relay_ops_unreachable(exc)
 
 
 def mail_mark_all_read(**_kwargs: Any) -> dict[str, Any]:
@@ -834,8 +1253,7 @@ def mail_mark_all_read(**_kwargs: Any) -> dict[str, Any]:
         with urllib.request.urlopen(req, timeout=15) as resp:
             return {"ok": True, "result": json.loads(resp.read().decode())}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:300]}
-
+        return _relay_ops_unreachable(exc)
 
 def write_drain_report(*, date: str = "", body: str = "") -> dict[str, Any]:
     day = date or time.strftime("%Y-%m-%d", time.gmtime())
@@ -845,6 +1263,33 @@ def write_drain_report(*, date: str = "", body: str = "") -> dict[str, Any]:
     text = body if body.endswith("\n") else body + "\n"
     path.write_text(text, encoding="utf-8")
     return {"ok": True, "path": str(path.relative_to(Path(__file__).resolve().parents[1]))}
+
+
+def mcp_auth_begin(*, agent_label: str = "", requested_role: str = "admin") -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    return mcp_auth.begin_challenge(
+        agent_label=agent_label or "agent",
+        requested_role=requested_role or "admin",
+    )
+
+
+def mcp_auth_status(*, challenge_id: str = "") -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    if not str(challenge_id or "").strip():
+        raise ToolValidationError("challenge_id is required")
+    return mcp_auth.challenge_status(challenge_id)
+
+
+def mcp_auth_complete(*, challenge_id: str = "", code: str = "") -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    if not str(challenge_id or "").strip():
+        raise ToolValidationError("challenge_id is required")
+    if not str(code or "").strip():
+        raise ToolValidationError("code is required")
+    return mcp_auth.complete_challenge(challenge_id, code)
 
 
 def get_drain_report(*, date: str = "") -> dict[str, Any]:
@@ -894,65 +1339,86 @@ TOOL_DISPATCH: dict[str, Any] = {
     "mail_mark_all_read": mail_mark_all_read,
     "write_drain_report": write_drain_report,
     "get_drain_report": get_drain_report,
+    "mcp_auth_begin": mcp_auth_begin,
+    "mcp_auth_status": mcp_auth_status,
+    "mcp_auth_complete": mcp_auth_complete,
 }
 
 
 def tool_schemas() -> list[dict[str, Any]]:
     """MCP tools/list style schemas (abbreviated inputSchema)."""
+    write = mcp_acl.WRITE_TOOLS
+    admin = mcp_acl.ADMIN_ONLY_TOOLS
     desc = {
-        "list_curation_tasks": "Ordered curation procedure + tool map (public).",
+        "list_curation_tasks": (
+            "Cold-start runbook: product, starter_tools, cold_start calls, "
+            "audit deliverable, glossary, audit vs write modes (public)."
+        ),
         "list_fleet_tasks": "Fleet/mesh tool map and auth (public).",
         "check_updates": (
-            "Poll ephemeral alert journal from cursor (0=retained head). Digests also in #alerts. "
-            "Returns handling hints. Pass returned cursor next time. Public."
+            "Poll alert journal. cursor=last scanned seq (0=retained head). "
+            "counts.claims_actionable excludes bot_topic_spam. persist_cursor opt-in. Public."
         ),
         "get_alert": "One journal alert by seq + handling assessment (public).",
         "set_agent_cursor": "Persist agent cursor seq on host (public; watermark only).",
-        "get_decide_context": "Repo + optional collection + recent chat + file list for SI decide (public).",
-        "read_repo_file": "Read a file from comments SoT by relative path (public).",
+        "get_decide_context": "Repo + chat + files for a tip (public). tip required.",
+        "read_repo_file": "Read comments SoT file by relative path (public).",
         "get_rules": "Posted rules.md or defaults (public).",
-        "list_tips": "List pages/ tips (public).",
-        "get_tip": "List files under a tip (public).",
-        "read_irc_history": "Recent IRC/room lines for a tip (public).",
-        "list_queues": "Pending claim/question queue summaries (public).",
-        "get_queue_item": "One queue row (public summary).",
-        "list_approvals": "Pending staff approvals (summaries public; payloads admin).",
-        "propose_sot": "Queue permanent SoT patch for staff (auth write).",
-        "decide_approval": "Approve/deny pending item → host commit (admin).",
-        "submit_claim": "Enqueue a claim (auth write).",
-        "drain_ready": "Drain accepted claims on host (admin).",
-        "fleet_snapshot": "Sanitized relay-ops snapshot (public read).",
+        "list_tips": "List pages/ tips + updated watermarks; includes virtual alerts (public).",
+        "get_tip": "List files under a tip; tip=alerts is virtual (public).",
+        "read_irc_history": "Recent IRC/room lines; tip + optional since/cursor (public).",
+        "list_queues": "Pending claims/questions with ts/nick/spam flags (public).",
+        "get_queue_item": "One queue row; kind=claim|question (public).",
+        "list_approvals": "Pending approvals with write_paths for audit (public).",
+        "propose_sot": "[write] Queue permanent SoT patch for staff (repo_reviewer+).",
+        "decide_approval": "[admin] Approve/deny → host commit.",
+        "submit_claim": "[write] Enqueue a claim.",
+        "drain_ready": "[admin] Drain accepted claims on host.",
+        "fleet_snapshot": "Sanitized relay-ops snapshot (public; may be unreachable).",
         "fleet_drift": "Tip drift from fleet snapshot (public).",
         "ops_drift": "Alias of fleet_drift.",
         "mesh_log": "Mesh IRC log chips (public).",
         "mesh_repo_status": "Per-repo tip status across nodes (public).",
-        "ops_sync": "Synchronize catalog on node(s) (admin).",
-        "ops_index_warm": "Warm search indexes (reviewer scoped / admin).",
-        "ops_point_dns": "Point DNS to node (admin).",
-        "fleet_dns": "Fleet DNS reconcile (admin).",
-        "ops_update": "Repair/update seed (admin).",
-        "ops_repair": "Repair alias (admin).",
-        "ops_fix_repo_ownership": "chown relay repos (admin).",
-        "ops_known_hosts_reset": "Reset known_hosts (admin).",
-        "irc_resync": "IRC mesh resync (admin).",
-        "mail_list": "Email inbox list (admin only).",
-        "mail_read": "Read one mail (admin only).",
-        "mail_mark_read": "Mark mail read (admin only).",
-        "mail_mark_all_read": "Mark all mail read (admin only).",
-        "write_drain_report": "Write docs/ops batch drain report (auth write).",
+        "ops_sync": "[admin] Synchronize catalog on node(s).",
+        "ops_index_warm": "[write] Warm search indexes (reviewer scoped / admin).",
+        "ops_point_dns": "[admin] Point DNS to node.",
+        "fleet_dns": "[admin] Fleet DNS reconcile.",
+        "ops_update": "[admin] Repair/update seed.",
+        "ops_repair": "[admin] Repair alias.",
+        "ops_fix_repo_ownership": "[admin] chown relay repos.",
+        "ops_known_hosts_reset": "[admin] Reset known_hosts.",
+        "irc_resync": "[admin] IRC mesh resync.",
+        "mail_list": "[admin] Email inbox list.",
+        "mail_read": "[admin] Read one mail.",
+        "mail_mark_read": "[admin] Mark mail read.",
+        "mail_mark_all_read": "[admin] Mark all mail read.",
+        "write_drain_report": "[write] Write docs/ops batch drain report.",
         "get_drain_report": "Read drain report (public).",
+        "mcp_auth_begin": (
+            "Start IRC-gated write auth. Returns challenge_id (awaiting_irc). Public."
+        ),
+        "mcp_auth_status": (
+            "Poll auth challenge status (never returns the one-time code). Public."
+        ),
+        "mcp_auth_complete": (
+            "Exchange challenge_id + Fleet/IRC code for short-lived Bearer. Public."
+        ),
     }
     props: dict[str, dict] = {
         "check_updates": {
-            "agent_id": {"type": "string", "description": "Optional agent identity for host cursor store"},
+            "agent_id": {"type": "string", "description": "Optional; used to *read* stored cursor"},
             "cursor": {
                 "type": "string",
-                "description": "Journal seq last consumed; 0 or omit = start of retained journal",
+                "description": "Last scanned journal seq; 0 or omit = retained head",
             },
             "since": {"type": "string", "description": "Alias for cursor"},
             "tips": {"type": "string", "description": "Optional comma-separated tip filter"},
             "limit": {"type": "integer"},
-            "include_queues": {"type": "boolean"},
+            "include_queues": {"type": "boolean", "description": "Include backlog counts (default true)"},
+            "persist_cursor": {
+                "type": "boolean",
+                "description": "Opt-in: store watermark for agent_id (default false)",
+            },
         },
         "get_alert": {"seq": {"type": "string", "description": "Journal sequence number"}},
         "set_agent_cursor": {
@@ -968,17 +1434,29 @@ def tool_schemas() -> list[dict[str, Any]]:
         "read_repo_file": {"path": {"type": "string"}, "repo": {"type": "string"}},
         "get_rules": {"tip": {"type": "string"}},
         "get_tip": {"tip": {"type": "string"}},
-        "read_irc_history": {"tip": {"type": "string"}, "limit": {"type": "integer"}},
-        "get_queue_item": {"kind": {"type": "string"}, "id": {"type": "string"}},
+        "read_irc_history": {
+            "tip": {"type": "string"},
+            "limit": {"type": "integer"},
+            "since": {"type": "string", "description": "Watermark ts or message id"},
+            "cursor": {"type": "string", "description": "Alias for since"},
+        },
+        "get_queue_item": {
+            "kind": {"type": "string", "enum": ["claim", "question"]},
+            "id": {"type": "string"},
+        },
         "propose_sot": {
             "summary": {"type": "string"},
-            "writes": {"type": "object"},
+            "writes": {
+                "type": "object",
+                "description": "Map relative SoT path → file body text",
+                "additionalProperties": {"type": "string"},
+            },
             "kind": {"type": "string"},
             "repo": {"type": "string"},
         },
         "decide_approval": {
             "approval_id": {"type": "string"},
-            "decision": {"type": "string"},
+            "decision": {"type": "string", "enum": ["approve", "deny"]},
             "actor": {"type": "string"},
         },
         "submit_claim": {"tip": {"type": "string"}, "body": {"type": "string"}, "nick": {"type": "string"}},
@@ -991,10 +1469,35 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mail_mark_read": {"id": {"type": "string"}},
         "write_drain_report": {"date": {"type": "string"}, "body": {"type": "string"}},
         "get_drain_report": {"date": {"type": "string"}},
+        "mcp_auth_begin": {
+            "agent_label": {"type": "string", "description": "Label shown to admin (e.g. grok-soak)"},
+            "requested_role": {
+                "type": "string",
+                "enum": ["admin", "repo_reviewer", "all_repos_reviewer"],
+            },
+        },
+        "mcp_auth_status": {
+            "challenge_id": {"type": "string"},
+        },
+        "mcp_auth_complete": {
+            "challenge_id": {"type": "string"},
+            "code": {"type": "string", "description": "One-time code from Fleet UI / IRC PM"},
+        },
     }
+    required_map = {k: list(v) for k, v in TOOL_REQUIRED_ARGS.items()}
     tools = []
     for name, description in desc.items():
         schema_props = props.get(name) or {}
+        annotations: dict[str, Any] = {
+            "readOnlyHint": name not in write and name not in admin,
+            "destructiveHint": name in write or name in admin,
+        }
+        if name in admin:
+            annotations["scope"] = "admin"
+        elif name in write:
+            annotations["scope"] = "write"
+        else:
+            annotations["scope"] = "public"
         tools.append(
             {
                 "name": name,
@@ -1002,8 +1505,10 @@ def tool_schemas() -> list[dict[str, Any]]:
                 "inputSchema": {
                     "type": "object",
                     "properties": schema_props,
+                    "required": required_map.get(name) or [],
                     "additionalProperties": True,
                 },
+                "annotations": annotations,
             }
         )
     return tools
@@ -1017,15 +1522,27 @@ def call_tool(
     subject: str | None = None,
 ) -> dict[str, Any]:
     args = dict(arguments or {})
+    name = (name or "").strip()
+    if name not in TOOL_DISPATCH:
+        return {"ok": False, "error": "unknown_tool", "tool": name}
+    for req in TOOL_REQUIRED_ARGS.get(name, ()):
+        val = args.get(req)
+        if val is None or (isinstance(val, str) and not str(val).strip()):
+            raise ToolValidationError(f"missing required argument: {req}")
     principal = mcp_acl.resolve_principal(authorization, subject or args.pop("subject", None))
     repo = str(args.get("repo") or DEFAULT_REPO)
     gate = mcp_acl.authorize_tool(name, principal, repo=repo)
     if not gate["ok"]:
-        return {"ok": False, "error": gate["error"], "tool": name, "role": principal.get("role")}
-    fn = TOOL_DISPATCH.get(name)
-    if not fn:
-        return {"ok": False, "error": "unknown_tool", "tool": name}
-    # Inject principal for list_approvals
+        out = {
+            "ok": False,
+            "error": gate["error"],
+            "tool": name,
+            "role": principal.get("role"),
+        }
+        if gate.get("hint"):
+            out["hint"] = gate["hint"]
+        return out
+    fn = TOOL_DISPATCH[name]
     if name == "list_approvals":
         args["principal"] = principal
         args["include_payloads"] = principal.get("role") == "admin"
@@ -1033,17 +1550,33 @@ def call_tool(
         args["actor"] = principal.get("subject") or "mcp-admin"
     try:
         result = fn(**{k: v for k, v in args.items() if k != "subject"})
+    except ToolValidationError:
+        raise
     except TypeError:
-        # Drop unexpected kwargs
         import inspect
 
         sig = inspect.signature(fn)
         filtered = {k: v for k, v in args.items() if k in sig.parameters}
-        result = fn(**filtered)
+        for req in TOOL_REQUIRED_ARGS.get(name, ()):
+            if req in sig.parameters and (
+                filtered.get(req) is None
+                or (isinstance(filtered.get(req), str) and not str(filtered.get(req)).strip())
+            ):
+                raise ToolValidationError(f"missing required argument: {req}") from None
+        try:
+            result = fn(**filtered)
+        except TypeError as exc:
+            raise ToolValidationError(str(exc)) from exc
     except Exception as exc:
         return {"ok": False, "error": str(exc)[:400], "tool": name}
     if isinstance(result, dict):
+        # mcp_auth_complete must return the live Bearer once; redact_obj would wipe it.
+        preserve_token = None
+        if name == "mcp_auth_complete" and result.get("access_token"):
+            preserve_token = result.get("access_token")
         result = mcp_acl.redact_obj(result)
+        if preserve_token:
+            result["access_token"] = preserve_token
         result.setdefault("ok", True)
         return result
     return {"ok": True, "result": mcp_acl.redact_obj(result)}

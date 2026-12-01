@@ -1,6 +1,9 @@
 {
-  "meta": { "lang": "en", "dir": "ltr", "name": "English" },
-
+  "meta": {
+    "lang": "en",
+    "dir": "ltr",
+    "name": "English"
+  },
   "room.publicTitle": "Public room",
   "room.menu": "Room menu",
   "room.closeMenu": "Close menu",
@@ -35,19 +38,16 @@
   "room.sending": "Sending",
   "room.notDelivered": "Not delivered",
   "room.deliveredIn": "Delivered in {sec}",
-
   "layout.label": "Layout",
   "layout.mode": "Layout mode",
   "layout.modes": "Layout modes",
   "layout.chat": "Chat log",
   "layout.si": "SI Panel",
   "layout.split": "Split",
-
   "theme.label": "Theme",
   "theme.toggle": "Toggle room theme",
   "theme.toLight": "Switch room to light theme",
   "theme.toDark": "Switch room to dark theme",
-
   "lang.label": "Language",
   "lang.selectAria": "Chat room language",
   "lang.switchShort": "Language: {name}",
@@ -55,7 +55,6 @@
   "trans.good": "Good translation",
   "trans.improve": "Translation could be improved",
   "trans.limitReached": "Feedback limit reached (5 max)",
-
   "nick.label": "Name",
   "nick.prefix": "Nick:",
   "nick.locked": "Locked",
@@ -70,13 +69,12 @@
   "nick.saved": "Nick saved.",
   "nick.filedSuffix": "Nick filed as {nick} (suffix).",
   "nick.unreachable": "Could not reach server to save nick.",
-
   "menu.advanced": "Advanced",
   "menu.confirmations": "Confirmations",
   "menu.affirmSkip": "Skip ownership / content confirmations (this device)",
   "menu.affirmHint": "Turning this off restores the confirmations before movies and other covered content play.",
   "menu.identity": "Identity security",
-  "menu.identityHint": "Free to chat under any name. A passkey protects your nick across browsers. IRC account (SASL) comes later.",
+  "menu.identityHint": "Free to chat under any name. First post registers that nick on IRC. A passkey can lock it; NickServ/SASL follows when locked.",
   "menu.passkeyRegister": "Register passkey",
   "menu.passkeyLogin": "Sign in with passkey",
   "menu.passphraseLabel": "Nick passphrase (optional)",
@@ -121,7 +119,6 @@
   "menu.siContextRequest": "Request",
   "menu.siContextResponse": "Response",
   "menu.siContextCloseDetail": "Close detail",
-
   "si.browse": "Browse",
   "log.attrActive": "This topic / page",
   "log.attrAll": "All on channel",
@@ -136,7 +133,6 @@
   "si.exitFullscreen": "Exit full screen",
   "networker.label": "Networker",
   "networker.disabled": "Networker mode disabled. Site not recognized as a social network.",
-
   "rail.chat": "Chat",
   "rail.siPanel": "SI Panel",
   "rail.hideChat": "Chat",
@@ -145,7 +141,6 @@
   "rail.showSi": "SI Panel",
   "header.more": "More",
   "launcher.dockMenu": "Dock position",
-
   "chat.channels": "List channels",
   "chat.channelMenu": "IRC channels",
   "chat.searchLog": "Search log…",
@@ -161,7 +156,6 @@
   "chat.searchChannelsLoading": "Loading channels…",
   "chat.searchChannelsJoin": "Join",
   "chat.searchChannelsClose": "Close",
-
   "composer.privacy": "This is a public conversation. Please do not share addresses, phone numbers, payment details or other sensitive information.",
   "composer.draftAria": "Message to public room",
   "composer.placeholder.generic": "What do you need help with?",
@@ -172,7 +166,6 @@
   "composer.recordVideo": "Record video",
   "composer.stopRecord": "Stop recording",
   "composer.send": "Send",
-
   "launcher.chat": "Chat",
   "launcher.open": "Open Clevertree Chat",
   "launcher.close": "Close chat",
@@ -183,7 +176,6 @@
   "launcher.dockRight": "Dock right",
   "launcher.dockBottom": "Dock bottom",
   "launcher.dockTop": "Dock top",
-
   "media.openExternally": "Open externally",
   "media.openExternallyMenu": "Open externally ▾",
   "media.playbackFailed": "Playback failed in your browser",
@@ -217,7 +209,6 @@
   "media.resolving": "Resolving…",
   "media.failed": "Failed",
   "media.playing": "Playing",
-
   "affirm.movieTitle": "Before you play",
   "affirm.movieBody": "Confirm you have the rights to watch this, or that it is freely shared.",
   "affirm.movieLabel": "I confirm I may watch this",
@@ -245,5 +236,20 @@
   "channels.remove": "Remove channel",
   "tracked.label": "Problems",
   "tracked.aria": "Tracked problems",
-  "channels.none": "No matching channels"
+  "channels.none": "No matching channels",
+  "menu.server": "Chat server",
+  "menu.serverHint": "Clevertree chat host for this room (relay network). Channels and people search use this server.",
+  "menu.serverUrl": "Server URL",
+  "menu.serverSave": "Connect",
+  "menu.serverInvalid": "Enter a URL like https://api.clevertree.chat",
+  "menu.serverSaved": "Server updated",
+  "channels.addOnServerHint": "Adds a channel on the server you are connected to (see Settings).",
+  "channels.direct": "Direct messages",
+  "chat.searchTitle": "Search channels & people",
+  "chat.searchHint": "Uses IRC LIST / WHO on the connected server.",
+  "chat.searchChannelsTab": "Channels",
+  "chat.searchPeopleTab": "People",
+  "chat.searchPeoplePlaceholder": "Nick to find…",
+  "chat.searchLoading": "Searching…",
+  "chat.searchEmpty": "No matches on this server."
 }

@@ -1,6 +1,6 @@
 # AI backends protocol (posted)
 
-**Status (MCP-only cutover):** Host `CLEVERTREE_LIVE_AI=0` — governor drains, `!question`, ASR/VL, and heuristic claim auto-file are **paused**. Curation runs via Cursor/Grok MCP ([`curation-mcp.md`](./curation-mcp.md)). This file remains the protocol for when live peers are re-enabled or run as independent MCP clients.
+**Status (MCP-only cutover):** Host `CLEVERTREE_LIVE_AI=0` — governor drains, `!question`, ASR/VL, and heuristic claim auto-file are **paused**. Curation runs via Cursor/Grok MCP ([`curation-mcp.md`](./curation-mcp.md)). This file is **dormant protocol** for a future isolated peer that *calls* MCP as a client — never tools *on* MCP, and not part of an MCP auditor’s job.
 
 This file is the **backend protocol**: which metered peers exist, which models to use, how often jobs run, rates, reply shapes, and cross-check. A single **governor** SI reads this file and interprets it in the simplest way possible. It publishes a runtime snapshot runners use, and may dispatch scheduled drains / cross-check completes.
 

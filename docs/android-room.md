@@ -15,12 +15,14 @@ Standalone app: [`android-app.md`](./android-app.md) (`:clevertree-app`).
 | Default version | `0.1.0` |
 | GitHub Packages | `https://maven.pkg.github.com/paradigm-threat/clevertree-chat` |
 
-Build locally:
+Build locally (after room UI changes, sync assets first so the AAR WebView picks up Settings / DM / search):
 
 ```bash
+# fronts/room is the SoT — Gradle copies into the AAR; re-assemble after room edits
 cd android
 ./gradlew :clevertree-room:assembleRelease :clevertree-room:test
 ./gradlew :clevertree-room:publishToMavenLocal
+# Host APK (if using :clevertree-app): rebuild the APK after the AAR changes
 ```
 
 CI publishes to GitHub Packages on pushes to `main` (and version tags).

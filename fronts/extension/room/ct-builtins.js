@@ -156,6 +156,30 @@
       );
       return "\u0001" + (stash.length - 1) + "\u0001";
     });
+    // Bare URLs (no Markdown) → same icon+domain chips; stash so bold/italic skip them.
+    try {
+      if (
+        typeof ClevertreeUrlChips !== "undefined" &&
+        ClevertreeUrlChips &&
+        typeof ClevertreeUrlChips.acceptUrlCandidate === "function"
+      ) {
+        var urlUnion = new RegExp(
+          "(?:https?:\\/\\/[^\\s<>\"']+)|(?:(?:www\\.)?(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}\\/[^\\s<>\"']*)",
+          "gi"
+        );
+        text = text.replace(urlUnion, function (match) {
+          var peeled =
+            typeof ClevertreeUrlChips.peelTrailingPunct === "function"
+              ? ClevertreeUrlChips.peelTrailingPunct(match)
+              : match;
+          var trail = match.slice(peeled.length);
+          var ok = ClevertreeUrlChips.acceptUrlCandidate(peeled);
+          if (!ok) return match;
+          stash.push(ClevertreeUrlChips.chipHtml(ok.href, ok.host));
+          return "\u0001" + (stash.length - 1) + "\u0001" + trail;
+        });
+      }
+    } catch (eUrl) {}
     text = text.replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, function (_, a, b) {
       return "<strong>" + (a || b) + "</strong>";
     });

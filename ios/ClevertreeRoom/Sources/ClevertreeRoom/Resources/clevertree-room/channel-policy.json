@@ -233,7 +233,8 @@
     "#web",
     "#ga-general",
     "#il-general",
-    "#staff"
+    "#staff",
+    "#alerts"
   ],
   "mirrors": [
     "pub1.relaygateway.net",

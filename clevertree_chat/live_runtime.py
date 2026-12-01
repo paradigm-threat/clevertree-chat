@@ -456,6 +456,19 @@ def dispatch(
     if action in {"search_channels", "channel_search"}:
         q = str(payload.get("q") or query.get("q") or "").strip()
         return 200, {"channels": search_known_channels(q), "q": q}
+    if action in {"search_irc", "irc_search"}:
+        from clevertree_chat import visitor_irc
+
+        kind = str(payload.get("kind") or query.get("kind") or "channels").strip()
+        q = str(payload.get("q") or query.get("q") or "").strip()
+        nick = str(payload.get("nick") or payload.get("name") or "").strip()
+        try:
+            result = visitor_irc.search_irc(
+                kind=kind, q=q, visitor_id=visitor, nick=nick
+            )
+            return 200, result
+        except Exception as exc:
+            return 500, {"ok": False, "error": str(exc)[:200]}
     if action == "channel_info":
         info = channel_info(str(payload.get("channel") or query.get("channel") or ""))
         if info is None:
@@ -598,8 +611,47 @@ def dispatch(
         return 200, result
 
     if action == "submit":
+        # Direct messages — no claim queue / SoT; IRC PM via visitor session.
+        try:
+            from clevertree_chat import visitor_irc
+
+            dm_peer = visitor_irc.nick_from_dm_topic(topic)
+            if dm_peer:
+                raw_dm = str(
+                    payload.get("body") or payload.get("text") or ""
+                ).strip()
+                if not raw_dm:
+                    return 400, {"ok": False, "error": "empty"}
+                nick_dm = str(payload.get("name") or "").strip() or "Visitor"
+                if visitor and nick_dm:
+                    from clevertree_chat.nick_claims import (
+                        is_administrator_display_nick,
+                    )
+
+                    visitor_irc.ensure_for_claim(
+                        visitor,
+                        nick_dm,
+                        locked=is_administrator_display_nick(nick_dm),
+                    )
+                result = {
+                    "ok": True,
+                    "dm": True,
+                    "peer": dm_peer,
+                    "queued": False,
+                    "comment_id": "",
+                    "id": "",
+                    "body": raw_dm,
+                    "starting": "dm",
+                    "placed": False,
+                    "view": {"topic": topic, "dm": True, "peer": dm_peer},
+                }
+                # Fan-out (IRC PM + private log) is done by chat_host HTTP/WS
+                # after dispatch — pass nick via payload name/nick.
+                return 200, result
+        except Exception:
+            pass
         # Manual !question / !investigate — read-only Q&A; never a debate claim.
-        raw_body = str(payload.get("body") or "").strip()
+        raw_body = str(payload.get("body") or payload.get("text") or "").strip()
         try:
             from clevertree_chat import question
             from clevertree_chat.channel_asr import default_channel_reply
@@ -697,7 +749,7 @@ def dispatch(
                     "idempotent_replay": True,
                 }
                 return 200, replay
-        body_text = str(payload.get("body") or "")
+        body_text = str(payload.get("body") or payload.get("text") or "")
         from clevertree_chat.claim_queue import enqueue_claim, room_queue_only
 
         if room_queue_only():
@@ -802,6 +854,33 @@ def dispatch(
                     visitor, str(payload.get("name") or ""), topic, session=session
                 )
             _persist()
+            # Ensure Ergo NICK for this visitor (anonymous-but-trackable)
+            try:
+                from clevertree_chat import visitor_irc
+
+                claimed = ""
+                if isinstance(result, dict):
+                    claimed = str(
+                        (result.get("visitor") or {}).get("name")
+                        or result.get("name")
+                        or payload.get("name")
+                        or ""
+                    )
+                if not claimed:
+                    claimed = str(payload.get("name") or "")
+                if claimed and visitor:
+                    irc_info = visitor_irc.ensure_for_claim(
+                        visitor,
+                        claimed,
+                        locked=bool(
+                            isinstance(result, dict) and result.get("locked")
+                        ),
+                    )
+                    if isinstance(result, dict):
+                        result = dict(result)
+                        result["irc"] = irc_info
+            except Exception:
+                pass
             return 200, result
         except PermissionError as exc:
             if str(exc) == "nick_taken":
@@ -882,10 +961,22 @@ def dispatch(
         try:
             with _lock:
                 claim = nick_claims.set_passphrase(nick, visitor, passphrase)
-                # Persist chosen name when setting passphrase
-                service.set_name(visitor, claim["nick"], topic, session=session)
+                # Admin nick cannot soft-claim via set_name — bind display directly
+                if nick_claims.is_administrator_display_nick(claim["nick"]):
+                    service.debate.set_name(visitor, claim["nick"], session=session)
+                else:
+                    service.set_name(visitor, claim["nick"], topic, session=session)
             _persist()
-            return 200, {"ok": True, "claim": claim}
+            irc_info: dict = {}
+            try:
+                from clevertree_chat import visitor_irc
+
+                irc_info = visitor_irc.ensure_for_claim(
+                    visitor, claim["nick"], locked=True
+                )
+            except Exception:
+                irc_info = {}
+            return 200, {"ok": True, "claim": claim, "irc": irc_info}
         except nick_claims.NickTakenError:
             return 409, {"error": "nick_taken", "ok": False}
         except PermissionError as exc:
@@ -903,7 +994,21 @@ def dispatch(
                 claim = nick_claims.reclaim_with_passphrase(nick, visitor, passphrase)
                 service.debate.set_name(visitor, claim["nick"], session=session)
             _persist()
-            return 200, {"ok": True, "claim": claim, "nick": claim["nick"]}
+            irc_info: dict = {}
+            try:
+                from clevertree_chat import visitor_irc
+
+                irc_info = visitor_irc.ensure_for_claim(
+                    visitor, claim["nick"], locked=True
+                )
+            except Exception:
+                irc_info = {}
+            return 200, {
+                "ok": True,
+                "claim": claim,
+                "nick": claim["nick"],
+                "irc": irc_info,
+            }
         except nick_claims.NickTakenError:
             return 409, {"error": "nick_taken", "ok": False}
         except PermissionError as exc:
@@ -913,6 +1018,7 @@ def dispatch(
 
     if action == "chat_history":
         from clevertree_chat import irc_log_cache
+        from clevertree_chat import visitor_irc
 
         limit = payload.get("limit") or query.get("limit")
         lang = str(
@@ -926,9 +1032,16 @@ def dispatch(
             lim = int(limit) if limit is not None else None
         except (TypeError, ValueError):
             lim = None
+        hist_topic = (
+            visitor_irc.resolve_topic(topic, visitor)
+            if visitor_irc.is_dm_topic(topic)
+            else topic
+        )
         return 200, {
             "topic": topic,
-            "chat_history": irc_log_cache.recent(topic, limit=lim, target_lang=lang),
+            "chat_history": irc_log_cache.recent(
+                hist_topic, limit=lim, target_lang=lang
+            ),
         }
 
     if action == "translate_lines":
@@ -1736,11 +1849,24 @@ def fanout_submit(
     client_id: str = "",
 ) -> None:
     """Broadcast post.live after a successful submit; mirror to IRC when bridged."""
-    view = body.get("view") or view_topic(topic, visitor)
+    from clevertree_chat import visitor_irc
+
+    raw_topic = str(topic or "").strip()
+    dm_peer = visitor_irc.nick_from_dm_topic(raw_topic)
+    client_topic = (
+        visitor_irc.dm_topic_for_nick(dm_peer) if dm_peer else raw_topic
+    )
+    topic = (
+        visitor_irc.resolve_topic(client_topic, str(visitor or ""))
+        if dm_peer
+        else raw_topic
+    )
+    view = body.get("view") or view_topic(client_topic, visitor)
     filed = str(body.get("comment_id") or body.get("id") or "")
     starting = body.get("starting") or "uncategorized"
     text = body.get("body") or ""
     author = (view.get("visitor") or {}).get("name") or "Visitor"
+    speak_as = (nick or str(author) or "").strip()
     client_id = str(client_id or "").strip()
     # IRC bridge already appended the wire line (+ msgid) before submit.
     row_id = str(msgid or "").strip()
@@ -1753,53 +1879,59 @@ def fanout_submit(
                 body=str(text),
                 visitor=str(visitor or ""),
                 source=source,
-                nick=nick or str(author),
+                nick=speak_as,
+                channel=f"@{dm_peer}" if dm_peer else "",
                 msgid=msgid,
+                rotate=False if dm_peer else True,
             )
             if appended and appended.get("id"):
                 row_id = str(appended["id"])
         except Exception:
             pass
     # Channel media → ASR queue (no tip mint). Drain posts transcript when keys exist.
-    try:
-        from clevertree_chat import channel_asr
+    if not dm_peer:
+        try:
+            from clevertree_chat import channel_asr
 
-        channel_asr.enqueue_from_body(
-            topic,
-            str(text),
-            visitor=str(visitor or ""),
-            source=source,
-            nick=nick or str(author),
-        )
-    except Exception:
-        pass
-    # Visual media → review queue (cover until AI clear).
-    try:
-        from clevertree_chat import channel_media_review
+            channel_asr.enqueue_from_body(
+                topic,
+                str(text),
+                visitor=str(visitor or ""),
+                source=source,
+                nick=speak_as,
+            )
+        except Exception:
+            pass
+        # Visual media → review queue (cover until AI clear).
+        try:
+            from clevertree_chat import channel_media_review
 
-        channel_media_review.enqueue_from_body(
-            topic,
-            str(text),
-            visitor=str(visitor or ""),
-            source=source,
-            nick=nick or str(author),
-        )
-    except Exception:
-        pass
+            channel_media_review.enqueue_from_body(
+                topic,
+                str(text),
+                visitor=str(visitor or ""),
+                source=source,
+                nick=speak_as,
+            )
+        except Exception:
+            pass
     chat_line = {
         "id": row_id,
         "ts": None,
-        "topic": topic,
+        "topic": client_topic if dm_peer else topic,
         "visitor": visitor,
-        "nick": nick or str(author),
+        "nick": speak_as,
         "body": text,
         "source": source,
     }
+    if dm_peer:
+        chat_line["dm"] = True
+        chat_line["peer"] = dm_peer
     if client_id:
         chat_line["client_id"] = client_id
     payload = {
         "type": "post.live",
-        "topic": topic,
+        "topic": client_topic if dm_peer else topic,
         "id": row_id,
         "comment": {
             "id": filed,
@@ -1813,21 +1945,42 @@ def fanout_submit(
             "injected": False,
             "kind": "post",
         },
-        "view": view,
-        "activity": activity_from_view(view, visitor),
+        "view": view if not dm_peer else {"topic": client_topic, "dm": True, "peer": dm_peer},
+        "activity": activity_from_view(view, visitor) if not dm_peer else {},
         "chat_line": chat_line,
     }
+    if dm_peer:
+        payload["dm"] = True
+        payload["peer"] = dm_peer
     if client_id:
         payload["client_id"] = client_id
     HUB.broadcast(topic, payload)
-    try:
-        from clevertree_chat.irc_bridge import get_bridge
+    # Human egress: visitor IRC session (real NICK). SI bridge only for system.
+    if source != "irc" and visitor and speak_as:
+        try:
+            if dm_peer:
+                visitor_irc.send_dm(visitor, speak_as, dm_peer, str(text))
+            else:
+                sent = visitor_irc.send_channel(
+                    visitor, speak_as, topic, str(text)
+                )
+                if not sent:
+                    # Fallback to SI bridge if visitor IRC unavailable
+                    from clevertree_chat.irc_bridge import get_bridge
 
-        bridge = get_bridge()
-        if bridge is not None:
-            bridge.announce_submit(topic, str(text), str(author))
-    except Exception:
-        pass
+                    bridge = get_bridge()
+                    if bridge is not None:
+                        bridge.announce_submit(topic, str(text), str(author))
+        except Exception:
+            try:
+                if not dm_peer:
+                    from clevertree_chat.irc_bridge import get_bridge
+
+                    bridge = get_bridge()
+                    if bridge is not None:
+                        bridge.announce_submit(topic, str(text), str(author))
+            except Exception:
+                pass
 
 
 def drain_irc_log_jobs(*, limit: int = 20) -> list[dict]:

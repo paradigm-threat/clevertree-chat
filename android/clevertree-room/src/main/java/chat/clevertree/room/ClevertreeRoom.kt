@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,7 +40,8 @@ import org.json.JSONObject
  * Embeddable Clevertree rich chat room (IRC + SI panel) with media upload/playback
  * and protective covers — same UI as the web room, hosted in a WebView.
  *
- * Host apps should declare CAMERA, RECORD_AUDIO, and INTERNET in their manifest.
+ * Host apps should declare CAMERA, RECORD_AUDIO, INTERNET, and POST_NOTIFICATIONS
+ * (for local IRC alerts) in their manifest.
  * On Android TV (`config.tv` or auto-detected), enables D-pad focus + dictate bridge.
  */
 @SuppressLint("SetJavaScriptEnabled")
@@ -135,6 +138,11 @@ fun ClevertreeRoom(
             if (granted) startDictateFlow()
         }
 
+    val notifyPermissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { /* JS re-checks notificationsEnabled() */ }
+
     fun requestDictate() {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -143,6 +151,21 @@ fun ClevertreeRoom(
         } else {
             dictatePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+
+    fun askNotifyPermission() {
+        ClevertreeNotify.ensureChannel(context)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        notifyPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    LaunchedEffect(Unit) {
+        ClevertreeNotify.ensureChannel(context)
     }
 
     val fileChooserLauncher =
@@ -263,6 +286,32 @@ fun ClevertreeRoom(
 
                         @JavascriptInterface
                         fun isTv(): Boolean = tvMode
+
+                        @JavascriptInterface
+                        fun notifyMessage(
+                            channel: String?,
+                            nick: String?,
+                            preview: String?,
+                        ) {
+                            val appCtx = ctx.applicationContext
+                            mainHandler.post {
+                                ClevertreeNotify.notifyMessage(
+                                    appCtx,
+                                    channel.orEmpty(),
+                                    nick.orEmpty(),
+                                    preview.orEmpty(),
+                                )
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun requestNotifyPermission() {
+                            mainHandler.post { askNotifyPermission() }
+                        }
+
+                        @JavascriptInterface
+                        fun notificationsEnabled(): Boolean =
+                            ClevertreeNotify.areNotificationsEnabled(ctx.applicationContext)
                     },
                     "AndroidRoom",
                 )

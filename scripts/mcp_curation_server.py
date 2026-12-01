@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from clevertree_chat import mcp_curation  # noqa: E402
+from clevertree_chat import mcp_http  # noqa: E402
 
 # Detected after first inbound message: "content-length" | "ndjson"
 _MODE: str | None = None
@@ -40,7 +40,6 @@ def _read_message() -> dict | None:
     if not line:
         return None
     stripped = line.lstrip()
-    # NDJSON: first non-empty line is JSON object
     if stripped.startswith(b"{") or stripped.startswith(b"["):
         _MODE = "ndjson"
         try:
@@ -49,7 +48,6 @@ def _read_message() -> dict | None:
             _log(f"ndjson parse error: {exc}")
             return None
 
-    # Content-Length framing
     _MODE = "content-length"
     headers: dict[str, str] = {}
     while True:
@@ -66,7 +64,6 @@ def _read_message() -> dict | None:
         if line in (b"\r\n", b"\n"):
             break
         if line.lstrip().startswith(b"{"):
-            # Mixed: body arrived without blank line
             try:
                 return json.loads(line.decode("utf-8"))
             except json.JSONDecodeError:
@@ -89,70 +86,19 @@ def _write_message(msg: dict) -> None:
 
 
 def _handle(msg: dict) -> dict | None:
-    mid = msg.get("id")
-    method = msg.get("method") or ""
-    params = msg.get("params") or {}
+    import os
 
-    if method == "initialize":
-        client_proto = ""
-        if isinstance(params, dict):
-            client_proto = str(params.get("protocolVersion") or "")
-        # Echo client version when known; else stable default
-        proto = client_proto or "2024-11-05"
-        return {
-            "jsonrpc": "2.0",
-            "id": mid,
-            "result": {
-                "protocolVersion": proto,
-                "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "clevertree-curation", "version": "0.1.1"},
-            },
-        }
-    if method in {"notifications/initialized", "initialized"}:
+    auth = ""
+    if os.environ.get("CLEVERTREE_MCP_AUTO_AUTH", "").strip() in {"1", "true", "yes"}:
+        tok = (os.environ.get("CLEVERTREE_MCP_WRITE_TOKEN") or "").strip()
+        if tok:
+            auth = f"Bearer {tok}"
+    code, body = mcp_http.handle_jsonrpc(msg, authorization=auth)
+    if body is None:
         return None
-    if method == "tools/list":
-        return {
-            "jsonrpc": "2.0",
-            "id": mid,
-            "result": {"tools": mcp_curation.tool_schemas()},
-        }
-    if method == "tools/call":
-        name = (params.get("name") or "").strip()
-        arguments = params.get("arguments") or {}
-        if not isinstance(arguments, dict):
-            arguments = {}
-        auth = None
-        meta = params.get("_meta") or {}
-        if isinstance(meta, dict):
-            auth = meta.get("authorization") or meta.get("Authorization")
-        auth = auth or arguments.pop("authorization", None) or arguments.pop("Authorization", None)
-        subject = arguments.pop("subject", None)
-        result = mcp_curation.call_tool(
-            name, arguments, authorization=auth, subject=subject
-        )
-        is_err = bool(result.get("error")) and not result.get("ok", True)
-        return {
-            "jsonrpc": "2.0",
-            "id": mid,
-            "result": {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": json.dumps(result, indent=2, ensure_ascii=False),
-                    }
-                ],
-                "isError": is_err,
-            },
-        }
-    if method == "ping":
-        return {"jsonrpc": "2.0", "id": mid, "result": {}}
-    if mid is not None:
-        return {
-            "jsonrpc": "2.0",
-            "id": mid,
-            "error": {"code": -32601, "message": f"Method not found: {method}"},
-        }
-    return None
+    if isinstance(body, dict):
+        body.pop("_mcp_session_id", None)
+    return body
 
 
 def main() -> None:

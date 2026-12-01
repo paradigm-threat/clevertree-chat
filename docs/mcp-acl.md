@@ -39,10 +39,32 @@ Example:
 
 ## Auth for writes
 
-1. `Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN` (or `CLEVERTREE_IRC_OPS_TOKEN`) → treated as **admin** unless `subject` is also sent and found in ACL.
-2. Or pass `subject` matching an ACL key with a shared write token in future Clerk AuthenticateMCP builds.
+Two Bearer paths (first match wins):
 
-Anonymous callers never receive write access even if they guess tool names.
+1. **IRC session (primary)** — short-lived `ctmcp_…` token from `mcp_auth_begin` → admin `!mcp allow` → `mcp_auth_complete`.
+2. **Ops shared secret (break-glass)** — `Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN` (or `CLEVERTREE_IRC_OPS_TOKEN`).
+
+Optional `subject` after a valid Bearer may narrow the ACL role. Subject alone never authenticates.
+
+`CLEVERTREE_MCP_AUTO_AUTH=1` is **stdio/Cursor only** (local process already holds the ops write token). Never set on the public HTTP host.
+
+Email inbox tools stay admin-only even with a valid Bearer + non-admin subject.
+
+Anonymous callers never receive write/inbox access even if they guess tool names. **Unknown tool names return `unknown_tool` (JSON-RPC `-32601`), not `authentication_required`.**
+
+### Obtaining a write token (use case 2) — IRC-gated
+
+1. Agent calls **`mcp_auth_begin`** → `challenge_id` (`awaiting_irc`).
+2. SASL **administrator** in **`#staff` or PM**: **`!mcp allow <challenge_id>`** (or `!mcp deny`). `#staff` is public-read / staff-only-speak.
+3. One-time code appears in IRC **PM** **and** on the **Fleet UI Auth banner** — never in `#staff`.
+4. Agent calls **`mcp_auth_complete`** with `{challenge_id, code}` → Bearer (TTL ~4h).
+5. Admin helpers: `!mcp status`, `!mcp revoke`.
+
+`mcp_auth_status` never returns the code. Ops shared Bearer remains for Cursor stdio / emergency only. Use case 1 (audit) needs **no token**. HTTP 401 responses include `WWW-Authenticate: Bearer realm="clevertree-mcp"`.
+
+### Fleet UI Auth banner
+
+relay-ops `GET /api/mcp-auth` proxies chat-host `GET /api/mcp-auth/fleet`. That endpoint is **not** public: either loopback without a reverse proxy, or `X-Clevertree-Fleet-Auth` matching `CLEVERTREE_MCP_AUTH_FLEET_SECRET` (set the same env on chat-host and local relay-ops). Optional override: `RELAY_CLEVERTREE_MCP_AUTH_URL`.
 
 ## Redaction
 
