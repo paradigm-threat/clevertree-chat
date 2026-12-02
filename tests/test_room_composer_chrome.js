@@ -181,6 +181,52 @@ assert.ok(
   "room menu Identity section: passkey + nick passphrase"
 );
 assert.ok(
+  /PUBLIC_NOTICE_ACK_KEY\s*=\s*["']clevertree\.room\.publicPostAck\.v1["']/.test(
+    roomJs
+  ) &&
+    /PRIVACY_BANNER_LEGACY_KEY\s*=\s*["']clevertree\.room\.privacyBannerHidden\.v1["']/.test(
+      roomJs
+    ) &&
+    /function persistPublicNoticeAck\s*\(/.test(roomJs) &&
+    /function clearPublicNoticeAck\s*\(/.test(roomJs) &&
+    /composePrivacyDismiss\.onclick[\s\S]{0,120}persistPublicNoticeAck/.test(
+      roomJs
+    ) &&
+    /data-role="confirm"[\s\S]{0,200}persistPublicNoticeAck/.test(roomJs) &&
+    /data-role="public-notice-ack-switch"/.test(roomJs) &&
+    /publicNoticeAcked\(\)/.test(roomJs),
+  "composer privacy X and Post publicly share one permanent ack; Advanced can clear"
+);
+assert.ok(
+  /NICK_SAVED_PASS_KEY\s*=\s*["']clevertree\.nick\.savedPass\.v1["']/.test(
+    roomJs
+  ) &&
+    /function writeSavedNickPass\s*\(/.test(roomJs) &&
+    /function clearSavedNickPass\s*\(/.test(roomJs) &&
+    /data-role="reserved-nick-save"/.test(roomJs) &&
+    /data-role="nick-passphrase-save"/.test(roomJs) &&
+    /applyNickPassSave\(/.test(roomJs) &&
+    /nick\.reservedSavePassword/.test(roomJs) &&
+    /function ensureReservedUnlocked\s*\(/.test(roomJs) &&
+    /function promptAndUnlockReservedNick\s*\(/.test(roomJs) &&
+    /reservedUnlockInflight/.test(roomJs) &&
+    /initialError/.test(roomJs),
+  "saved pass auto-unlocks; modal only on wrong/missing pass with error UI"
+);
+assert.ok(
+  /ENTER_REVERSE_KEY\s*=\s*["']clevertree\.room\.enterReverse\.v1["']/.test(
+    roomJs
+  ) &&
+    /function submitComposer\s*\(/.test(roomJs) &&
+    /data-role="enter-reverse-switch"/.test(roomJs) &&
+    /draft\.addEventListener\(\s*["']keydown["']/.test(roomJs) &&
+    /wantSend\s*=\s*reverse\s*\?\s*!!ev\.shiftKey\s*:\s*!ev\.shiftKey/.test(
+      roomJs
+    ) &&
+    /menu\.enterReverse/.test(roomJs),
+  "Enter sends by default; settings can reverse to Shift+Enter send"
+);
+assert.ok(
   /addEventListener\("input"/.test(roomJs) &&
     /addEventListener\("change"/.test(roomJs) &&
     /persistNickToServer\(nick\)/.test(roomJs) &&

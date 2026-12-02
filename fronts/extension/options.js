@@ -85,6 +85,29 @@
     return (first + rest).slice(0, 32);
   }
 
+  var Identity = typeof ClevertreeIdentityHub !== "undefined" ? ClevertreeIdentityHub : null;
+  var IDENTITY_KEY = Identity ? Identity.KEY : "clevertree.identity.v1";
+
+  function putIdentityHub(nick, done) {
+    var clean = sanitizeNick(nick || "");
+    if (!clean) {
+      if (done) done();
+      return;
+    }
+    chrome.runtime.sendMessage(
+      {
+        type: "clevertree.identity.put",
+        identity: { nick: clean },
+      },
+      function () {
+        try {
+          void chrome.runtime.lastError;
+        } catch (e) {}
+        if (done) done();
+      }
+    );
+  }
+
   function saveNick() {
     var nick = sanitizeNick(nickInput && nickInput.value);
     if (nickInput) nickInput.value = nick;
@@ -92,7 +115,11 @@
       if (nick) localStorage.setItem(NICK_KEY, nick);
       else localStorage.removeItem(NICK_KEY);
     } catch (e) {}
-    chrome.storage.sync.set({ roomNick: nick || "" }, flash);
+    if (nick) {
+      putIdentityHub(nick, flash);
+    } else {
+      flash();
+    }
   }
 
   chrome.storage.sync.get(
@@ -118,16 +145,29 @@
       if (coalesceGap) coalesceGap.value = String(Math.round(gap));
       writeCoalesceLocal({ mode: mode, gapMinutes: Math.round(gap) });
       syncGapDisabled();
-      var nick = sanitizeNick(data.roomNick || "");
-      try {
-        if (!nick) nick = sanitizeNick(localStorage.getItem(NICK_KEY) || "");
-      } catch (e) {}
-      if (nickInput) nickInput.value = nick;
-      if (nick) {
-        try {
-          localStorage.setItem(NICK_KEY, nick);
-        } catch (e2) {}
+
+      function applyNick(nick) {
+        nick = sanitizeNick(nick || "");
+        if (nickInput) nickInput.value = nick;
+        if (nick) {
+          try {
+            localStorage.setItem(NICK_KEY, nick);
+          } catch (e2) {}
+        }
       }
+
+      chrome.storage.local.get(IDENTITY_KEY, function (localData) {
+        var hub =
+          Identity && Identity.normalize
+            ? Identity.normalize(localData && localData[IDENTITY_KEY])
+            : localData && localData[IDENTITY_KEY];
+        var nick = sanitizeNick((hub && hub.nick) || "");
+        if (!nick) nick = sanitizeNick(data.roomNick || "");
+        try {
+          if (!nick) nick = sanitizeNick(localStorage.getItem(NICK_KEY) || "");
+        } catch (e) {}
+        applyNick(nick);
+      });
     }
   );
 

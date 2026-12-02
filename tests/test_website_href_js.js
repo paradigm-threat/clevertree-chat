@@ -90,9 +90,13 @@ assert(manifest.display === "standalone", "PWA display standalone");
 const sw = fs.readFileSync(path.join(__dirname, "../sw.js"), "utf8");
 assert(sw.includes('"/"'), "SW precaches home room");
 assert(sw.includes("site.webmanifest"), "SW precaches manifest");
-assert(sw.includes("clevertree-shell-v5"), "SW cache bumped for framed-room site chrome");
+assert(sw.includes("clevertree-shell-v6"), "SW cache bumped for framed-room site chrome");
 assert(sw.includes('url.pathname.startsWith("/assets/")'), "SW network-first for site chrome assets");
-assert(sw.includes('"/fronts/room/clevertree-room.js"'), "SW precaches room JS");
+assert(
+  sw.includes('"/fronts/room/clevertree-room.js') ||
+    sw.includes("clevertree-room.js?v="),
+  "SW precaches room JS"
+);
 assert(
   sw.includes('pathname.startsWith("/fronts/room/")'),
   "SW network-first for /fronts/room/ so nick UI updates ship"

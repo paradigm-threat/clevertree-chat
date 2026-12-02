@@ -328,6 +328,13 @@
         "wss://pub1.relaygateway.net/chat/ws?topic=" + encodeURIComponent(topic),
       ];
     }
+    var siOpenId = "";
+    try {
+      var shareQ = new URLSearchParams(location.search || "");
+      siOpenId = String(shareQ.get("si") || opts.siOpenId || "").trim();
+    } catch (eSi) {
+      siOpenId = String(opts.siOpenId || "").trim();
+    }
     state.api = Room.mount(root, {
       mode: state.dock === "fullscreen" ? "page" : "embed",
       dock: state.dock,
@@ -348,6 +355,9 @@
       placeholderCollapsed: opts.placeholderCollapsed,
       starters: opts.starters,
       channelThemeUrl: opts.channelThemeUrl,
+      /* Product-host deep link: ?si=slug opens SI panel + matching detail tab. */
+      siOpenId: siOpenId,
+      aiOpen: !!siOpenId || !!opts.aiOpen,
       onDockClose: close,
       onDockChange: function (pos) {
         setDock(pos);

@@ -20,14 +20,14 @@ Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).
 
 | Piece | Location |
 |---|---|
-| Marketing + extension zip | This repo → Vercel → `clevertree.chat` |
+| Marketing + extension page | This repo → Vercel → `clevertree.chat` (Store install + optional load-unpacked zip) |
 | Chat host (IRC+SI debate board, WS, demos) | `scripts/chat_host.py` on Linode **pub1** → `api.clevertree.chat` |
 | Debate record / SI panel SoT | [`clevertree-chat-comments`](https://github.com/paradigm-threat/clevertree-chat-comments) / [GitLab](https://gitlab.com/clevertree/clevertree-chat-comments) branch `comments` |
 | Intake queue (ephemeral, not git) | Host disk `var/clevertree-live/queue/` on Linode pub1 (policy; cutover pending) |
 | Batch rules (defaults) | [`docs/default-rules.md`](docs/default-rules.md), [`clevertree_chat/rules.py`](clevertree_chat/rules.py) |
 | Batch decision cases | [`docs/cases/batch-decisions.md`](docs/cases/batch-decisions.md) |
 | PT backlog refile | [`scripts/refile_pt_batch.py`](scripts/refile_pt_batch.py) |
-| Browser extension (IRC+SI; all sites) | [`fronts/extension/`](fronts/extension/) → [clevertree.chat/extension](https://clevertree.chat/extension) — Networker via Options only |
+| Browser extension (IRC+SI; all sites) | [`fronts/extension/`](fronts/extension/) → [Chrome Web Store](https://chromewebstore.google.com/detail/clevertree-chat/pbhcpphmeikecencojgnblfkmejfmgol) · [clevertree.chat/extension](https://clevertree.chat/extension) — Networker via Options only |
 | Shared public IRC room UI | [`fronts/room/`](fronts/room/) — dock / page / sidepanel; SI panel; themes; context tags; channel policy |
 | `#web` front-door SI panel | [`fronts/room/si/web/panel.md`](fronts/room/si/web/panel.md) — routing desk (regions + new-channel requests) |
 | `#staff` SI panel | [`fronts/room/si/staff/panel.md`](fronts/room/si/staff/panel.md) — ops desk (approvals, `!mcp`; network channel + `repos.staff`) |
@@ -54,7 +54,7 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 - **Craft SI boards** (e.g. `#ga-savannah-cat-rescue`): per-channel `si_markdown_path` on myproblem.app (`hooks/client/si/…/panel.md` + tickets carousel JSON); board markdown under the collection; open float / closed sink / prune on successive batch passes
 - Fetch (`CLEVERTREE_FETCH=1`), associations, spam-state hooks
 - **Mesh**: catalog `clevertree-chat-comments` → `pub1`; GitLab forge mirror; peers `mesh1`/`mesh2` notify OK; `CLEVERTREE_PUBLISH_REMOTES`
-- Extension zip at `/extension` (works on any site → `#web` + `[[d:domain]]`); Chrome Web Store listing optional ([`docs/chrome-web-store.md`](docs/chrome-web-store.md))
+- Extension on the [Chrome Web Store](https://chromewebstore.google.com/detail/clevertree-chat/pbhcpphmeikecencojgnblfkmejfmgol) (works on any site → `#web` + `[[d:domain]]`); guide + load-unpacked at `/extension` ([`docs/chrome-web-store.md`](docs/chrome-web-store.md))
 
 ## Offline curation + MCP (Phase 1) — host backends paused
 
@@ -69,7 +69,7 @@ Host vendor inference (Groq / Bedrock / Akamai) and the scheduled governor are *
 1. **Batch claim drain + view merge** — consume `queue/claims/` + inbox-index; provisional rows in board snapshot ([`docs/intake-queue.md`](docs/intake-queue.md)).
 2. **Align job schema** with MyProblem/QuizGate shared batch queue ([`docs/batch-phases.md`](docs/batch-phases.md)).
 3. **External IRC peers** — MyProblem-oriented helper bot on outside nets (Georgia/Israel first); `!` / help-phrase triggers only — [`docs/external-irc-peers.md`](docs/external-irc-peers.md).
-4. **Chrome Web Store** — human dashboard upload + review.
+4. **Chrome Web Store** — published; bump version + re-upload for updates ([`docs/chrome-web-store.md`](docs/chrome-web-store.md)).
 5. **Isolated MCP-client peers** — optional metered peers that call Clevertree MCP (not host background jobs); protocol in `ai-backends.md` when re-enabled.
 6. **History `.relay.yaml` inject** — only if fleet ever needs a full history rewrite for hook compliance (tip already has policy).
 

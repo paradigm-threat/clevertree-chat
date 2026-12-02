@@ -52,8 +52,9 @@
     Name for IRC posts
     <input type="text" id="nick" maxlength="32" autocomplete="username" spellcheck="false" placeholder="Name for IRC posts" style="display:block;width:100%;margin-top:0.35rem;padding:0.4rem 0.5rem;box-sizing:border-box">
   </label>
-  <p class="hint">Free to change until you register a passkey or nick passphrase in the room menu. Stored as <code>clevertree.nick</code> for the side panel.</p>
+  <p class="hint">Free to change until you register a passkey or nick passphrase in the room menu. Shared with the side panel and website rooms via the extension identity hub when those surfaces are blank.</p>
   <p class="ok" id="saved" hidden>Saved.</p>
+  <script src="identity-hub.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

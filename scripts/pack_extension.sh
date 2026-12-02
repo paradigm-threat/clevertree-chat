@@ -14,7 +14,7 @@ bash "$ROOT/scripts/sync_extension_room.sh"
 DEST="$STAGE/clevertree-chat-extension"
 mkdir -p "$OUT_DIR" "$DEST/icons" "$DEST/lib" "$DEST/data" "$DEST/networker"
 
-cp "$SRC/manifest.json" "$SRC/background.js" \
+cp "$SRC/manifest.json" "$SRC/background.js" "$SRC/identity-hub.js" \
   "$SRC/sidepanel.html" "$SRC/sidepanel.css" "$SRC/sidepanel.js" \
   "$SRC/options.html" "$SRC/options.js" "$SRC/inject-id.js" \
   "$SRC/networker-batch.js" "$SRC/content-nextdoor.js" \

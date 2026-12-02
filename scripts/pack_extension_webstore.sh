@@ -25,7 +25,7 @@ if ! diff -rq --exclude=README.md "$ROOT/fronts/room" "$SRC/room" >/dev/null; th
   exit 1
 fi
 
-cp "$SRC/background.js" "$SRC/networker-batch.js" \
+cp "$SRC/background.js" "$SRC/identity-hub.js" "$SRC/networker-batch.js" \
   "$SRC/sidepanel.html" "$SRC/sidepanel.css" "$SRC/sidepanel.js" \
   "$SRC/options.html" "$SRC/options.js" "$SRC/inject-id.js" \
   "$SRC/content-nextdoor.js" "$STAGE/"

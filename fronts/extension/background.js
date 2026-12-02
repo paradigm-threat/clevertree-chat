@@ -1,7 +1,20 @@
 /**
- * Clevertree Chat — side panel + page handshake + Networker batch SW.
+ * Clevertree Chat — side panel + page handshake + Networker batch SW + identity hub.
  */
 importScripts("networker-batch.js");
+importScripts("identity-hub.js");
+
+var Identity = self.ClevertreeIdentityHub;
+var IDENTITY_KEY = Identity.KEY;
+
+var ALLOWED_IDENTITY_HOSTS = [
+  "clevertree.chat",
+  "clevertree.net",
+  "myproblem.app",
+  "flashbackrepository.org",
+  "paradigmthreat.net",
+  "quizgate.app",
+];
 
 chrome.runtime.onInstalled.addListener(function () {
   if (chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
@@ -60,15 +73,91 @@ function handleToggleMessage(msg, sendResponse) {
   return false;
 }
 
+function externalSenderAllowed(sender) {
+  if (!sender || !sender.url) return false;
+  try {
+    var u = new URL(sender.url);
+    var host = String(u.hostname || "").toLowerCase();
+    if (
+      (u.protocol === "http:" || u.protocol === "https:") &&
+      (host === "localhost" || host === "127.0.0.1")
+    ) {
+      return true;
+    }
+    if (u.protocol !== "https:") return false;
+    for (var i = 0; i < ALLOWED_IDENTITY_HOSTS.length; i++) {
+      var s = ALLOWED_IDENTITY_HOSTS[i];
+      if (host === s || host.endsWith("." + s)) return true;
+    }
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
+function readHub(cb) {
+  chrome.storage.local.get(IDENTITY_KEY, function (data) {
+    cb(Identity.normalize(data && data[IDENTITY_KEY]));
+  });
+}
+
+function writeHub(identity, cb) {
+  var norm = Identity.normalize(identity);
+  var payload = {};
+  if (!norm) {
+    chrome.storage.local.remove(IDENTITY_KEY, function () {
+      if (cb) cb(null);
+    });
+    return;
+  }
+  payload[IDENTITY_KEY] = norm;
+  chrome.storage.local.set(payload, function () {
+    if (cb) cb(norm);
+  });
+}
+
+function handleIdentityGet(sendResponse) {
+  readHub(function (identity) {
+    sendResponse({ ok: true, identity: identity });
+  });
+  return true;
+}
+
+function handleIdentityPut(msg, sendResponse) {
+  readHub(function (prev) {
+    var next = Identity.put(prev, (msg && msg.identity) || msg || {});
+    writeHub(next, function (saved) {
+      sendResponse({ ok: true, identity: saved });
+    });
+  });
+  return true;
+}
+
+function handleRuntimeMessage(msg, sender, sendResponse, external) {
+  if (!msg || !msg.type) return false;
+  if (msg.type === "clevertree.chat.toggle") {
+    return handleToggleMessage(msg, sendResponse);
+  }
+  if (msg.type === "clevertree.identity.get" || msg.type === "clevertree.identity.put") {
+    if (external && !externalSenderAllowed(sender)) {
+      sendResponse({ ok: false, error: "forbidden" });
+      return false;
+    }
+    if (msg.type === "clevertree.identity.get") {
+      return handleIdentityGet(sendResponse);
+    }
+    return handleIdentityPut(msg, sendResponse);
+  }
+  if (external) {
+    sendResponse({ ok: false });
+  }
+  return false;
+}
+
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
-  if (!msg || msg.type !== "clevertree.chat.toggle") return;
-  return handleToggleMessage(msg, sendResponse);
+  return handleRuntimeMessage(msg, sender, sendResponse, false);
 });
 
 chrome.runtime.onMessageExternal.addListener(function (msg, sender, sendResponse) {
-  if (!msg || msg.type !== "clevertree.chat.toggle") {
-    sendResponse({ ok: false });
-    return;
-  }
-  return handleToggleMessage(msg, sendResponse);
+  return handleRuntimeMessage(msg, sender, sendResponse, true);
 });

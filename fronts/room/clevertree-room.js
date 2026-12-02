@@ -7642,7 +7642,10 @@
      * Uses history.replaceState only — never navigates / refreshes.
      */
     function siRewriteShareUrl(activeId) {
-      if (typeof history === "undefined" || !history.replaceState) return;
+      /* Must use window.history — `history` is the chat log DOM node in this scope. */
+      var winHistory =
+        typeof window !== "undefined" && window.history ? window.history : null;
+      if (!winHistory || typeof winHistory.replaceState !== "function") return;
       var detail =
         activeId && activeId !== "browse"
           ? String(activeId).replace(/^movie:/, "")
@@ -7650,7 +7653,7 @@
       var next = siShareUrlFor(detail);
       if (!next) return;
       try {
-        if (next !== location.href) history.replaceState(null, "", next);
+        if (next !== location.href) winHistory.replaceState(null, "", next);
       } catch (e) {}
     }
 

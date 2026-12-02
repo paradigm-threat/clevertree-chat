@@ -35,7 +35,8 @@ bash scripts/sync_extension_room.sh   # from repo root; also run by pack_extensi
    - Auto upload / post new batches in the future
 5. Upload goes to MyProblem Bunny inbox (`/api/social-capture/upload`); optional room post uses `[[mp:inbox …]]`
 
-Zip download (same layout): `downloads/clevertree-chat-extension.zip` / https://clevertree.chat/downloads/clevertree-chat-extension.zip
+**Install:** [Chrome Web Store](https://chromewebstore.google.com/detail/clevertree-chat/pbhcpphmeikecencojgnblfkmejfmgol).  
+Optional zip (same layout, for load-unpacked): `downloads/clevertree-chat-extension.zip` / https://clevertree.chat/downloads/clevertree-chat-extension.zip
 
 ## Files
 

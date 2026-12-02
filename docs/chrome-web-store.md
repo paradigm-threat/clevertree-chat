@@ -1,6 +1,6 @@
 # Chrome Web Store listing
 
-The unpacked zip from [clevertree.chat/extension](https://clevertree.chat/extension) keeps working (Load unpacked). The Store listing is extra distribution.
+**Published:** [Clevertree Chat on the Chrome Web Store](https://chromewebstore.google.com/detail/clevertree-chat/pbhcpphmeikecencojgnblfkmejfmgol) (id `pbhcpphmeikecencojgnblfkmejfmgol`). Site CTAs use Add to Chrome; the load-unpacked zip on [clevertree.chat/extension](https://clevertree.chat/extension#unpacked) remains for developers.
 
 ## Build the upload ZIP
 
@@ -84,7 +84,7 @@ Do not claim per-domain private debates or always-on Networker.
 2. Fill **Store listing** and **Privacy** tabs from the tables above; add screenshots + icon.
 3. **Distribution**: Public (or Unlisted for a soft launch), all regions.
 4. **Submit for review**. Expect roughly 1–7 days for a first listing.
-5. After approval, put the Store URL on [extension/index.html](../extension/index.html) and on MyProblem's `/extension` page.
+5. After approval, keep the Store URL on [extension/index.html](../extension/index.html) and MyProblem's `/extension` page (both already point at the listing above).
 
 ## Confidence
 
