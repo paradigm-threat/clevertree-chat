@@ -218,6 +218,8 @@ class VisitorSession:
                 except Exception:
                     pass
             nick = self.desired_nick[:24] or self.nick[:24]
+            admin = is_administrator_display_nick(self.desired_nick)
+            admin_pw = admin_nickserv_password() if admin else ""
             client = IrcClient(
                 host=_irc_host(),
                 port=_irc_port(),
@@ -225,6 +227,9 @@ class VisitorSession:
                 user="ctvis",
                 real=f"Clevertree visitor {nick}",
                 tls=_irc_tls(),
+                # Ergo PASS account:password at connect so account-tag is present
+                # on channel traffic (NickServ IDENTIFY alone was flaky for !mcp).
+                account_password=admin_pw or None,
                 on_privmsg=self._on_privmsg,
                 on_numeric=self._on_numeric,
             )
@@ -232,15 +237,12 @@ class VisitorSession:
             # Use actual nick after possible 433 rename
             self.nick = client.nick
             self.client = client
-            # Administrator: account-qualified IDENTIFY + REGAIN even if 433
-            # renamed the wire nick (reserved account holds `clevertree`).
-            if is_administrator_display_nick(self.desired_nick):
-                pw = admin_nickserv_password()
-                if pw:
-                    try:
-                        self.admin_nickserv_login(pw)
-                    except Exception as exc:
-                        log.warning("admin NickServ IDENTIFY failed: %s", exc)
+            # Administrator: IDENTIFY + REGAIN even if 433 renamed the wire nick.
+            if admin and admin_pw:
+                try:
+                    self.admin_nickserv_login(admin_pw)
+                except Exception as exc:
+                    log.warning("admin NickServ IDENTIFY failed: %s", exc)
             self.touch()
             log.info("visitor IRC ready visitor=%s nick=%s", self.visitor_id[:12], self.nick)
 
@@ -317,6 +319,27 @@ class VisitorSession:
             time.sleep(0.4)
         self.nick = self.client.nick
         self.desired_nick = account
+
+    def nickserv_set_password(self, old_password: str, new_password: str) -> None:
+        """Change NickServ password while identified (Ergo SET PASSWORD)."""
+        self.connect()
+        assert self.client
+        old = (old_password or "").strip()
+        new = (new_password or "").strip()
+        if not old or not new:
+            raise ValueError("empty_password")
+        account = sanitize_nick(
+            self.desired_nick, allow_reserved_admin=is_administrator_display_nick(
+                self.desired_nick
+            )
+        )
+        self.nickserv_identify(old, account=account)
+        # Ergo: SET PASSWORD while logged in; PASSWD old new as fallback.
+        self.client.privmsg("NickServ", f"SET PASSWORD {new}")
+        time.sleep(0.5)
+        self.client.privmsg("NickServ", f"PASSWD {old} {new}")
+        time.sleep(0.5)
+        self.touch()
         self.touch()
 
     def nickserv_register(self, password: str, email: str = "noreply@clevertree.chat") -> None:

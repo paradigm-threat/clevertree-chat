@@ -45,6 +45,20 @@ class StaffRolesTests(unittest.TestCase):
                 "clevertree", tags={"account": "clevertree"}
             )
         )
+        # Wire nick renamed after 433; services account still administrator.
+        self.assertTrue(
+            staff_roles.is_authoritative_admin(
+                "clevertree_88", tags={"account": "clevertree"}
+            )
+        )
+        self.assertFalse(
+            staff_roles.is_authoritative_admin(
+                "clevertree_88", tags={"account": "someoneelse"}
+            )
+        )
+        self.assertFalse(
+            staff_roles.is_authoritative_admin("clevertree_88", tags={})
+        )
 
     def test_trust_nick_only_escape(self):
         with mock.patch.dict(os.environ, {"CLEVERTREE_STAFF_TRUST_NICK_ONLY": "1"}):

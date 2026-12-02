@@ -274,7 +274,7 @@ class IrcBridge:
         if not lower.startswith("!mcp"):
             return False
         from clevertree_chat import mcp_auth
-        from clevertree_chat.staff_roles import is_authoritative_admin
+        from clevertree_chat.staff_roles import account_from_tags, is_authoritative_admin
 
         client = self._client
         if client is None:
@@ -291,7 +291,8 @@ class IrcBridge:
         parts = text.split()
         cmd = (parts[1].lower() if len(parts) > 1 else "status").strip()
         arg = parts[2].strip() if len(parts) > 2 else ""
-        account = nick.strip().lower()
+        # Prefer services account (may differ from wire nick after 433/REGAIN).
+        account = account_from_tags(tags) or nick.strip().lower()
 
         def say(msg: str) -> None:
             self._reply_mcp(nick=nick, target=target, text=msg)

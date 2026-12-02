@@ -79,6 +79,69 @@ class NickSanitizeTests(unittest.TestCase):
                         "clevertree", "vis-other", "wrong"
                     )
 
+    def test_guest_change_passphrase(self):
+        from clevertree_chat import nick_claims
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(
+                os.environ,
+                {"CLEVERTREE_LIVE_ROOT": tmp, "CLEVERTREE_AUTH_PEPPER": "test-pepper"},
+            ):
+                nick_claims.set_passphrase("Dana", "vis-a", "secret-phrase")
+                claim = nick_claims.change_passphrase(
+                    "Dana", "vis-a", "secret-phrase", "newer-secret"
+                )
+                self.assertTrue(claim["locked"])
+                reclaim = nick_claims.reclaim_with_passphrase(
+                    "Dana", "vis-b", "newer-secret"
+                )
+                self.assertEqual(reclaim["visitor"], "vis-b")
+                with self.assertRaises(PermissionError):
+                    nick_claims.reclaim_with_passphrase(
+                        "Dana", "vis-c", "secret-phrase"
+                    )
+                with self.assertRaises(ValueError):
+                    nick_claims.change_passphrase(
+                        "Dana", "vis-b", "newer-secret", "short"
+                    )
+
+    def test_admin_change_passphrase_persists_secret_file(self):
+        from clevertree_chat import nick_claims
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(
+                os.environ,
+                {
+                    "CLEVERTREE_LIVE_ROOT": tmp,
+                    "CLEVERTREE_AUTH_PEPPER": "test-pepper",
+                    "CLEVERTREE_ADMIN_NICKSERV_PASSWORD": "admin-secret-pw",
+                },
+                clear=False,
+            ):
+                nick_claims.reclaim_with_passphrase(
+                    "clevertree", "vis-phone", "admin-secret-pw"
+                )
+                claim = nick_claims.change_passphrase(
+                    "clevertree",
+                    "vis-phone",
+                    "admin-secret-pw",
+                    "brand-new-admin-pw",
+                )
+                self.assertEqual(claim["nick"], "clevertree")
+                self.assertEqual(
+                    nick_claims.admin_nickserv_password(), "brand-new-admin-pw"
+                )
+                secret = Path(tmp) / "secrets" / "admin-nickserv.pass"
+                self.assertTrue(secret.is_file())
+                self.assertEqual(secret.read_text(encoding="utf-8").strip(), "brand-new-admin-pw")
+                nick_claims.reclaim_with_passphrase(
+                    "clevertree", "vis-other", "brand-new-admin-pw"
+                )
+                with self.assertRaises(PermissionError):
+                    nick_claims.reclaim_with_passphrase(
+                        "clevertree", "vis-x", "admin-secret-pw"
+                    )
+
 
 class NameActionDispatchTests(unittest.TestCase):
     def test_action_name_returns_filed_nick(self):

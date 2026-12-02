@@ -29,6 +29,29 @@ class AclTests(unittest.TestCase):
         admin = {"role": "admin", "repos": ["*"], "authenticated": True, "subject": "a"}
         self.assertTrue(mcp_acl.authorize_tool("mail_list", admin)["ok"])
 
+    def test_fleet_observe_admin_only(self):
+        p = mcp_acl.resolve_principal(None)
+        for tool in (
+            "fleet_snapshot",
+            "fleet_drift",
+            "mesh_log",
+            "mesh_repo_status",
+        ):
+            self.assertFalse(mcp_acl.authorize_tool(tool, p)["ok"], tool)
+        admin = {"role": "admin", "repos": ["*"], "authenticated": True, "subject": "a"}
+        for tool in (
+            "fleet_snapshot",
+            "fleet_drift",
+            "mesh_log",
+            "mesh_repo_status",
+            "irc_resync",
+        ):
+            self.assertTrue(mcp_acl.authorize_tool(tool, admin)["ok"], tool)
+        fleet = mcp_curation.list_fleet_tasks()
+        self.assertIn("mesh_sync_loop", fleet)
+        self.assertIn("irc_resync", fleet["admin_write_mesh"])
+        self.assertIn("ops_sync", fleet["admin_write_ssh_advanced"])
+
     def test_subject_spoof_without_token_is_anonymous(self):
         with mock.patch.dict(
             os.environ,

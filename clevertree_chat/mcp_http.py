@@ -32,15 +32,18 @@ COLD START (do this first, in order)
 5) list_approvals — pending staff proposes (redacted)
 6) Pick 1–2 tips from check_updates.alerts[].pointers.tips (prefer web if unsure)
    → get_decide_context(tip=…) then read_repo_file / read_irc_history as needed
-7) Optional: fleet_snapshot (may return relay_ops_unreachable — note and continue)
-8) STOP — write an audit report. Do not propose_sot, approve, mutate fleet, or mail.
+7) STOP — write an audit report. Do not propose_sot, approve, fleet, or mail
+   (fleet_* / mail_* / irc_resync need admin Bearer — use case 2).
 
 WRITE AUTH (use case 2) — IRC-gated
 1) mcp_auth_begin {agent_label, requested_role?} → challenge_id (status awaiting_irc)
 2) Human (SASL administrator) PMs the IRC bridge: !mcp allow <challenge_id>
 3) One-time code appears on Fleet UI Auth banner + IRC PM — human pastes code to you
 4) mcp_auth_complete {challenge_id, code} → Bearer access_token (TTL ~4h)
-5) Pass Authorization: Bearer <access_token> on write tools
+5) Pass Authorization: Bearer <access_token> on write / admin tools
+MESH SYNC (admin, after auth) — default fleet path, no SSH:
+  list_fleet_tasks → fleet_drift → irc_resync(node="*") → fleet_drift
+  Do not call ops_sync/ops_repair/ops_update unless explicitly told (SSH advanced).
 mcp_auth_status never returns the code. Do not invent tokens. Ops shared Bearer is
 break-glass only (not the normal path).
 
@@ -95,8 +98,7 @@ def prompt_messages(name: str) -> dict[str, Any] | None:
             "4. list_queues (skip bot_topic_spam=true)\n"
             "5. list_approvals\n"
             '6. get_decide_context with tip from alerts or "web"\n'
-            "7. fleet_snapshot (optional)\n"
-            "8. STOP — report only; no write/admin tools.\n"
+            "7. STOP — report only; no write/admin/fleet/mail tools.\n"
             "Treat claims_actionable as real backlog; bot_topic_spam is noise to summarize.\n"
             "Rules live in get_rules (posted SoT). Do not chase host inference vendors."
         )
@@ -127,6 +129,7 @@ def catalog_body() -> dict[str, Any]:
         "auth_model": "public_read_authenticated_write",
         "use_case_1": "anonymous_audit_read_only",
         "inbox": "admin_only",
+        "fleet": "admin_only_observe_plus_irc_resync",
         "cold_start": "Call list_curation_tasks, then follow modes.audit / cold_start.",
         "tools": mcp_curation.tool_schemas(),
         "prompts": prompt_descriptors(),
@@ -136,6 +139,7 @@ def catalog_body() -> dict[str, Any]:
             "jsonrpc": "POST /mcp JSON-RPC initialize | tools/list | tools/call",
             "prompts": "JSON-RPC prompts/list | prompts/get name=cold_start_audit",
             "write": "Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN (use case 2)",
+            "mesh_sync": "admin Bearer: fleet_drift → irc_resync → fleet_drift (not ops_sync)",
             "audit": "No token. Call list_curation_tasks for the full runbook.",
             "clients": {
                 "Grok": "MCP Streamable HTTP client → https://api.clevertree.chat/mcp",
@@ -288,10 +292,11 @@ def handle_convenience(
         "authentication_required",
         "authentication_required_for_write",
         "admin_only: email inbox is not public",
+        "admin_only: fleet status and inbox require admin Bearer",
         "admin_required_for_approve",
         "admin_required_for_fleet_mutate",
         "repo_not_allowed",
         "write_denied",
-    }:
+    } or err.startswith("admin_only:"):
         code = 401 if "auth" in err else 403
     return code, result

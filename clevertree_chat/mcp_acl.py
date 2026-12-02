@@ -1,6 +1,10 @@
-"""MCP ACL: public read / authenticated write (+ admin-only inbox).
+"""MCP ACL: public read / authenticated write (+ admin-only fleet/inbox).
 
 Posted ACL: comments SoT ``staff/mcp-acl.md`` or host ``var/…/mcp-acl.json``.
+
+Fleet mesh heads/drift/resync and email inbox are **admin-only** (Grok/Cursor
+Bearer). SSH-backed ops (``ops_sync`` / repair / deploy) stay admin write tools
+but are advanced — prefer ``irc_resync`` for tip catch-up.
 """
 
 from __future__ import annotations
@@ -30,11 +34,6 @@ PUBLIC_READ_TOOLS = frozenset(
         "list_queues",
         "get_queue_item",
         "list_approvals",  # summaries only; payloads stripped for anon
-        "fleet_snapshot",
-        "fleet_drift",
-        "ops_drift",
-        "mesh_log",
-        "mesh_repo_status",
         "get_drain_report",
         "mcp_auth_begin",
         "mcp_auth_status",
@@ -50,6 +49,7 @@ WRITE_TOOLS = frozenset(
         "decide_approval",
         "drain_ready",
         "write_drain_report",
+        # Advanced SSH-backed fleet jobs (not the default mesh sync path).
         "ops_sync",
         "ops_index_warm",
         "ops_point_dns",
@@ -58,13 +58,19 @@ WRITE_TOOLS = frozenset(
         "ops_repair",
         "ops_fix_repo_ownership",
         "ops_known_hosts_reset",
+        # Primary mesh catch-up (IRC RESYNC — no SSH).
         "irc_resync",
     }
 )
 
-# Never public; never reviewer — admin only.
+# Never public; never reviewer — admin only (fleet observe + inbox).
 ADMIN_ONLY_TOOLS = frozenset(
     {
+        "fleet_snapshot",
+        "fleet_drift",
+        "ops_drift",
+        "mesh_log",
+        "mesh_repo_status",
         "mail_list",
         "mail_read",
         "mail_mark_read",
@@ -270,8 +276,12 @@ def authorize_tool(
         if role != "admin":
             return {
                 "ok": False,
-                "error": "admin_only: email inbox is not public",
-                "hint": "Use case 2: Bearer token with admin role",
+                "error": "admin_only: fleet status and inbox require admin Bearer",
+                "hint": (
+                    "Use case 2: Authorization Bearer from mcp_auth_complete "
+                    "(or CLEVERTREE_MCP_WRITE_TOKEN). Mesh loop: fleet_drift → "
+                    "irc_resync → fleet_drift."
+                ),
             }
         return {"ok": True, "error": ""}
 

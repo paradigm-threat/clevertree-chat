@@ -170,13 +170,8 @@ def list_curation_tasks() -> dict[str, Any]:
                     {"step": 7, "tool": "read_repo_file", "why": "inspect standing paths"},
                     {
                         "step": 8,
-                        "tool": "fleet_snapshot",
-                        "why": "mesh health when RELAY_OPS_URL reachable; else note opaque",
-                    },
-                    {
-                        "step": 9,
                         "tool": "STOP",
-                        "why": "produce audit findings only — no propose/approve/mutate/mail",
+                        "why": "produce audit findings only — no propose/approve/mutate/mail/fleet",
                     },
                 ],
             },
@@ -198,7 +193,7 @@ def list_curation_tasks() -> dict[str, Any]:
                     {
                         "step": 2,
                         "tool": "list_fleet_tasks",
-                        "why": "then ops_* / irc_resync / mail_* per role",
+                        "why": "mesh heads+sync first; SSH ops_* only when told",
                     },
                 ],
                 "propose_sot_writes_schema": {
@@ -250,13 +245,39 @@ def list_curation_tasks() -> dict[str, Any]:
 
 def list_fleet_tasks() -> dict[str, Any]:
     return {
-        "public_read": [
+        "mesh_sync_loop": {
+            "auth": "admin Bearer",
+            "steps": [
+                {"tool": "fleet_drift", "why": "tip heads behind/ahead/ok"},
+                {
+                    "tool": "mesh_repo_status",
+                    "arguments": {"repo": "relay-master"},
+                    "why": "optional per-repo heads",
+                },
+                {
+                    "tool": "irc_resync",
+                    "arguments": {"node": "*"},
+                    "why": "IRC RESYNC → nodes git fetch (no SSH)",
+                },
+                {"tool": "fleet_drift", "why": "confirm catch-up"},
+            ],
+            "do_not": [
+                "ops_sync",
+                "ops_repair",
+                "ops_update",
+                "ops_fix_repo_ownership",
+                "ops_known_hosts_reset",
+            ],
+            "do_not_why": "SSH-backed; use only when IRC resync cannot clear drift",
+        },
+        "admin_read": [
             "fleet_snapshot",
             "fleet_drift",
             "mesh_log",
             "mesh_repo_status",
         ],
-        "admin_write": [
+        "admin_write_mesh": ["irc_resync"],
+        "admin_write_ssh_advanced": [
             "ops_sync",
             "ops_point_dns",
             "fleet_dns",
@@ -264,11 +285,19 @@ def list_fleet_tasks() -> dict[str, Any]:
             "ops_repair",
             "ops_fix_repo_ownership",
             "ops_known_hosts_reset",
-            "irc_resync",
         ],
         "reviewer_or_admin_write": ["ops_index_warm"],
-        "admin_only": ["mail_list", "mail_read", "mail_mark_read", "mail_mark_all_read"],
-        "note": "Fleet status is public (sanitized). Inbox is admin-only. Mutations need auth.",
+        "admin_only_inbox": [
+            "mail_list",
+            "mail_read",
+            "mail_mark_read",
+            "mail_mark_all_read",
+        ],
+        "note": (
+            "Fleet observe + irc_resync + inbox need admin Bearer. "
+            "Default sync path is IRC (irc_resync), not SSH ops_sync. "
+            "Host uses RELAY_OPS_URL (colocated relay-ops on pub1; no laptop tunnel)."
+        ),
     }
 
 
@@ -1118,15 +1147,19 @@ def fleet_drift() -> dict[str, Any]:
 
 
 def mesh_log(*, limit: int = 40) -> dict[str, Any]:
-    url = _relay_ops_url() + "/api/irc/log"
-    try:
-        with urllib.request.urlopen(url, timeout=8) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:
-        return _relay_ops_unreachable(exc)
-    if isinstance(data, list):
-        data = data[-max(1, int(limit)) :]
-    return mcp_acl.redact_obj({"ok": True, "log": data})
+    """Read recent #relay mesh lines from fleet snapshot (POST /api/irc/log is append-only)."""
+    snap = fleet_snapshot()
+    if not snap.get("ok"):
+        return snap
+    raw = (snap.get("snapshot") or {}).get("mesh_log") or {}
+    lines = raw.get("lines") if isinstance(raw, dict) else raw
+    if not isinstance(lines, list):
+        lines = []
+    n = max(1, min(int(limit or 40), 400))
+    return mcp_acl.redact_obj({"ok": True, "log": lines[-n:], "mesh_log_meta": {
+        k: raw.get(k) for k in ("connected", "account", "channel", "last_error")
+        if isinstance(raw, dict) and k in raw
+    }})
 
 
 def mesh_repo_status(*, repo: str = DEFAULT_REPO) -> dict[str, Any]:
@@ -1204,11 +1237,24 @@ def ops_known_hosts_reset() -> dict[str, Any]:
 
 def irc_resync(*, node: str = "*") -> dict[str, Any]:
     url = _relay_ops_url() + "/api/irc/resync"
-    body = json.dumps({"node": node}).encode()
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    body = json.dumps({"node": node or "*"}).encode()
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+    )
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
-            return {"ok": True, "result": json.loads(resp.read().decode())}
+            raw = resp.read().decode("utf-8", "replace")
+            status = getattr(resp, "status", None) or 200
+            try:
+                parsed: Any = json.loads(raw) if raw.strip() else {}
+            except json.JSONDecodeError:
+                parsed = {"message": raw.strip()}
+            return {
+                "ok": True,
+                "http_status": status,
+                "node": node or "*",
+                "result": parsed,
+            }
     except Exception as exc:
         return _relay_ops_unreachable(exc)
 
@@ -1374,20 +1420,20 @@ def tool_schemas() -> list[dict[str, Any]]:
         "decide_approval": "[admin] Approve/deny → host commit.",
         "submit_claim": "[write] Enqueue a claim.",
         "drain_ready": "[admin] Drain accepted claims on host.",
-        "fleet_snapshot": "Sanitized relay-ops snapshot (public; may be unreachable).",
-        "fleet_drift": "Tip drift from fleet snapshot (public).",
-        "ops_drift": "Alias of fleet_drift.",
-        "mesh_log": "Mesh IRC log chips (public).",
-        "mesh_repo_status": "Per-repo tip status across nodes (public).",
-        "ops_sync": "[admin] Synchronize catalog on node(s).",
+        "fleet_snapshot": "[admin] Sanitized relay-ops snapshot (observer; may be unreachable).",
+        "fleet_drift": "[admin] Tip drift / heads (prefer before irc_resync).",
+        "ops_drift": "[admin] Alias of fleet_drift.",
+        "mesh_log": "[admin] Recent #relay mesh lines from snapshot.",
+        "mesh_repo_status": "[admin] Per-repo tip status across nodes.",
+        "ops_sync": "[admin][ssh-advanced] SSH ensure-bare + peer-fetch — not default sync.",
         "ops_index_warm": "[write] Warm search indexes (reviewer scoped / admin).",
-        "ops_point_dns": "[admin] Point DNS to node.",
-        "fleet_dns": "[admin] Fleet DNS reconcile.",
-        "ops_update": "[admin] Repair/update seed.",
-        "ops_repair": "[admin] Repair alias.",
-        "ops_fix_repo_ownership": "[admin] chown relay repos.",
-        "ops_known_hosts_reset": "[admin] Reset known_hosts.",
-        "irc_resync": "[admin] IRC mesh resync.",
+        "ops_point_dns": "[admin][ssh-advanced] Point DNS to node.",
+        "fleet_dns": "[admin][ssh-advanced] Fleet DNS reconcile.",
+        "ops_update": "[admin][ssh-advanced] Repair/update seed.",
+        "ops_repair": "[admin][ssh-advanced] Repair alias.",
+        "ops_fix_repo_ownership": "[admin][ssh-advanced] chown relay repos.",
+        "ops_known_hosts_reset": "[admin][ssh-advanced] Reset known_hosts.",
+        "irc_resync": "[admin] IRC mesh RESYNC (default tip catch-up; no SSH).",
         "mail_list": "[admin] Email inbox list.",
         "mail_read": "[admin] Read one mail.",
         "mail_mark_read": "[admin] Mark mail read.",

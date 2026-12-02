@@ -483,3 +483,118 @@ def fleet_snapshot() -> dict[str, Any]:
             if len(rows) >= 10:
                 break
     return {"ok": True, "challenges": rows, "ts": _utc_iso()}
+
+
+def handle_room_command(
+    *,
+    visitor: str,
+    nick: str,
+    body: str,
+    topic: str = "",
+) -> dict[str, Any] | None:
+    """Handle ``!mcp …`` from the Fleet/room WS path for an unlocked admin.
+
+    IRC bridge auth uses SASL account-tags; room posts often lack those tags
+    (visitor nick races). After Identity unlock the host claim is enough.
+    Returns a result dict (with ``reply``) when consumed, else None.
+    """
+    text = (body or "").strip()
+    lower = text.lower()
+    if not lower.startswith("!mcp"):
+        return None
+    from clevertree_chat.nick_claims import (
+        is_administrator_display_nick,
+        load_claim,
+        sanitize_nick,
+    )
+
+    try:
+        clean = sanitize_nick(nick, allow_reserved_admin=True)
+    except ValueError:
+        return {
+            "ok": False,
+            "handled": True,
+            "reply": "mcp auth: invalid nick.",
+        }
+    if not is_administrator_display_nick(clean):
+        return {
+            "ok": False,
+            "handled": True,
+            "reply": "mcp auth: SASL administrator required.",
+        }
+    claim = load_claim(clean)
+    if (
+        not claim
+        or not claim.get("locked")
+        or str(claim.get("visitor") or "") != str(visitor or "")
+    ):
+        return {
+            "ok": False,
+            "handled": True,
+            "reply": "mcp auth: unlock Identity as administrator first.",
+        }
+    account = clean.lower()
+    parts = text.split()
+    cmd = (parts[1].lower() if len(parts) > 1 else "status").strip()
+    arg = parts[2].strip() if len(parts) > 2 else ""
+
+    if cmd in {"allow", "a"}:
+        if not arg:
+            return {
+                "ok": False,
+                "handled": True,
+                "reply": "usage: !mcp allow <challenge_id>",
+            }
+        out = allow_challenge(arg, account=account)
+        if out.get("ok"):
+            return {
+                "ok": True,
+                "handled": True,
+                "challenge_id": arg,
+                "reply": (
+                    f"allowed {arg} — one-time code sent in PM + Fleet UI Auth banner "
+                    f"(expires {out.get('expires_at')})"
+                ),
+            }
+        return {
+            "ok": False,
+            "handled": True,
+            "reply": f"allow failed: {out.get('error')} status={out.get('status')}",
+        }
+    if cmd in {"deny", "d"}:
+        if not arg:
+            return {
+                "ok": False,
+                "handled": True,
+                "reply": "usage: !mcp deny <challenge_id>",
+            }
+        out = deny_challenge(arg, account=account)
+        return {
+            "ok": bool(out.get("ok")),
+            "handled": True,
+            "reply": f"deny: ok={out.get('ok')} error={out.get('error')}",
+        }
+    if cmd in {"revoke", "r"}:
+        out = revoke_sessions(account=account)
+        return {
+            "ok": True,
+            "handled": True,
+            "reply": f"revoked {out.get('revoked')} session(s) for {account}",
+        }
+    out = list_admin_status(account=account)
+    pending = out.get("pending") or []
+    sessions = out.get("sessions") or []
+    lines = [f"mcp status: pending={len(pending)} sessions={len(sessions)}"]
+    for p in pending[:5]:
+        lines.append(
+            f"  challenge {p.get('challenge_id')} {p.get('status')} "
+            f"agent={p.get('agent_label')} exp={p.get('expires_at')}"
+        )
+    for s_row in sessions[:5]:
+        lines.append(
+            f"  session {s_row.get('session_id')} role={s_row.get('role')} "
+            f"exp={s_row.get('expires_at')}"
+        )
+    if len(lines) == 1:
+        lines.append("  (none)")
+    return {"ok": True, "handled": True, "reply": "\n".join(lines), "topic": topic}

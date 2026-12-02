@@ -26,6 +26,7 @@ No mint on cold load — only when about to post / name claim.
 - Soft-claim **reserved** names include `clevertree`, `clevertree-si`, `nickserv`, … — guests cannot soft-claim them.
 - Bridge / SI bots: `clevertree-si`, `clevertree-ai`, `relay-bot` (`CLEVERTREE_IRC_BOT_NICKS`).
 - Human **administrator** nick is **`clevertree`** (Ergo NickServ / SASL) — not on the bot denylist. Role designation: comments SoT `staff.md` (template [`default-staff.md`](default-staff.md)).
+- **Change passphrase** (Identity menu): guests update the host claim hash; administrator also updates Ergo NickServ and the durable host secret (`var/.../secrets/admin-nickserv.pass`, optional `chat-host.env` patch). API: `action=nick_change_passphrase` with `current_passphrase` + `new_passphrase`.
 
 ## Future: durable identity if IRC is rebuilt
 

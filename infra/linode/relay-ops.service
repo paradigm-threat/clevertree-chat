@@ -1,0 +1,20 @@
+[Unit]
+Description=Relay-ops observer + IRC mesh (loopback :7780 for chat-host MCP)
+After=network.target flashback-ergo.service
+Wants=flashback-ergo.service
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/relay/ops-root
+EnvironmentFile=-/opt/relay/ops/relay-ops.env
+# Local fleet.json via RELAY_OPS_CHECKOUT; --gitlab satisfies bootstrap URL only.
+ExecStart=/opt/relay/bin/relay-ops --gitlab https://gitlab.com/local/relay-gateway serve --bind 127.0.0.1:7780
+Restart=on-failure
+RestartSec=3
+# Observer + IRC + optional local SSH for mail/advanced jobs.
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

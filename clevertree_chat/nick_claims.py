@@ -93,8 +93,77 @@ def sanitize_nick(raw: str, *, allow_reserved_admin: bool = False) -> str:
     return folded
 
 
+def admin_nickserv_password_path() -> Path:
+    """Durable override for administrator NickServ passphrase (survives restarts)."""
+    override = (os.environ.get("CLEVERTREE_ADMIN_NICKSERV_PASSWORD_FILE") or "").strip()
+    if override:
+        return Path(override)
+    return live_root() / "secrets" / "admin-nickserv.pass"
+
+
 def admin_nickserv_password() -> str:
+    """Administrator nick passphrase: secrets file first, then process env."""
+    path = admin_nickserv_password_path()
+    try:
+        if path.is_file():
+            val = path.read_text(encoding="utf-8").strip()
+            if val:
+                return val
+    except OSError:
+        pass
     return (os.environ.get("CLEVERTREE_ADMIN_NICKSERV_PASSWORD") or "").strip()
+
+
+def persist_admin_nickserv_password(new_password: str) -> dict[str, Any]:
+    """Write admin passphrase to secrets file + process env; best-effort env file patch.
+
+    Returns ``{ok, file, env_file_patched}``. Raises ValueError on empty password.
+    """
+    pw = (new_password or "").strip()
+    if not pw:
+        raise ValueError("empty_password")
+    path = admin_nickserv_password_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(pw + "\n", encoding="utf-8")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    os.environ["CLEVERTREE_ADMIN_NICKSERV_PASSWORD"] = pw
+
+    env_patched = False
+    env_path_raw = (os.environ.get("CLEVERTREE_CHAT_HOST_ENV") or "").strip()
+    candidates: list[Path] = []
+    if env_path_raw:
+        candidates.append(Path(env_path_raw))
+    candidates.append(Path("/opt/clevertree-chat/chat-host.env"))
+    key = "CLEVERTREE_ADMIN_NICKSERV_PASSWORD"
+    for env_path in candidates:
+        try:
+            if not env_path.is_file() or not os.access(env_path, os.W_OK):
+                continue
+            lines = env_path.read_text(encoding="utf-8").splitlines()
+            out: list[str] = []
+            found = False
+            for line in lines:
+                stripped = line.strip()
+                if stripped.startswith("#") or "=" not in line:
+                    out.append(line)
+                    continue
+                k, _v = line.split("=", 1)
+                if k.strip() == key:
+                    out.append(f"{key}={pw}")
+                    found = True
+                else:
+                    out.append(line)
+            if not found:
+                out.append(f"{key}={pw}")
+            env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+            env_patched = True
+            break
+        except OSError:
+            continue
+    return {"ok": True, "file": str(path), "env_file_patched": env_patched}
 
 
 def claim_path(nick: str) -> Path:
@@ -285,6 +354,28 @@ def set_passphrase(nick: str, visitor: str, passphrase: str) -> dict[str, Any]:
     )
 
 
+def _passphrase_matches(nick: str, passphrase: str, *, prior: dict[str, Any] | None) -> bool:
+    """True when passphrase matches claim hash and/or admin NickServ secret."""
+    allow = is_administrator_display_nick(nick)
+    try:
+        clean = sanitize_nick(nick, allow_reserved_admin=allow)
+    except ValueError:
+        return False
+    pw = (passphrase or "").strip()
+    if not pw:
+        return False
+    stored = str((prior or {}).get("passphrase_hash") or "")
+    if stored and hmac.compare_digest(
+        stored, passphrase_hash(clean, pw, auth_pepper())
+    ):
+        return True
+    if allow:
+        admin_pw = admin_nickserv_password()
+        if admin_pw and hmac.compare_digest(pw, admin_pw):
+            return True
+    return False
+
+
 def reclaim_with_passphrase(nick: str, visitor: str, passphrase: str) -> dict[str, Any]:
     allow = is_administrator_display_nick(nick)
     clean = sanitize_nick(nick, allow_reserved_admin=allow)
@@ -292,16 +383,6 @@ def reclaim_with_passphrase(nick: str, visitor: str, passphrase: str) -> dict[st
     admin_pw = admin_nickserv_password()
     pw = (passphrase or "").strip()
     stored = str((prior or {}).get("passphrase_hash") or "")
-
-    def _ok_pass() -> bool:
-        if stored and hmac.compare_digest(
-            stored, passphrase_hash(clean, pw, auth_pepper())
-        ):
-            return True
-        # Administrator bootstrap / unlock: NickServ password from host env
-        if allow and admin_pw and hmac.compare_digest(pw, admin_pw):
-            return True
-        return False
 
     if prior is None:
         if not allow:
@@ -320,11 +401,67 @@ def reclaim_with_passphrase(nick: str, visitor: str, passphrase: str) -> dict[st
             allow_reserved_admin=True,
         )
 
-    if not _ok_pass():
+    if not _passphrase_matches(clean, pw, prior=prior):
         if not stored and not (allow and admin_pw):
             raise PermissionError("nick_has_no_passphrase")
         raise PermissionError("bad_passphrase")
     h = stored or passphrase_hash(clean, pw, auth_pepper())
+    clear_visitor_claims(visitor, keep_nick_lc=clean.lower())
+    return write_claim(
+        clean,
+        visitor=visitor,
+        locked=True,
+        passphrase_hash=h,
+        allow_reserved_admin=allow,
+    )
+
+
+_MIN_PASSPHRASE_LEN = 8
+
+
+def validate_passphrase_change(
+    nick: str, current_passphrase: str, new_passphrase: str
+) -> str:
+    """Check current/new passphrase rules; return sanitized nick. No writes."""
+    allow = is_administrator_display_nick(nick)
+    clean = sanitize_nick(nick, allow_reserved_admin=allow)
+    prior = load_claim(clean)
+    current = (current_passphrase or "").strip()
+    new = (new_passphrase or "").strip()
+    if len(new) < _MIN_PASSPHRASE_LEN:
+        raise ValueError("passphrase_too_short")
+    if current and new and hmac.compare_digest(current, new):
+        raise ValueError("passphrase_unchanged")
+    if prior is None and not allow:
+        raise ValueError("nick_not_claimed")
+    if not _passphrase_matches(clean, current, prior=prior):
+        if allow and not admin_nickserv_password():
+            raise PermissionError("admin_nickserv_password_unset")
+        if not prior or not str(prior.get("passphrase_hash") or ""):
+            if not (allow and admin_nickserv_password()):
+                raise PermissionError("nick_has_no_passphrase")
+        raise PermissionError("bad_passphrase")
+    return clean
+
+
+def change_passphrase(
+    nick: str,
+    visitor: str,
+    current_passphrase: str,
+    new_passphrase: str,
+) -> dict[str, Any]:
+    """Verify current passphrase, set a new one on the claim (admin also persists secret).
+
+    Does not talk to NickServ — caller updates Ergo when needed.
+    """
+    clean = validate_passphrase_change(nick, current_passphrase, new_passphrase)
+    allow = is_administrator_display_nick(clean)
+    new = (new_passphrase or "").strip()
+
+    if allow:
+        persist_admin_nickserv_password(new)
+
+    h = passphrase_hash(clean, new, auth_pepper())
     clear_visitor_claims(visitor, keep_nick_lc=clean.lower())
     return write_claim(
         clean,

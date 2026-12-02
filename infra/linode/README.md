@@ -6,7 +6,11 @@ Intake / chat-host runs on **Linode pub1** (`pub1.relaygateway.net`, `172.234.14
 
 ```bash
 bash infra/deploy-chat-host.sh
+# Colocated relay-ops for MCP fleet_drift / irc_resync / mail (no laptop tunnel):
+bash infra/deploy-relay-ops-pub1.sh
 ```
+
+Chat-host env: `RELAY_OPS_URL=http://127.0.0.1:7780` (see `chat-host.env.example`). Admin mesh loop: `fleet_drift` → `irc_resync` → `fleet_drift` ([docs/mcp-acl.md](../../docs/mcp-acl.md)).
 
 Optional env:
 

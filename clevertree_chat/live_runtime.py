@@ -1016,6 +1016,73 @@ def dispatch(
         except ValueError as exc:
             return 400, {"error": str(exc), "ok": False}
 
+    if action == "nick_change_passphrase":
+        from clevertree_chat import nick_claims
+
+        nick = str(payload.get("name") or payload.get("nick") or "").strip()
+        current = str(
+            payload.get("current_passphrase")
+            or payload.get("passphrase")
+            or payload.get("current")
+            or ""
+        )
+        new = str(
+            payload.get("new_passphrase")
+            or payload.get("new")
+            or payload.get("passphrase_new")
+            or ""
+        )
+        try:
+            is_admin = nick_claims.is_administrator_display_nick(nick)
+            # Pre-check current passphrase (and length) before any NickServ mutate.
+            with _lock:
+                nick_claims.validate_passphrase_change(nick, current, new)
+            if is_admin:
+                try:
+                    from clevertree_chat import visitor_irc
+
+                    sess = visitor_irc.ensure_session(visitor, nick)
+                    if sess:
+                        sess.nickserv_set_password(current, new)
+                except Exception as exc:
+                    return 502, {
+                        "ok": False,
+                        "error": "nickserv_password_change_failed",
+                        "detail": str(exc)[:200],
+                    }
+            with _lock:
+                claim = nick_claims.change_passphrase(
+                    nick, visitor, current, new
+                )
+                if is_admin:
+                    service.debate.set_name(visitor, claim["nick"], session=session)
+                else:
+                    service.set_name(
+                        visitor, claim["nick"], topic, session=session
+                    )
+            _persist()
+            irc_info: dict = {}
+            try:
+                from clevertree_chat import visitor_irc
+
+                irc_info = visitor_irc.ensure_for_claim(
+                    visitor, claim["nick"], locked=True
+                )
+            except Exception:
+                irc_info = {}
+            return 200, {
+                "ok": True,
+                "claim": claim,
+                "nick": claim["nick"],
+                "irc": irc_info,
+            }
+        except nick_claims.NickTakenError:
+            return 409, {"error": "nick_taken", "ok": False}
+        except PermissionError as exc:
+            return 403, {"error": str(exc), "ok": False}
+        except ValueError as exc:
+            return 400, {"error": str(exc), "ok": False}
+
     if action == "chat_history":
         from clevertree_chat import irc_log_cache
         from clevertree_chat import visitor_irc
@@ -1981,6 +2048,38 @@ def fanout_submit(
                         bridge.announce_submit(topic, str(text), str(author))
             except Exception:
                 pass
+        # Fleet/room !mcp allow — host claim unlock is authoritative when IRC
+        # account-tags are missing on visitor sessions.
+        try:
+            from clevertree_chat import mcp_auth
+
+            mcp_out = mcp_auth.handle_room_command(
+                visitor=str(visitor),
+                nick=speak_as,
+                body=str(text),
+                topic=topic,
+            )
+            if mcp_out and mcp_out.get("handled") and mcp_out.get("reply"):
+                reply = str(mcp_out["reply"])
+                try:
+                    from clevertree_chat.channel_asr import default_channel_reply
+
+                    default_channel_reply(
+                        topic if not dm_peer else client_topic,
+                        reply,
+                        "clevertree-si",
+                    )
+                except Exception:
+                    try:
+                        from clevertree_chat.irc_bridge import get_bridge
+
+                        bridge = get_bridge()
+                        if bridge is not None and bridge._client is not None:  # noqa: SLF001
+                            bridge._client.privmsg(speak_as, reply)  # noqa: SLF001
+                    except Exception:
+                        pass
+        except Exception:
+            pass
 
 
 def drain_irc_log_jobs(*, limit: int = 20) -> list[dict]:

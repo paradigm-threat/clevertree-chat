@@ -1,15 +1,15 @@
 # MCP ACL (public read / authenticated write)
 
-Clevertree curation + fleet MCP tools are **open for read** without authentication. **Writes** require AuthenticateMCP / Bearer token mapped through this ACL. **Email inbox is admin-only** (read and write).
+Clevertree curation tools are **open for read** without authentication. **Writes**, **fleet observe**, **mesh sync**, and **email inbox** require AuthenticateMCP / Bearer mapped through this ACL.
 
 ## Roles
 
 | Role | Read | Write |
 |---|---|---|
-| `anonymous` | All public decide + fleet **status** tools | None |
+| `anonymous` | Curation decide / queues / rules (no fleet, no inbox) | None |
 | `repo_reviewer` | Same | `propose_sot`, `submit_claim`, scoped `ops_index_warm` for `repos[]` only |
-| `all_repos_reviewer` | Same | Reviewer writes across repos; no approve; no fleet mutate; no inbox |
-| `admin` | Same + inbox | Approve→commit, fleet mutations, inbox |
+| `all_repos_reviewer` | Same | Reviewer writes across repos; no approve; no fleet; no inbox |
+| `admin` | Same + fleet observe + inbox | Approve→commit, `irc_resync`, SSH-advanced `ops_*`, inbox |
 
 ## Artifact
 
@@ -37,7 +37,7 @@ Example:
 }
 ```
 
-## Auth for writes
+## Auth for writes / admin fleet
 
 Two Bearer paths (first match wins):
 
@@ -48,9 +48,9 @@ Optional `subject` after a valid Bearer may narrow the ACL role. Subject alone n
 
 `CLEVERTREE_MCP_AUTO_AUTH=1` is **stdio/Cursor only** (local process already holds the ops write token). Never set on the public HTTP host.
 
-Email inbox tools stay admin-only even with a valid Bearer + non-admin subject.
+Fleet observe (`fleet_snapshot`, `fleet_drift`, `mesh_log`, `mesh_repo_status`), `irc_resync`, and inbox stay **admin-only**.
 
-Anonymous callers never receive write/inbox access even if they guess tool names. **Unknown tool names return `unknown_tool` (JSON-RPC `-32601`), not `authentication_required`.**
+Anonymous callers never receive write/fleet/inbox access even if they guess tool names. **Unknown tool names return `unknown_tool` (JSON-RPC `-32601`), not `authentication_required`.**
 
 ### Obtaining a write token (use case 2) — IRC-gated
 
@@ -62,9 +62,22 @@ Anonymous callers never receive write/inbox access even if they guess tool names
 
 `mcp_auth_status` never returns the code. Ops shared Bearer remains for Cursor stdio / emergency only. Use case 1 (audit) needs **no token**. HTTP 401 responses include `WWW-Authenticate: Bearer realm="clevertree-mcp"`.
 
+### Mesh heads + sync (admin default)
+
+After admin Bearer, the common Fleet UI failure mode (tip drift) is:
+
+1. `list_fleet_tasks` — see `mesh_sync_loop`
+2. `fleet_drift` / `mesh_repo_status`
+3. `irc_resync` with `{"node":"*"}` (IRC `RESYNC` → nodes `git fetch`; **no SSH**)
+4. `fleet_drift` again
+
+**Do not** use `ops_sync` / `ops_repair` / `ops_update` for the common case — those are SSH-advanced.
+
+Chat-host reaches colocated `relay-ops` via `RELAY_OPS_URL=http://127.0.0.1:7780` on pub1 ([`infra/deploy-relay-ops-pub1.sh`](../infra/deploy-relay-ops-pub1.sh)). No laptop reverse tunnel.
+
 ### Fleet UI Auth banner
 
-relay-ops `GET /api/mcp-auth` proxies chat-host `GET /api/mcp-auth/fleet`. That endpoint is **not** public: either loopback without a reverse proxy, or `X-Clevertree-Fleet-Auth` matching `CLEVERTREE_MCP_AUTH_FLEET_SECRET` (set the same env on chat-host and local relay-ops). Optional override: `RELAY_CLEVERTREE_MCP_AUTH_URL`.
+relay-ops `GET /api/mcp-auth` proxies chat-host `GET /api/mcp-auth/fleet`. That endpoint is **not** public: either loopback without a reverse proxy, or `X-Clevertree-Fleet-Auth` matching `CLEVERTREE_MCP_AUTH_FLEET_SECRET`. Optional override: `RELAY_CLEVERTREE_MCP_AUTH_URL`. Fleet UI is optional; Grok uses web MCP only.
 
 ## Redaction
 

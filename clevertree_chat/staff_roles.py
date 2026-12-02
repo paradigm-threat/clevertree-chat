@@ -139,19 +139,24 @@ def is_administrator_nick(nick: str, *, repo_root: Path | str | None = None) -> 
     return _normalize_nick(nick) in {_normalize_nick(n) for n in cfg.administrators}
 
 
+def account_from_tags(tags: dict[str, Any] | None) -> str:
+    """IRCv3 account name from message tags (empty if unauthenticated)."""
+    tags = tags or {}
+    return (
+        tags.get("account")
+        or tags.get("account-tag")
+        or tags.get("draft/account")
+        or ""
+    ).strip().lower()
+
+
 def account_authenticated(tags: dict[str, Any] | None, nick: str) -> bool:
     """True when IRCv3 account tag matches the speaking nick (SASL / services).
 
     Ergo sets ``account`` on messages from logged-in users. Soft-claim display
     nicks without SASL have no account tag — not authoritative.
     """
-    tags = tags or {}
-    account = (
-        tags.get("account")
-        or tags.get("account-tag")
-        or tags.get("draft/account")
-        or ""
-    ).strip().lower()
+    account = account_from_tags(tags)
     if not account:
         # Dev/test escape: CLEVERTREE_STAFF_TRUST_NICK_ONLY=1 (never on pub1 prod).
         if (os.environ.get("CLEVERTREE_STAFF_TRUST_NICK_ONLY") or "").strip().lower() in {
@@ -171,7 +176,15 @@ def is_authoritative_admin(
     *,
     repo_root: Path | str | None = None,
 ) -> bool:
-    """Administrator nick AND authenticated account (unless trust-nick-only)."""
+    """Administrator identity with services login.
+
+    Prefers the IRCv3 ``account`` tag so a logged-in administrator remains
+    authoritative even when the wire nick was renamed (e.g. ``clevertree_88``
+    after a 433/REGAIN race). Falls back to nick + matching account tag.
+    """
+    account = account_from_tags(tags)
+    if account and is_administrator_nick(account, repo_root=repo_root):
+        return True
     if not is_administrator_nick(nick, repo_root=repo_root):
         return False
     return account_authenticated(tags, nick)

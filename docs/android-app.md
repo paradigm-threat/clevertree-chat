@@ -49,11 +49,11 @@ See [`mobile-and-notifications.md`](./mobile-and-notifications.md).
 While the app is open (visitor IRC + WS stay up — no background IRC / FCM):
 
 1. **Settings** → confirm chat server (`https://api.clevertree.chat`).
-2. **Identity** → reclaim/unlock nick **`clevertree`** with the host admin NickServ passphrase (`CLEVERTREE_ADMIN_NICKSERV_PASSWORD` on pub1). Soft-claim guests cannot take that reserved nick.
+2. **Identity** → reclaim/unlock nick **`clevertree`** with the NickServ / admin passphrase. Check **Save password on this device** to auto-unlock on next launch (stored in WebView `localStorage`). Soft-claim guests cannot take that reserved nick.
 3. **Search → People** (or add channel) → open Direct **`@relay-ops`** (SI panel hides in DM mode).
 4. In the DM thread: `!mail list` / `!mail latest`, then `!mail read <id>` for the body (capped ~1.5–2KB). Auth is Ergo **`account=clevertree`** after NickServ IDENTIFY on the visitor session.
 
-`relay-ops` must be online with `RELAY_OPS_MAIL_IRC=1` (same laptop/user unit that feeds Fleet). Channel `!mail` is ignored; guest nicks do not get bodies. OS push notifications are out of scope — see [`mobile-and-notifications.md`](./mobile-and-notifications.md).
+`relay-ops` on pub1 (`RELAY_OPS_MAIL_IRC=1`, colocated with chat-host) delivers mail DMs; Channel `!mail` is ignored; guest nicks do not get bodies. OS push notifications are out of scope — see [`mobile-and-notifications.md`](./mobile-and-notifications.md).
 
 ## Android TV remote
 
