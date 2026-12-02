@@ -1,6 +1,6 @@
 {
   "schema": "clevertree.channel-policy.v1",
-  "notes": "Per-repo channel topology. One IRC channel can host many topics via context tags. #web is the front door \u2014 same room as clevertree.chat and the Clevertree Chat app default. network_channels ship in every room dropdown; repos with listed:false (product sites) appear only where the embedding site passes its channel. | product_hosts/network_channels refreshed from relay-master catalog.",
+  "notes": "Channel topology (records still keyed by repo; lookup is by channel). One IRC channel can host many topics via context tags \u2014 one-channel Simple Max. #web is the front door / finder \u2014 same room as clevertree.chat and the Clevertree Chat app default. network_channels ship in every room dropdown; repos with listed:false (product sites) appear only where the embedding site passes its channel. Host channel_info is runtime SoT for repo/SI. | product_hosts/network_channels refreshed from relay-master catalog. Vision: docs/channels.md.",
   "repos": {
     "flashback": {
       "listed": false,
@@ -135,8 +135,23 @@
       ],
       "site_origin": "https://clevertree.chat",
       "si_markdown_path": "fronts/room/si/staff/panel.md",
+      "si_template": "ops",
       "seed_topic": "Staff",
-      "notes": "Public-read / moderated-speak ops desk: approvals, !mcp, status. Panel lives with chat fronts (same pattern as #web)."
+      "notes": "Public-read / moderated-speak ops desk: approvals, !mcp, live ct-health via MCP. Panel lives with chat fronts (same pattern as #web)."
+    },
+    "inbox": {
+      "listed": false,
+      "title": "Inbox",
+      "default_channel": "#inbox",
+      "channels": [
+        "#inbox"
+      ],
+      "site_origin": "https://clevertree.chat",
+      "si_markdown_path": "fronts/room/si/inbox/panel.md",
+      "si_template": "mail",
+      "si_requires_account": "clevertree",
+      "seed_topic": "Inbox",
+      "notes": "Unlisted admin mailbox SI (ct-mail → MCP mail_*). Join/read open; speak +m (admins + bridge only). Mail data gated by admin MCP Bearer from Identity unlock."
     },
     "songwalker": {
       "listed": false,
@@ -246,7 +261,8 @@
     "#ga-general",
     "#il-general",
     "#staff",
-    "#alerts"
+    "#alerts",
+    "#inbox"
   ],
   "mirrors": [
     "pub1.relaygateway.net",

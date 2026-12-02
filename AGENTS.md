@@ -5,9 +5,11 @@
 
 **Brand spelling:** **Clevertree** — never **CleverTree**. Keep the internal `t` lowercase in copy, titles, docs, and agent text.
 
+**Channel vision (Simple Max):** Organize the web as a simple hierarchy of IRC channels — max connectivity, topics filtered *inside* a channel (thousands OK), SI orients the flow; `#web` finds the rest. SoT: [`docs/channels.md`](docs/channels.md).
+
 **Debate board** = **IRC room** + **SI panel**. People talk in IRC; batch **SI** (Super Intelligence, i.e. AI) curates the SI workspace (topics, findings, keys/counters in comments SoT). **SI curates and organizes only** — it does not vote, pick winners, mint topic-index entries, or take sides. On practical/MyProblem channels the SI panel also lists **tracked problems** (open first, green check when solved) from `tracked_problems` on the view / demo catalog — status is batch/seed display only; clients must not flip solved. Cleverchat is an **independent product** — MyProblem and others may mount it; it does not depend on them.
 
-**Phase 1 curator:** MCP only (Cursor + Grok → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0` — no governor, `!question`, ASR, media VL, translate, or heuristic claim auto-drain. MCP exposes SoT / rules / queues / alerts / fleet — **not** inference vendors or model routing.
+**Phase 1 curator:** MCP only (Cursor + Grok → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0` — no governor SI, `!question`, ASR, media VL, or heuristic claim auto-drain. On-demand **translate** may run via `CLEVERTREE_TRANSLATE=1` (room button / MCP `flag_translations`) without LIVE_AI. MCP exposes SoT / rules / queues / alerts / fleet / translate flag+status — **not** in-tool model calls.
 
 ## One-sentence rule
 
@@ -41,7 +43,7 @@ Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).
 
 Deploy chat host: `bash infra/deploy-chat-host.sh` (SSH to Linode `pub1.relaygateway.net`; see `infra/linode/`).
 
-IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`pub1`); **`#web` is the neutral front door** (tied to no region); network channels `#web` / `#ga-general` / `#il-general` / `#staff`; product rooms (`#flashback`, `#pt`, `#songwalker`, `#snesology`) appear only on their own sites via the site channel attribute; context tags [`docs/context-tags.md`](docs/context-tags.md).  
+IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`pub1`); **`#web` is the neutral front door** (tied to no region); network channels `#web` / `#ga-general` / `#il-general` / `#staff`; product rooms (`#flashback`, `#pt`, `#songwalker`, `#snesology`) appear only on their own sites via the site channel attribute; one-channel vision [`docs/channels.md`](docs/channels.md); context tags [`docs/context-tags.md`](docs/context-tags.md).  
 **Planned:** external IRC peers (Georgia/Israel first, MyProblem-oriented helper bot, `!` / help-phrase triggers only) — [`docs/external-irc-peers.md`](docs/external-irc-peers.md).
 
 ## What works today
@@ -58,11 +60,11 @@ IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md) — Linode Ergo (`p
 
 ## Offline curation + MCP (Phase 1) — host backends paused
 
-**MCP is the only curator** (Cursor + **Grok** clients → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0`: no governor, `!question`, ASR, media VL, translate, or heuristic claim auto-drain. Playbook: [`docs/offline-curation.md`](docs/offline-curation.md). MCP: [`docs/curation-mcp.md`](docs/curation-mcp.md) · ACL [`docs/mcp-acl.md`](docs/mcp-acl.md) · alerts journal + `#alerts`: [`docs/alerts.md`](docs/alerts.md) · skill `.cursor/skills/clevertree-curation/`.
+**MCP is the only curator / governance surface** (Cursor + **Grok** → `https://api.clevertree.chat/mcp`). Host `CLEVERTREE_LIVE_AI=0`: no governor SI, `!question`, ASR, media VL, or heuristic claim auto-drain. Translate worker is separate (`CLEVERTREE_TRANSLATE`). Playbook: [`docs/offline-curation.md`](docs/offline-curation.md). MCP: [`docs/curation-mcp.md`](docs/curation-mcp.md) · ACL [`docs/mcp-acl.md`](docs/mcp-acl.md) · alerts [`docs/alerts.md`](docs/alerts.md) · skill `.cursor/skills/clevertree-curation/`.
 
-### Dormant / future peer (not MCP)
+### Metered workers (not governance)
 
-Host vendor inference (Groq / Bedrock / Akamai) and the scheduled governor are **off**. Protocol docs remain for a future *isolated* peer that **calls MCP as a client** — never as tools *on* MCP, and never as something an MCP auditor must configure: [`docs/ai-backends.md`](docs/ai-backends.md) · [`../../myproblem/docs/providers-ai.md`](../../myproblem/docs/providers-ai.md). Keys on the host do not imply live jobs.
+On-demand translate (Groq→Bedrock) uses host keys + SQLite cache when `CLEVERTREE_TRANSLATE=1`. Optional future peers may **call MCP as clients** to flag work — never run a host governor SI: [`docs/ai-backends.md`](docs/ai-backends.md).
 
 ## Near-future goals (priority)
 
@@ -106,7 +108,7 @@ PR CI is **GitHub Actions only** (`.github/workflows/ci.yml`): unit, durable E2E
 
 - Comments SoT: https://github.com/paradigm-threat/clevertree-chat-comments · https://gitlab.com/clevertree/clevertree-chat-comments
 - MyProblem mount notes: sibling `myproblem` → `docs/clevertree-chat.md`
-- Deeper docs: [`README.md`](README.md) · [`docs/chat-host.md`](docs/chat-host.md) · [`docs/infra.md`](docs/infra.md) · [`docs/intake-queue.md`](docs/intake-queue.md) · [`docs/url-pages-and-associations.md`](docs/url-pages-and-associations.md) · [`docs/nicks.md`](docs/nicks.md)
+- Deeper docs: [`README.md`](README.md) · [`docs/channels.md`](docs/channels.md) · [`docs/chat-host.md`](docs/chat-host.md) · [`docs/infra.md`](docs/infra.md) · [`docs/intake-queue.md`](docs/intake-queue.md) · [`docs/url-pages-and-associations.md`](docs/url-pages-and-associations.md) · [`docs/nicks.md`](docs/nicks.md)
 
 *Last updated: 2026-12-01*
 

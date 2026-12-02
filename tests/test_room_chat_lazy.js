@@ -153,7 +153,7 @@ async function main() {
       await ctx.close();
     }
 
-    // 6. Extension present: in-page chat still connects; rail stays Hide chat.
+    // 6. Extension present: in-page chat still connects; rail stays Chat (hide mode).
     {
       const { ctx } = await newCtx(() => {
         localStorage.setItem("clevertree.extension.id", "fakeextensionid");
@@ -169,7 +169,7 @@ async function main() {
       );
       assert.strictEqual(
         await page.locator('[data-role="ext-open"]').textContent(),
-        "Hide chat"
+        "Chat"
       );
       assert.strictEqual(await wsCount(page), 1, "extension present: in-page websocket still opens");
       assert.strictEqual(

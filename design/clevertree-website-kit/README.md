@@ -23,14 +23,16 @@ Living Commons: sage paper, forest ink, white IRC and tinted SI, quiet rules, th
 **Clevertree Chat — A public room. A clearer conversation.**
 A debate board built from an IRC room and an SI panel that organizes public discussion.
 
-**One room. Two panes.** Everyone joins #web. The IRC transcript holds the conversation. Super Intelligence (SI) curates it alongside the room.
+**One-channel Simple Max.** The simplest hierarchy with max reach: IRC channels organize the web; `#web` helps people find other channels; thousands of topics stay *inside* one channel via filters; SI orients what flows through that room. Do not mint a channel per page. Vision SoT: `docs/channels.md`.
+
+**One room. Two panes.** Everyone can start in `#web`. The IRC transcript holds the conversation. Super Intelligence (SI) curates it alongside the room.
 
 **Conversation first.** Join the room. Enter the shared public space. Talk in public. Messages become the record. Read alongside. SI organizes the discussion over time.
 
-**One shell. Other places to talk.** MyProblem.app collections can mount their own room. Paradigm Threat and QuizGate can use the same independent chat backbone.
+**One shell. Other places to talk.** MyProblem.app collections can mount their own channel. Paradigm Threat and QuizGate can use the same independent chat backbone. Product sites pass their own `channel` / `data-channel`.
 
 ## Implementation map
-`assets/theme.css` — semantic tokens and font stacks. `assets/site.css` — responsive layout and component classes. `assets/site.js` — theme persistence, SI visibility, integration notice. `index.html` — marketing sections. `chat/index.html` — full-page host. `extension/index.html` — extension marketing and unpacked instructions. `dev/index.html` — builder contract. `forest.html` — placeholder destination only.
+`assets/theme.css` — semantic tokens and font stacks. `assets/site.css` — responsive layout and component classes. `assets/site.js` — theme persistence, SI visibility, integration notice. `index.html` — marketing sections. `chat/index.html` — full-page host. `extension/index.html` — extension marketing and unpacked instructions. `setup/index.html` — passkeys / Remember this device guide. `dev/index.html` — builder contract. `forest.html` — placeholder destination only.
 
 Room structure: `.room > .room-top + .panes`; `.panes > .irc + .si`; IRC contains `.pane-head`, `.transcript`, `.composer`. Keep public status visible, bind connection state and transcript to real IRC transport, enable composer only when connected, and replace the SI waiting state only with genuine batch results. Bind Investigate to the existing product action. Preserve the same shell in host sites. Do not infer channel identity from paths. Use the supplied product channel mapping instead. Theme and panel toggles work locally; no service calls are made.
 

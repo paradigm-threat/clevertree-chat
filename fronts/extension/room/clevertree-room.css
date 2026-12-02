@@ -447,6 +447,11 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   box-sizing:border-box;
   border-bottom:1px solid var(--line);
 }
+/* Browse-only: collapse the tab/share subheader for panel space */
+.room .si-rail-head[hidden],
+.room .si-rail-actions[hidden]{
+  display:none!important;
+}
 /* Networker mode badge — top-right of SI rail when gather chrome is on */
 .room .networker-mode-label{
   margin:0 0 0 auto;
@@ -1176,6 +1181,54 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   background:var(--white);
   color:var(--ink);
   font:13px/1.35 var(--sans);
+}
+.room .menu-password-wrap{
+  position:relative;
+  display:block;
+  width:100%;
+  margin-top:4px;
+}
+.room .menu-password-wrap .menu-input{
+  margin-top:0;
+  padding-inline-end:2.4rem;
+}
+.room .menu-password-reveal{
+  position:absolute;
+  inset-inline-end:2px;
+  top:50%;
+  transform:translateY(-50%);
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:2rem;
+  height:2rem;
+  margin:0;
+  padding:0;
+  border:0;
+  border-radius:4px;
+  background:transparent;
+  color:var(--muted, var(--ct-muted, #52645c));
+  cursor:pointer;
+}
+.room .menu-password-reveal:hover,
+.room .menu-password-reveal:focus-visible{
+  color:var(--ink, var(--ct-ink, #14291d));
+  outline:2px solid color-mix(in srgb, var(--green, #285c46) 55%, transparent);
+  outline-offset:1px;
+}
+.room .menu-password-reveal-icon{
+  display:flex;
+  line-height:0;
+}
+.room[data-theme="dark"] .menu-password-reveal,
+.room[data-theme-pref="dark"] .menu-password-reveal{
+  color:var(--ct-muted, #b0c1b5);
+}
+.room[data-theme="dark"] .menu-password-reveal:hover,
+.room[data-theme="dark"] .menu-password-reveal:focus-visible,
+.room[data-theme-pref="dark"] .menu-password-reveal:hover,
+.room[data-theme-pref="dark"] .menu-password-reveal:focus-visible{
+  color:var(--ink, #e8f0e9);
 }
 .room .menu-check-row{
   display:flex;
@@ -2132,6 +2185,53 @@ body.ct-room-page .room.ct-room-maximized.ct-room-maximized{
 .room[data-theme="dark"] .lang-pill{
   background:var(--white);
   border-color:color-mix(in srgb,var(--green) 40%,var(--line));
+}
+.room .msg-line-trans-actions{
+  display:flex;
+  gap:0.35rem;
+  margin-top:0.25rem;
+  align-items:center;
+}
+.room .msg-trans-request{
+  font:inherit;
+  font-size:0.78rem;
+  font-weight:600;
+  padding:0.2rem 0.65rem;
+  border-radius:0.35rem;
+  /* Same dark-on-light action pair as Send — never inherit light ink on mint. */
+  color:var(--ct-action-ink, var(--ink, #14291d));
+  background:var(--ct-action, var(--green2, #e8f0e9));
+  border:1px solid color-mix(in srgb, var(--ct-action-ink, var(--ink, #14291d)) 28%, transparent);
+  cursor:pointer;
+}
+.room[data-theme="dark"] .msg-trans-request,
+.room[data-theme-pref="dark"] .msg-trans-request{
+  color:var(--ct-action-ink, #14291d);
+  background:var(--ct-action, #a8d4b4);
+  border-color:color-mix(in srgb, var(--ct-action, #a8d4b4) 55%, var(--line));
+}
+.room .msg-trans-request.is-pending,
+.room .msg-trans-request:disabled{
+  opacity:0.75;
+  cursor:wait;
+}
+.room .msg-trans-request.is-error{
+  border-color:color-mix(in srgb, #c44 55%, transparent);
+}
+.room .msg-trans-toggle{
+  font:inherit;
+  font-size:0.75rem;
+  padding:0;
+  border:0;
+  background:transparent;
+  color:var(--muted, var(--ct-muted, #52645c));
+  text-decoration:underline;
+  text-underline-offset:2px;
+  cursor:pointer;
+}
+.room[data-theme="dark"] .msg-trans-toggle,
+.room[data-theme-pref="dark"] .msg-trans-toggle{
+  color:var(--ct-muted, #b0c1b5);
 }
 .room .msg-line.is-translated{
   display:flex;

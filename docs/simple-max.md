@@ -1,5 +1,9 @@
 # Simple Max — Unifying Social Data Without New UIs
 
+**Simple Max** = the simplest possible method that still delivers maximal features and experience.
+
+This doc covers **Networker / gather** Simple Max (ride existing social UIs). The same principle applied to Clevertree **rooms** is the **one-channel vision**: a simple hierarchy of IRC channels, thousands of topics filtered inside one channel, SI orients the flow — see [`channels.md`](channels.md).
+
 ## The problem Relay was always solving
 
 Relay's core problem was unification with safety: one corpus of group and thread data, kept anonymous, with no path for anyone to start spying on houses through it. Two hard constraints shaped everything:

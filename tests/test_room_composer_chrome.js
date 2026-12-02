@@ -134,14 +134,15 @@ assert.ok(
   "Chat rail toggle is the user control; the page does not detect the extension"
 );
 assert.ok(
-  /data-role="ext-open" data-mode="hide"/.test(roomJs) &&
-    !/data-role="ext-open"[^"'>\n]*\bhidden\b/.test(roomJs) &&
+  /function animateColumnToggle\(/.test(roomJs) &&
+    /setAttribute\("data-mode", shown \? "hide" : "show"\)/.test(roomJs) &&
     /chat-animating/.test(roomJs) &&
     /si-animating/.test(roomJs) &&
-    /animateColumnToggle/.test(roomJs) &&
     /data-chat/.test(roomJs) &&
     /data-si/.test(roomJs) &&
-    /extOpenBtn\.onclick = function \(ev\)[\s\S]{0,160}stopPropagation/.test(roomJs) &&
+    /extOpenBtn\.onclick = function \(ev\)[\s\S]{0,160}stopPropagation/.test(
+      roomJs
+    ) &&
     /transitionend/.test(roomJs),
   "Chat and SI panel share the sliding column tween"
 );

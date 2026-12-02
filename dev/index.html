@@ -39,6 +39,7 @@
       <nav class="nav-primary" aria-label="Primary">
         <a href="/">Room</a>
         <a href="/extension">Extension</a>
+        <a href="/setup">Setup</a>
         <a href="/dev" aria-current="page">Dev</a>
         <a href="/forest">Forest</a>
       </nav>
@@ -52,6 +53,7 @@
       <p class="lead">Clevertree Chat is independent infrastructure: a shared IRC transcript and an optional SI panel in one reusable shell.</p>
 
       <h2>Host contract</h2>
+      <p><strong>Channel is primary.</strong> On our server anyone can join any channel; the host’s <code>action=channel_info</code> returns the repo, SI panel paths, and tip-repo for that channel (bundled policy is offline fallback). Vision: <a href="https://github.com/paradigm-threat/clevertree-chat/blob/main/docs/channels.md">docs/channels.md</a>.</p>
       <p><code>#web</code> is the neutral front door — tied to no region. Say hi and what you want to find, do, or need help with; a person or the SI routes you to a regional channel (<code>#ga-general</code>, <code>#il-general</code>) or notes a new-channel request. Ordinary browser sites use <code>#web</code> with domain context. Product sites (Flashback, PT, SongWalker, SNESology, MyProblem) must pass their own <code>channel</code> / <code>data-channel</code>; those rooms never appear in the shipped network list.</p>
 
       <h2>Integration boundaries</h2>
@@ -97,6 +99,7 @@
         <p class="foot-title">Use</p>
         <a href="/#room">Public room</a>
         <a href="/extension">Extension</a>
+        <a href="/setup">Setup</a>
         <a href="https://chromewebstore.google.com/detail/clevertree-chat/pbhcpphmeikecencojgnblfkmejfmgol" rel="noopener">Chrome Web Store</a>
       </nav>
       <nav class="foot-col" aria-label="Build">

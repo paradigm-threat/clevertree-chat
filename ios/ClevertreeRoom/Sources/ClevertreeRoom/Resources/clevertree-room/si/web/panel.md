@@ -1,10 +1,10 @@
 # Clevertree Chat
 
-This is the front door. It is not tied to any region or product.
+This is the front door — the universal finder for other channels on this server. It is not tied to any region or product.
 
 ## Start here
 
-Say hi in the chat and tell the room what you want to **find**, **do**, or **need help with**. A person or the SI will route you to the best channel. The SI organizes and suggests — it does not vote, pick winners, or invent channels.
+Say hi in the chat and tell the room what you want to **find**, **do**, or **need help with**. A person or the SI will route you to the best channel on the network. The SI organizes and suggests — it does not vote, pick winners, or invent channels.
 
 ## Regions on the network
 

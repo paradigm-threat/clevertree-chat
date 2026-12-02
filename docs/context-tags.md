@@ -1,6 +1,6 @@
 # Context tags (IRC rooms)
 
-One IRC channel can host many topics. **Do not** open a new channel per page.
+**One-channel vision:** filter, don’t splinter — one IRC channel can hold thousands of topics; the UI focuses on the active slice while the server carries the rest ([`channels.md`](channels.md)). **Do not** open a new channel per page.
 
 **Debate board** = IRC room + SI panel. Tags attribute a message; they do not create channels.
 

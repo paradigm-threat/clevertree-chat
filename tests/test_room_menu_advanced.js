@@ -38,8 +38,23 @@ const advStart = roomJs.indexOf('data-role="advanced-panel"');
 for (const role of ["passkey-register", "coalesce-mode", "orient-left", "nick-passphrase-set"]) {
   assert.ok(roomJs.indexOf('data-role="' + role + '"') > advStart, role + " lives inside Advanced");
 }
-for (const role of ["layout-switch", "theme-toggle", "identity-nick", "menu-nick-input"]) {
-  assert.ok(roomJs.indexOf('data-role="' + role + '"') < advStart, role + " stays in Simple");
+/* Nick fields live in the Simple menu (before Advanced). Layout/theme live
+ * in room-chrome (after the menu markup in the HTML string) — still not
+ * inside Advanced. */
+for (const role of ["identity-nick", "menu-nick-input"]) {
+  assert.ok(
+    roomJs.indexOf('data-role="' + role + '"') < advStart,
+    role + " stays in Simple"
+  );
+}
+for (const role of ["layout-switch", "theme-toggle"]) {
+  const idx = roomJs.indexOf('data-role="' + role + '"');
+  assert.ok(idx >= 0, role + " present");
+  assert.ok(
+    idx < advStart ||
+      roomJs.indexOf('data-role="room-chrome"') < idx,
+    role + " is outside Advanced (Simple menu or room chrome)"
+  );
 }
 
 async function main() {

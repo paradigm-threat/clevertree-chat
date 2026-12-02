@@ -45,6 +45,21 @@ assert.ok(/siTabsEl\.appendChild\(siCloseTabsBtn\)/.test(roomJs), "Close-all sta
 assert.ok(!/textContent = "Copied"/.test(roomJs), "Share control has no Copied label");
 assert.ok(!/>\s*Close tabs\s*</.test(roomJs), "Close-all has no text label");
 assert.ok(/data-role="si-share"/.test(roomJs), "Share control in room");
+assert.ok(/function siHasDetailTabs\(/.test(roomJs), "detail-tab helper");
+assert.ok(/function syncSiTabChrome\(/.test(roomJs), "unified SI tab chrome sync");
+assert.ok(
+  /var showStrip = !!\(si\.on && siHasDetailTabs\(\)\)/.test(roomJs),
+  "Browse + Share strip only when a detail tab exists"
+);
+assert.ok(
+  /siTabsEl\.hidden = !showStrip/.test(roomJs) &&
+    /siShareBtn\.hidden = !showStrip/.test(roomJs),
+  "hides Browse strip and Share when Browse-only"
+);
+assert.ok(
+  /siHead\.hidden = !\(showStrip \|\| !!opts\.showNetworker\)/.test(roomJs),
+  "hides si-rail-head when Browse-only (keeps Networker label)"
+);
 assert.ok(/ICON_SHARE/.test(roomJs), "Share control is an icon");
 assert.ok(
   /si\.share/.test(roomJs) || /aria-label="Share link"/.test(roomJs),
@@ -94,6 +109,11 @@ assert.ok(
   "siEnable holds restoring before Browse activate so persist does not wipe storage"
 );
 assert.ok(/\.si-share/.test(roomCss), "Share button CSS");
+assert.ok(
+  /\.si-rail-head\[hidden\]/.test(roomCss) &&
+    /\.si-rail-actions\[hidden\]/.test(roomCss),
+  "CSS collapses empty SI tab/share subheader"
+);
 assert.ok(
   /\.si-tabs \.si-close-tabs\{[\s\S]{0,120}position:static/.test(roomCss),
   "Close-all is in normal flow inside the tab strip"

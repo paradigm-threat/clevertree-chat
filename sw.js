@@ -1,5 +1,5 @@
 /* Clevertree Chat PWA service worker */
-const SHELL_CACHE = "clevertree-shell-v8";
+const SHELL_CACHE = "clevertree-shell-v11";
 const SHELL_URLS = [
   "/",
   "/offline.html",
@@ -9,7 +9,7 @@ const SHELL_URLS = [
   "/fronts/snippet/clevertree-board.css",
   "/fronts/snippet/clevertree-board.js",
   "/fronts/snippet/clevertree-outbox.js",
-  "/fronts/room/clevertree-room.js?v=20261202c",
+  "/fronts/room/clevertree-room.js?v=20261202f",
   "/fronts/room/clevertree-room.css",
   "/fronts/room/i18n.js",
   "/assets/theme.css",
