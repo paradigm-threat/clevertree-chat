@@ -416,6 +416,31 @@ def reclaim_with_passphrase(nick: str, visitor: str, passphrase: str) -> dict[st
     )
 
 
+def unlock_bound_claim(nick: str, visitor: str) -> dict[str, Any]:
+    """Re-activate a locked claim already bound to this visitor (passkey/session).
+
+    Does not accept a passphrase — caller must prove device identity via
+    ``clevertree_session`` (WebAuthn) before invoking.
+    """
+    allow = is_administrator_display_nick(nick)
+    clean = sanitize_nick(nick, allow_reserved_admin=allow)
+    prior = load_claim(clean)
+    if prior is None:
+        raise ValueError("nick_not_claimed")
+    if str(prior.get("visitor") or "") != str(visitor or ""):
+        raise PermissionError("nick_bound_elsewhere")
+    if not prior.get("locked"):
+        raise PermissionError("nick_not_locked")
+    clear_visitor_claims(visitor, keep_nick_lc=clean.lower())
+    return write_claim(
+        clean,
+        visitor=visitor,
+        locked=True,
+        passphrase_hash=str(prior.get("passphrase_hash") or ""),
+        allow_reserved_admin=allow,
+    )
+
+
 _MIN_PASSPHRASE_LEN = 8
 
 

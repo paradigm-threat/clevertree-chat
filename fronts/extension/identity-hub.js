@@ -1,7 +1,9 @@
 /**
- * Clevertree identity hub helpers (nick + optional saved passphrase).
+ * Clevertree identity hub helpers (nick + remember-device flag).
  * Used by the extension service worker and Node unit tests.
  * Storage key lives in chrome.storage.local (not sync).
+ *
+ * Never stores passphrases — remember-device means passkey/session on the host.
  */
 (function (root) {
   "use strict";
@@ -23,19 +25,20 @@
     if (!raw || typeof raw !== "object") return null;
     var nick = sanitizeNick(raw.nick || "");
     if (!nick) return null;
-    var passphrase = String(raw.passphrase || "");
-    var savePass = !!raw.savePass && !!passphrase;
+    /* Legacy hub rows may still have passphrase — strip and ignore. */
     return {
       nick: nick,
-      passphrase: savePass ? passphrase : "",
-      savePass: savePass,
+      passphrase: "",
+      savePass: !!raw.savePass,
       updatedAt: Number(raw.updatedAt) || 0,
     };
   }
 
   /**
    * Merge an incoming put into the previous hub record.
-   * clearPass: true drops the saved passphrase while keeping nick.
+   * Passphrase fields are ignored — never stored.
+   * savePass means "remember this device" (passkey/session), not store a password.
+   * clearPass alone turns remember off when savePass is omitted.
    */
   function put(prev, incoming) {
     if (!incoming || typeof incoming !== "object") return normalize(prev);
@@ -47,19 +50,16 @@
       savePass: false,
       updatedAt: Date.now(),
     };
-    if (incoming.clearPass) {
+    if (Object.prototype.hasOwnProperty.call(incoming, "savePass")) {
+      next.savePass = !!incoming.savePass;
       return next;
     }
-    var hasNewPass =
-      incoming.passphrase != null && String(incoming.passphrase).length > 0;
-    if (hasNewPass) {
-      next.passphrase = String(incoming.passphrase);
-      next.savePass = true;
+    if (incoming.clearPass) {
+      next.savePass = false;
       return next;
     }
     var prevN = normalize(prev);
     if (prevN && prevN.nick.toLowerCase() === nick.toLowerCase()) {
-      next.passphrase = prevN.passphrase;
       next.savePass = prevN.savePass;
     }
     return next;
@@ -67,18 +67,13 @@
 
   /**
    * Blank-only seed: if localNick is set, return null (leave alone).
-   * Otherwise return hub nick (+ passphrase when local has none).
+   * Never seeds a passphrase — only nick + remember-device flag.
    */
   function seedLocal(localNick, localPassphrase, hub) {
     if (sanitizeNick(localNick || "")) return null;
     var h = normalize(hub);
     if (!h) return null;
-    var out = { nick: h.nick, savePass: false, passphrase: "" };
-    if (h.savePass && h.passphrase && !String(localPassphrase || "")) {
-      out.passphrase = h.passphrase;
-      out.savePass = true;
-    }
-    return out;
+    return { nick: h.nick, savePass: !!h.savePass, passphrase: "" };
   }
 
   var api = {

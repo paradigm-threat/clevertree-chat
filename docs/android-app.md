@@ -49,7 +49,7 @@ See [`mobile-and-notifications.md`](./mobile-and-notifications.md).
 While the app is open (visitor IRC + WS stay up — no background IRC / FCM):
 
 1. **Settings** → confirm chat server (`https://api.clevertree.chat`).
-2. **Identity** → reclaim/unlock nick **`clevertree`** with the NickServ / admin passphrase. Check **Save password on this device** to auto-unlock on next launch (stored in WebView `localStorage`). Soft-claim guests cannot take that reserved nick.
+2. **Identity** → reclaim/unlock nick **`clevertree`** with the NickServ / admin passphrase. **Remember this device** uses a WebAuthn passkey + host session (never stores the passphrase). Many Android WebViews lack passkeys — expect to enter the passphrase each session until a native Credential Manager bridge ships. Soft-claim guests cannot take that reserved nick.
 3. **Search → People** (or add channel) → open Direct **`@relay-ops`** (SI panel hides in DM mode).
 4. In the DM thread: `!mail list` / `!mail latest`, then `!mail read <id>` for the body (capped ~1.5–2KB). Auth is Ergo **`account=clevertree`** after NickServ IDENTIFY on the visitor session.
 

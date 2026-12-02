@@ -11,6 +11,7 @@ If someone sends without a real name (empty / `anon` / `you`), the room **mints*
 - Same device keeps the nick in localStorage.
 - Another browser: type the same unlocked nick to keep posting under it (host claim rules); a new visitor session gets its own Ergo connection under that nick when possible (suffix on collision).
 - **Lock with passphrase** / passkey (Identity menu) when they want the nick reserved — locked claims also best-effort **NickServ REGISTER** on Ergo; credentials stay on the host claim record, never in public channels.
+- **Remember this device** (unlock / Identity checkbox): binds a **WebAuthn passkey** + `clevertree_session` so the next cold load can unlock via `nick_unlock_session` — **never** stores the passphrase in `localStorage` or the extension hub. Legacy `clevertree.nick.savedPass.v1` plaintext rows are wiped on load; unlock once and opt into Remember this device again. Without WebAuthn (some WebViews), the passphrase is prompted each session.
 - Unlocked guests may stay unregistered on NickServ but still hold a live NICK while the session is up.
 
 No mint on cold load — only when about to post / name claim.

@@ -1016,6 +1016,43 @@ def dispatch(
         except ValueError as exc:
             return 400, {"error": str(exc), "ok": False}
 
+    if action == "nick_unlock_session":
+        # Device remember: WebAuthn session cookie proves the visitor; no passphrase.
+        from clevertree_chat import nick_claims
+
+        nick = str(payload.get("name") or payload.get("nick") or "").strip()
+        if service.auth is None:
+            return 503, {"error": "auth_unavailable", "ok": False}
+        if session is None or not service.auth.session_matches(session):
+            return 401, {"error": "session_required", "ok": False}
+        try:
+            with _lock:
+                claim = nick_claims.unlock_bound_claim(nick, visitor)
+                service.debate.set_name(visitor, claim["nick"], session=session)
+            _persist()
+            irc_info: dict = {}
+            try:
+                from clevertree_chat import visitor_irc
+
+                irc_info = visitor_irc.ensure_for_claim(
+                    visitor, claim["nick"], locked=True
+                )
+            except Exception:
+                irc_info = {}
+            return 200, {
+                "ok": True,
+                "claim": claim,
+                "nick": claim["nick"],
+                "irc": irc_info,
+                "via": "session",
+            }
+        except nick_claims.NickTakenError:
+            return 409, {"error": "nick_taken", "ok": False}
+        except PermissionError as exc:
+            return 403, {"error": str(exc), "ok": False}
+        except ValueError as exc:
+            return 400, {"error": str(exc), "ok": False}
+
     if action == "nick_change_passphrase":
         from clevertree_chat import nick_claims
 
