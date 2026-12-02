@@ -1056,12 +1056,42 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .composer .tools{flex:none;margin-top:8px}
 .room .composer .pending-media{flex:none}
 .room .composer .composebox .compose-privacy{
+  display:flex;
+  align-items:flex-start;
+  gap:8px;
   margin:0 0 6px;
   padding:6px 8px;
   font:12px/1.4 var(--sans);
   color:var(--amber);
   background:var(--amberbg);
   border-radius:6px;
+}
+.room .composer .composebox .compose-privacy[hidden]{display:none!important}
+.room .composer .composebox .compose-privacy-text{flex:1;min-width:0}
+.room .composer .composebox .compose-privacy-dismiss{
+  flex:none;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  margin:0;
+  padding:2px;
+  border:0;
+  border-radius:4px;
+  background:transparent;
+  color:inherit;
+  cursor:pointer;
+  opacity:.75;
+}
+.room .composer .composebox .compose-privacy-dismiss:hover,
+.room .composer .composebox .compose-privacy-dismiss:focus-visible{
+  opacity:1;
+  outline:2px solid color-mix(in srgb, var(--amber) 55%, transparent);
+  outline-offset:1px;
+}
+.room .composer .composebox .compose-privacy-dismiss .icon{
+  width:14px;
+  height:14px;
+  display:block;
 }
 .room .composer .composebox .compose-guest-hint{
   margin:0 0 6px;
@@ -1092,6 +1122,11 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   padding:8px 2px 6px;
   margin:0 0 4px;
   outline:none;
+}
+.room .composer .composebox .nick-input:focus,
+.room .composer .composebox .nick-input:focus-visible{
+  border-bottom-color:var(--green);
+  box-shadow:inset 0 -1px 0 var(--green);
 }
 .room .composer .composebox .nick-input::placeholder{color:var(--muted);opacity:.9}
 .room .composer.composer-collapsed .composebox .nick-input{
@@ -1141,6 +1176,19 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   background:var(--white);
   color:var(--ink);
   font:13px/1.35 var(--sans);
+}
+.room .menu-check-row{
+  display:flex;
+  align-items:flex-start;
+  gap:8px;
+  margin:8px 0 4px;
+  font:13px/1.35 var(--sans);
+  color:var(--ink);
+  cursor:pointer;
+}
+.room .menu-check-row input[type="checkbox"]{
+  margin:2px 0 0;
+  flex:0 0 auto;
 }
 .room .menu-hint-error{color:var(--amber,#79501d)}
 .room .composer .composebox textarea{
@@ -1519,6 +1567,39 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   background:var(--ct-tag-bg,#e2ede3);
   color:var(--green);
 }
+/* Bare URL / context-tag chips: icon + domain (path hidden in label). */
+.room .ct-tag,
+.room a.ct-tag{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  max-width:100%;
+  margin:0 2px;
+  padding:2px 8px 2px 6px;
+  border-radius:999px;
+  background:var(--ct-tag-bg,#e2ede3);
+  color:var(--green);
+  font-size:12px;
+  font-weight:600;
+  line-height:1.35;
+  text-decoration:none;
+  vertical-align:baseline;
+  word-break:break-all;
+}
+.room a.ct-tag:hover{filter:brightness(0.96);text-decoration:underline}
+.room .ct-tag[data-kind="url"]::before,
+.room .ct-tag[data-kind="d"]::before{
+  content:"";
+  flex:0 0 auto;
+  width:12px;
+  height:12px;
+  border-radius:50%;
+  border:1.5px solid currentColor;
+  box-shadow:inset 0 0 0 1px currentColor;
+  opacity:.85;
+  background:
+    linear-gradient(currentColor,currentColor) center/10px 1.5px no-repeat;
+}
 .room[data-theme="dark"] .av.bot,
 .room[data-theme-pref="dark"] .av.bot{
   color:var(--ct-action-ink,#14291d);
@@ -1526,6 +1607,13 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 }
 .room[data-theme="dark"] .tag,
 .room[data-theme-pref="dark"] .tag{
+  background:var(--ct-tag-bg,#324c3b);
+  color:var(--ct-ink,#e6eee6);
+}
+.room[data-theme="dark"] .ct-tag,
+.room[data-theme="dark"] a.ct-tag,
+.room[data-theme-pref="dark"] .ct-tag,
+.room[data-theme-pref="dark"] a.ct-tag{
   background:var(--ct-tag-bg,#324c3b);
   color:var(--ct-ink,#e6eee6);
 }
@@ -1834,6 +1922,15 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .si-context-detail{margin-top:10px}
 .room .si-context-detail[hidden]{display:none}
 .room .si-context-pre{margin:8px 0 0;padding:10px;max-height:280px;overflow:auto;font-size:11px;line-height:1.35;white-space:pre-wrap;word-break:break-word;border:1px solid var(--line);border-radius:6px;background:color-mix(in srgb, var(--bg, #111) 92%, #888 8%)}
+.room .menu-notify-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0 6px}
+.room .menu-label-inline{font-size:12px;font-weight:600;color:var(--ink);margin-right:4px}
+.room .menu-action-compact{padding:6px 10px;font-size:12px}
+.room .menu-notify-list{display:flex;flex-direction:column;gap:6px;max-height:min(40vh,280px);overflow:auto;margin:0 0 4px;padding:2px 0}
+.room .menu-notify-row{display:flex;align-items:flex-start;gap:12px;padding:10px 8px;border:1px solid var(--line,rgba(0,0,0,.12));border-radius:8px;cursor:pointer;background:var(--panel,transparent)}
+.room .menu-notify-check{width:22px;height:22px;margin-top:1px;flex:0 0 auto}
+.room .menu-notify-label{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:13px;line-height:1.3}
+.room .menu-notify-label code{font-size:13px}
+.room .menu-notify-title{font-size:12px;color:var(--muted,#52645c)}
 .room .menu-switch-row{display:flex;align-items:center;gap:10px;margin:4px 0 0}
 .room .menu-switch{
   position:relative;flex:none;width:44px;height:26px;min-height:26px;padding:0;
@@ -1853,9 +1950,26 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 }
 
 /*
+ * Host embeds (Flashback, myproblem, Affirmation, …): inline room stays in
+ * document flow under host chrome. Do not raise z-index until maximized or
+ * edge-docked — hosts must not need site-specific stack overrides for the
+ * room itself. Host layout (padding-top for fixed headers, mount height,
+ * borders) stays site-specific; stacking for the room is owned here.
+ * See also docs/portable-site-chrome.md (host integration).
+ */
+.room.ct-room-host:not(.ct-room-maximized):not(.ct-room-docked),
+.ct-room.ct-room-host:not(.ct-room-maximized):not(.ct-room-docked){
+  position:relative;
+  z-index:auto;
+}
+
+/*
  * In-page maximize (.ct-room-maximized). Never uses the browser Fullscreen
  * API — that hid OS chrome and broke edge docking. The room fills the
  * viewport; the document never scrolls. Only .history and SI panes scroll.
+ * High z-index + fixed inset cover host headers; contain:none beats host
+ * contain:paint/layout. JS also portals the node to document.body so a
+ * host stacking context (isolation / low parent z-index) cannot trap it.
  */
 html.ct-room-max-lock,
 body.ct-room-max-lock{
@@ -1875,6 +1989,7 @@ body.ct-room-page .room.ct-room-maximized.ct-room-maximized{
   z-index:2147483000!important;
   overflow:hidden!important;
   transform:none;
+  contain:none!important;
 }
 /* Height defers to the inline soft-keyboard pin (.kb-open) when it is active. */
 .room.ct-room-maximized.ct-room-maximized:not(.kb-open){
@@ -1897,6 +2012,7 @@ body.ct-room-page .room.ct-room-maximized.ct-room-maximized{
   max-width:none!important;
   max-height:none!important;
   overflow:hidden!important;
+  contain:none!important;
   box-shadow:0 12px 40px #00000040;
 }
 .room.ct-room-docked[data-dock="left"]{

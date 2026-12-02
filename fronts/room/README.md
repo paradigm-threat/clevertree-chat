@@ -50,6 +50,15 @@ The rail button toggles **Hide chat** / **Show chat**. That is the user's choice
 
 `data-role="chrome-fullscreen"` in the shared header dock tools (legacy alias `si-fullscreen`). Toggles in-page maximize only: launcher `dock=fullscreen` or embed `.ct-room-maximized` (fixed, `inset:0`, `100dvw`/`100dvh`, body scroll lock). Does **not** call the browser Fullscreen API — that hid OS chrome and broke edge docking. While maximized only `.history` and the SI panes scroll; Esc exits. Edge docks clear maximize and leave the page scrollable. Nothing is persisted.
 
+### Host integration (stacking)
+
+Room CSS owns stacking so hosts do **not** need site-specific `z-index` band rules:
+
+- **Inline embed** (`.ct-room-host` without maximize/dock): `position:relative; z-index:auto` — stays under host headers.
+- **Maximized / edge-docked**: `position:fixed; inset:0` (maximize) + high `z-index`, `contain:none`. The room also portals to `document.body` so a host stacking context (`isolation`, low parent `z-index`, `contain:paint`) cannot trap it under site chrome.
+
+Hosts may keep layout only (fixed-header `padding-top`, mount height/borders, article margins). Do not re-declare room `z-index:401` / `z-index:auto` overrides — they fight this stylesheet.
+
 ## `<ct-affirm>` confirmations (ct-builtins.js)
 
 Covers (and does not mount) its children until the viewer confirms. Allowlisted in SI markdown; its children stay sanitized markdown / other `ct-*` tags.

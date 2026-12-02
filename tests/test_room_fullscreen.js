@@ -25,6 +25,16 @@ assert.ok(
 );
 assert.ok(/ct-room-maximized/.test(roomCss), "CSS maximize class defined");
 assert.ok(!/\.room:fullscreen/.test(roomCss), "no :fullscreen CSS for room chrome");
+assert.ok(
+  /ct-room-host:not\(\.ct-room-maximized\):not\(\.ct-room-docked\)/.test(roomCss) &&
+    /z-index:\s*auto/.test(roomCss),
+  "inline embed host uses z-index:auto (no host compensation)"
+);
+assert.ok(
+  /\.room\.ct-room-maximized[\s\S]*contain:\s*none!important/.test(roomCss),
+  "maximize clears host contain"
+);
+assert.ok(/syncEmbedPortal/.test(roomJs), "maximize portals out of host stacking contexts");
 
 function hostPage() {
   const msgs = [];
@@ -36,7 +46,10 @@ function hostPage() {
     '<link rel="stylesheet" href="file://' + roomDir + '/clevertree-room.css">' +
     "</head><body><h1>Article</h1>" +
     '<div style="height:1400px;background:#eee">tall article filler</div>' +
+    '<header id="site-header" style="position:fixed;top:0;left:0;right:0;height:48px;z-index:200;background:#333;color:#fff">Host header</header>' +
+    '<div style="position:relative;z-index:2;isolation:isolate;contain:layout paint">' +
     '<div id="host" style="height:520px;margin:0 auto;max-width:900px"></div>' +
+    "</div>" +
     '<div style="height:900px">more article</div>' +
     ['context-tags', 'channel-route', 'guest-nicks', 'clevertree-room']
       .map((n) => '<script src="file://' + roomDir + "/" + n + '.js"></script>')
@@ -110,6 +123,21 @@ async function main() {
           !(await page.evaluate(() => !!document.fullscreenElement)),
           "must not enter browser fullscreen" + tag
         );
+        const stack = await page.evaluate(() => {
+          const room = document.querySelector("#host");
+          const header = document.getElementById("site-header");
+          const cs = getComputedStyle(room);
+          return {
+            parentIsBody: room.parentNode === document.body,
+            z: cs.zIndex,
+            pos: cs.position,
+            roomTop: room.getBoundingClientRect().top,
+            headerZ: header ? getComputedStyle(header).zIndex : null,
+          };
+        });
+        assert.strictEqual(stack.parentIsBody, true, "portaled to body out of host stack" + tag);
+        assert.ok(Number(stack.z) > Number(stack.headerZ || 0), "room z above host header" + tag + JSON.stringify(stack));
+        assert.strictEqual(stack.pos, "fixed", "maximized is fixed" + tag);
         const rect = await page.evaluate(() => {
           const r = document.querySelector("#host").getBoundingClientRect();
           return { x: r.x, y: r.y, w: r.width, h: r.height, iw: innerWidth, ih: innerHeight };

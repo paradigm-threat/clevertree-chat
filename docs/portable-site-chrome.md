@@ -20,6 +20,10 @@ Load from `https://clevertree.chat/fronts/room/…`.
 - **Non-dockable shells:** `mode=sidepanel` / `shell=android` / `nodock` → stack, hide dock/maximize/close.
 - **Border resize** on the free inner edge of side/top/bottom docks (persisted per edge).
 
+### Host stacking (no site compensation)
+
+Inline embeds use `z-index:auto`. Maximized / edge-docked raise fixed + high z-index and portal to `document.body` so host headers stay covered without Flashback/myproblem-specific stack CSS. Hosts keep layout (header offset, mount size); leave room `z-index` alone. Detail: [`fronts/room/README.md`](../fronts/room/README.md#host-integration-stacking).
+
 ## Bottom overlay (one version)
 
 Canonical: [`fronts/site-chrome/`](../fronts/site-chrome/)
