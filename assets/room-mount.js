@@ -9,6 +9,7 @@
   var root = document.getElementById("room-root");
   if (!root || !window.CleverTreeRoom) return;
   var q = new URLSearchParams(location.search);
+  var channelFromUrl = !!(q.get("c") || q.get("channel"));
   var channelRaw = q.get("c") || q.get("channel") || root.getAttribute("data-channel") || "web";
   var channel = String(channelRaw).trim();
   if (channel.charAt(0) !== "#") channel = "#" + channel;
@@ -37,6 +38,8 @@
       /* Framed inside site chrome: "page" mode would restyle <body> and <html dir>. */
       mode: "embed",
       channel: channel,
+      /* ?c= / ?channel= must not be overridden by last-joined memory. */
+      restoreChannel: !channelFromUrl,
       title: title,
       context: {},
       showNetworker: false,

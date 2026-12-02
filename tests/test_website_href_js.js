@@ -90,7 +90,7 @@ assert(manifest.display === "standalone", "PWA display standalone");
 const sw = fs.readFileSync(path.join(__dirname, "../sw.js"), "utf8");
 assert(sw.includes('"/"'), "SW precaches home room");
 assert(sw.includes("site.webmanifest"), "SW precaches manifest");
-assert(sw.includes("clevertree-shell-v6"), "SW cache bumped for framed-room site chrome");
+assert(sw.includes("clevertree-shell-v7"), "SW cache bumped for framed-room site chrome");
 assert(sw.includes('url.pathname.startsWith("/assets/")'), "SW network-first for site chrome assets");
 assert(
   sw.includes('"/fronts/room/clevertree-room.js') ||
@@ -110,6 +110,19 @@ assert(homePage.includes('class="room-frame"'), "home frames the live room");
 const mountJs = fs.readFileSync(path.join(__dirname, "../assets/room-mount.js"), "utf8");
 assert(mountJs.includes('q.get("c")'), "room mount preserves ?c=");
 assert(mountJs.includes('q.get("si")'), "room mount preserves ?si=");
+assert(
+  mountJs.includes("restoreChannel: !channelFromUrl"),
+  "room mount disables last-channel restore when ?c= is present"
+);
+const roomJs = fs.readFileSync(
+  path.join(__dirname, "../fronts/room/clevertree-room.js"),
+  "utf8"
+);
+assert(
+  /channelFromUrl[\s\S]{0,200}!channelFromUrl/.test(roomJs) ||
+    /!channelFromUrl[\s\S]{0,80}lastMap/.test(roomJs),
+  "room mount skips lastChannel when URL has c= or channel="
+);
 const extPage = fs.readFileSync(path.join(__dirname, "../extension/index.html"), "utf8");
 assert(extPage.includes("room-root") && extPage.includes("/assets/room-mount.js"), "extension page shows the live room");
 assert(!extPage.includes('class="browser"') && !extPage.includes("Room interface preview"), "extension page has no mock UI image");

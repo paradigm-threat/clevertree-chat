@@ -50,6 +50,7 @@
       (function () {
         var q = new URLSearchParams(location.search);
         /* Short share: ?c=flashback&si=slug — also accept legacy channel= / ai= / title=. */
+        var channelFromUrl = !!(q.get("c") || q.get("channel"));
         var channelRaw = q.get("c") || q.get("channel") || "#web";
         var channel = String(channelRaw).trim();
         if (channel.charAt(0) !== "#") channel = "#" + channel;
@@ -106,6 +107,7 @@
             shell: shell || (q.get("surface") === "side" ? "extension" : ""),
             nodock: shell === "android" || shell === "ios" || q.get("surface") === "side",
             channel: channel,
+            restoreChannel: !channelFromUrl,
             title: title,
             collectionId: collection,
             apiBase: apiBase,

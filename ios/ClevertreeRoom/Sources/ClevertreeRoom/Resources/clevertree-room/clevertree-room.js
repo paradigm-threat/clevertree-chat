@@ -2531,8 +2531,22 @@
 
     if (!opts.apiBase) opts.apiBase = "https://api.clevertree.chat";
     if (!opts.channel) opts.channel = "#web";
-    /* Restore last joined channel for this site (unless host locks it). */
-    if (opts.lockChannel !== true && opts.restoreChannel !== false) {
+    /* Share / deep links (?c= / ?channel=) always win over last-joined memory. */
+    var channelFromUrl = false;
+    try {
+      var shareParams = new URLSearchParams(
+        typeof location !== "undefined" ? location.search || "" : ""
+      );
+      channelFromUrl = !!(shareParams.get("c") || shareParams.get("channel"));
+    } catch (eShareCh) {
+      channelFromUrl = false;
+    }
+    /* Restore last joined channel for this site (unless host locks it or URL sets c=). */
+    if (
+      opts.lockChannel !== true &&
+      opts.restoreChannel !== false &&
+      !channelFromUrl
+    ) {
       try {
         var lastMap = JSON.parse(
           localStorage.getItem("clevertree.room.lastChannel.v1") || "{}"

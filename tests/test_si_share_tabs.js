@@ -79,6 +79,11 @@ assert.ok(
   /Promise\.race\([\s\S]{0,120}siResolveDetailFromId/.test(roomJs),
   "si= deep-link resolve cannot hang restoring forever"
 );
+assert.ok(
+  /channelFromUrl/.test(roomJs) &&
+    /opts\.restoreChannel !== false[\s\S]{0,40}!channelFromUrl/.test(roomJs),
+  "explicit ?c= share links are not overridden by lastChannel"
+);
 assert.ok(/siPersistTabs/.test(roomJs), "SI tab persistence");
 assert.ok(/siShareUrlFor/.test(roomJs), "short share URL builder");
 assert.ok(/siRestoreSessionTabs/.test(roomJs), "restore session tabs");
