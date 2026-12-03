@@ -69,6 +69,7 @@ val syncRoomAssets by tasks.registering(Copy::class) {
             "clevertree-ces.js",
             "media-controller.js",
             "ct-builtins.js",
+            "ct-geo.js",
             "guest-nicks.js",
             "guest-nicks.json",
             "stream-playback.js",
@@ -98,6 +99,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.0.21")

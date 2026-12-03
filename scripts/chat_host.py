@@ -21,6 +21,7 @@ sys.path.insert(0, str(ROOT))
 from clevertree_chat.chat_hub import HUB, activity_from_view  # noqa: E402
 from clevertree_chat import live_runtime as live  # noqa: E402
 from clevertree_chat.media_allowlist import MAX_BYTES  # noqa: E402
+from clevertree_chat.weather_proxy import handle_weather_query  # noqa: E402
 from clevertree_chat.wsutil import accept_key, encode_close, encode_text, iter_frames  # noqa: E402
 
 PORT = 8790
@@ -57,6 +58,7 @@ PUBLIC_STATIC_PREFIXES = (
     "/fronts/",
     "/assets/",
     "/downloads/",
+    "/fixtures/",
 )
 
 ROBOTS_TXT = """\
@@ -140,18 +142,30 @@ class ChatHandler(SimpleHTTPRequestHandler):
     def end_headers(self):
         # This host is API + embed UI — indexing SoT is clevertree.chat (Vercel).
         self.send_header("X-Robots-Tag", "noindex, nofollow")
+        # Room embeds (MyProblem / Flashback / extension) fetch SI fixtures + fronts cross-origin.
+        path = urlparse(self.path).path or "/"
+        if path.startswith("/fixtures/") or path.startswith("/fronts/"):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
         super().end_headers()
 
     def do_OPTIONS(self):
+        path = urlparse(self.path).path or "/"
         if (
-            self.path.startswith("/api/chat")
-            or self.path.startswith("/api/debate")
-            or self.path.startswith("/api/inbox")
-            or self.path.startswith("/mcp")
-            or self.path.startswith("/api/mcp")
+            path.startswith("/api/chat")
+            or path.startswith("/api/debate")
+            or path.startswith("/api/inbox")
+            or path.startswith("/api/weather")
+            or path.startswith("/mcp")
+            or path.startswith("/api/mcp")
+            or path.startswith("/fixtures/")
+            or path.startswith("/fronts/")
         ):
             self.send_response(204)
             self._cors()
+            if path.startswith("/fixtures/") or path.startswith("/fronts/"):
+                # static embeds only need * (no credentials)
+                pass
             self.end_headers()
             return
         self.send_error(404)
@@ -181,6 +195,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
             return self._mcp_http(parsed, {}, method="GET")
         if path in {"/api/mcp-auth/fleet", "/api/mcp-auth/fleet/"}:
             return self._mcp_auth_fleet()
+        if path in {"/api/weather", "/api/weather/"}:
+            return self._weather(parsed)
         if parsed.path.startswith("/api/chat") or parsed.path.startswith("/api/debate"):
             return self._api(parsed, {})
         if path == "/robots.txt":
@@ -314,6 +330,11 @@ class ChatHandler(SimpleHTTPRequestHandler):
         self._cors()
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def _weather(self, parsed):
+        qs = parse_qs(parsed.query or "")
+        code, body = handle_weather_query(qs)
+        return self._json(code, body)
 
     def _client_ip(self) -> str:
         xff = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()

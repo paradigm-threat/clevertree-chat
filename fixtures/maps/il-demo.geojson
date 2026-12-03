@@ -1,0 +1,20 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [34.7818, 32.0853] },
+      "properties": { "name": "תל אביב" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [35.2137, 31.7683] },
+      "properties": { "name": "ירושלים" }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [34.9896, 32.794] },
+      "properties": { "name": "Haifa" }
+    }
+  ]
+}

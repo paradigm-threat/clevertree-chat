@@ -17,11 +17,11 @@
  * is an SI surface that opts in (see ct-video / ct-playlist notes below).
  *
  * ClevertreeSiMarkdown.render(md) → HTML string (raw HTML escaped; only
- * ct-carousel / ct-video / ct-playlist / ct-affirm / ct-channel pass through,
- * with allowlisted attrs).
+ * allowlisted ct-* tags pass through, with allowlisted attrs).
  *
- * Native note: Android/iOS use the same WebView room JS; there are no native
- * counterparts for these elements yet.
+ * Maps/weather: <ct-map> / <ct-weather> live in ct-geo.js (loaded with SI builtins).
+ * Native host apps mount Compose/SwiftUI MapView + WeatherView — never WebView
+ * for those units (room WebView is separate).
  */
 (function (root, factory) {
   var api = factory(root);
@@ -92,7 +92,17 @@
   /* Markdown                                                           */
   /* ------------------------------------------------------------------ */
 
-  var CT_TAGS = ["ct-carousel", "ct-video", "ct-playlist", "ct-affirm", "ct-channel"];
+  var CT_TAGS = [
+    "ct-carousel",
+    "ct-video",
+    "ct-playlist",
+    "ct-affirm",
+    "ct-channel",
+    "ct-health",
+    "ct-mail",
+    "ct-map",
+    "ct-weather",
+  ];
   var CT_ATTRS = {
     src: 1,
     open: 1,
@@ -113,10 +123,18 @@
     kind: 1,
     // ct-channel
     channel: 1,
+    // ct-map / ct-weather
+    size: 1,
+    lat: 1,
+    lon: 1,
+    search: 1,
+    place: 1,
+    units: 1,
+    view: 1,
   };
   // One regex for open, self-closing and close tags (group 1 = "/" for close).
   var CT_TAG_RE =
-    /<(\/?)(ct-carousel|ct-video|ct-playlist|ct-affirm|ct-channel)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
+    /<(\/?)(ct-carousel|ct-video|ct-playlist|ct-affirm|ct-channel|ct-health|ct-mail|ct-map|ct-weather)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
   // ct-affirm is the only container tag: its children are normal (escaped)
   // markdown plus other allowlisted ct-* tags. Depth is capped.
   var AFFIRM_MAX_DEPTH = 3;
@@ -398,7 +416,7 @@
   /* Custom elements (browser only)                                     */
   /* ------------------------------------------------------------------ */
 
-  var STYLE_ID = "ct-builtins-style-v13";
+  var STYLE_ID = "ct-builtins-style-v14";
   var CSS =
     "ct-carousel,ct-video,ct-playlist{display:block;margin:14px 0}" +
     /* ct-affirm: cover card (children are unmounted until confirmed) */
@@ -703,7 +721,30 @@
     ".room ct-channel button.ct-channel-btn:hover,ct-channel button.ct-channel-btn:hover," +
     ".room ct-channel button.ct-channel-btn:focus-visible,ct-channel button.ct-channel-btn:focus-visible{" +
       "background:color-mix(in srgb,var(--green,#225744) 12%,transparent);outline:2px solid var(--green,#225744);outline-offset:2px" +
-    "}";
+    "}" +
+    "ct-health,ct-mail{display:block;margin:10px 0;font:inherit;color:inherit}" +
+    ".room .ct-mcp-card,.ct-mcp-card{border:1px solid var(--line,var(--border,rgba(0,0,0,.12)));border-radius:12px;" +
+      "padding:10px 12px;background:var(--paper,var(--surface-2,rgba(0,0,0,.03)));color:var(--ink,#202d29)}" +
+    ".room .ct-mcp-card h3,.ct-mcp-card h3{margin:0 0 8px;font-size:1rem;color:var(--ink,#202d29)}" +
+    ".room .ct-mcp-meta,.ct-mcp-meta{font-size:.85em;margin:0 0 8px;color:var(--muted,#52645c)}" +
+    ".room .ct-mcp-err,.ct-mcp-err{color:var(--amber,#79501d);background:var(--amberbg,#f8edd6);" +
+      "font-size:.9em;margin:6px 0;padding:6px 8px;border-radius:8px}" +
+    ".room .ct-mcp-actions,.ct-mcp-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}" +
+    ".room .ct-mcp-actions button,.ct-mcp-actions button{font:inherit;cursor:pointer;padding:6px 10px;border-radius:8px;" +
+      "border:1px solid var(--green,#225744);color:var(--ink,#202d29);background:var(--green2,#e8f0e9)}" +
+    ".room .ct-mcp-actions button:focus-visible,.ct-mcp-actions button:focus-visible{" +
+      "outline:3px solid #a57026;outline-offset:3px}" +
+    ".room .ct-mcp-actions button.primary,.ct-mcp-actions button.primary{" +
+      "color:var(--ct-action-ink,#14291d);background:var(--ct-action,var(--green2,#e8f0e9));border-color:var(--green,#225744)}" +
+    ".room .ct-mcp-list,.ct-mcp-list{list-style:none;margin:0;padding:0;max-height:320px;overflow:auto}" +
+    ".room .ct-mcp-list li,.ct-mcp-list li{padding:8px 0;border-top:1px solid var(--line,var(--border,rgba(0,0,0,.08)));cursor:pointer;color:var(--ink,#202d29)}" +
+    ".room .ct-mcp-list li:first-child,.ct-mcp-list li:first-child{border-top:0}" +
+    ".room .ct-mcp-list .subj,.ct-mcp-list .subj{font-weight:600}" +
+    ".room .ct-mcp-list .from,.ct-mcp-list .from{font-size:.85em;color:var(--muted,#52645c)}" +
+    ".room .ct-mcp-unread,.ct-mcp-unread{color:var(--green,#225744);font-weight:600}" +
+    ".room .ct-mcp-body,.ct-mcp-body{white-space:pre-wrap;font-size:.9em;max-height:280px;overflow:auto;" +
+      "margin-top:8px;padding:8px;border-radius:8px;color:var(--ink,#202d29);" +
+      "background:color-mix(in srgb,var(--ink,#202d29) 6%,transparent);border:1px solid var(--line,transparent)}";
 
   function ensureStyle() {
     if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
@@ -2439,11 +2480,313 @@
       }
       customElements.define("ct-channel", CtChannel);
     }
+
+    function mcpApi() {
+      return root.ClevertreeMcp || null;
+    }
+
+    async function mcpTool(name, args) {
+      var api = mcpApi();
+      if (!api || typeof api.call !== "function") {
+        return {
+          ok: false,
+          error: "mcp_unavailable",
+          hint: "Unlock administrator Identity in this room.",
+        };
+      }
+      if (!api.hasToken || !api.hasToken()) {
+        if (api.refresh) {
+          try {
+            await api.refresh();
+          } catch (eR) {}
+        }
+      }
+      return api.call(name, args || {});
+    }
+
+    /* ---------- ct-health (MCP fleet_drift + optional irc_resync) ---------- */
+    if (!customElements.get("ct-health")) {
+      class CtHealth extends HTMLElement {
+        connectedCallback() {
+          if (this._built) return;
+          this._built = true;
+          ensureStyle();
+          this._timer = null;
+          this._onTok = this._onTok.bind(this);
+          this._onVis = this._onVis.bind(this);
+          this.innerHTML =
+            '<div class="ct-mcp-card">' +
+            "<h3>Mesh health</h3>" +
+            '<p class="ct-mcp-meta" data-role="meta">Loading…</p>' +
+            '<pre class="ct-mcp-body" data-role="body" hidden></pre>' +
+            '<p class="ct-mcp-err" data-role="err" hidden></p>' +
+            '<div class="ct-mcp-actions">' +
+            '<button type="button" data-role="refresh">Refresh</button>' +
+            '<button type="button" class="primary" data-role="resync">IRC resync</button>' +
+            "</div></div>";
+          this.querySelector('[data-role="refresh"]').onclick = function () {
+            void this._poll();
+          }.bind(this);
+          this.querySelector('[data-role="resync"]').onclick = function () {
+            void this._resync();
+          }.bind(this);
+          root.addEventListener("clevertree-mcp-token", this._onTok);
+          document.addEventListener("visibilitychange", this._onVis);
+          void this._poll();
+          this._arm();
+        }
+        disconnectedCallback() {
+          this._disarm();
+          root.removeEventListener("clevertree-mcp-token", this._onTok);
+          document.removeEventListener("visibilitychange", this._onVis);
+        }
+        _onTok() {
+          void this._poll();
+        }
+        _onVis() {
+          if (document.hidden) this._disarm();
+          else {
+            void this._poll();
+            this._arm();
+          }
+        }
+        _arm() {
+          this._disarm();
+          var self = this;
+          this._timer = root.setInterval(function () {
+            if (!document.hidden) void self._poll();
+          }, 25000);
+        }
+        _disarm() {
+          if (this._timer) {
+            root.clearInterval(this._timer);
+            this._timer = null;
+          }
+        }
+        _setErr(msg) {
+          var err = this.querySelector('[data-role="err"]');
+          if (!err) return;
+          if (!msg) {
+            err.hidden = true;
+            err.textContent = "";
+            return;
+          }
+          err.hidden = false;
+          err.textContent = msg;
+        }
+        async _poll() {
+          var meta = this.querySelector('[data-role="meta"]');
+          var body = this.querySelector('[data-role="body"]');
+          var data = await mcpTool("fleet_drift", {});
+          if (!data || data.ok === false) {
+            var hint =
+              (data && (data.hint || data.error)) ||
+              "Unlock administrator Identity to view mesh health.";
+            if (meta) meta.textContent = "Locked / unavailable";
+            if (body) {
+              body.hidden = true;
+              body.textContent = "";
+            }
+            this._setErr(String(hint));
+            return;
+          }
+          this._setErr("");
+          var drift = data.drift != null ? data.drift : data;
+          var summary = "";
+          try {
+            summary = JSON.stringify(drift, null, 2);
+          } catch (eS) {
+            summary = String(drift);
+          }
+          if (meta) {
+            meta.textContent =
+              "MCP fleet_drift · " + new Date().toLocaleTimeString();
+          }
+          if (body) {
+            body.hidden = false;
+            body.textContent = summary.slice(0, 12000);
+          }
+        }
+        async _resync() {
+          this._setErr("");
+          var data = await mcpTool("irc_resync", { node: "*" });
+          if (!data || data.ok === false) {
+            this._setErr(
+              String((data && (data.hint || data.error)) || "resync_failed")
+            );
+            return;
+          }
+          var meta = this.querySelector('[data-role="meta"]');
+          if (meta) {
+            var msg =
+              (data.result && data.result.message) ||
+              "RESYNC requested";
+            meta.textContent = String(msg);
+          }
+          void this._poll();
+        }
+      }
+      customElements.define("ct-health", CtHealth);
+    }
+
+    /* ---------- ct-mail (MCP mail_* — admin inbox) ---------- */
+    if (!customElements.get("ct-mail")) {
+      class CtMail extends HTMLElement {
+        connectedCallback() {
+          if (this._built) return;
+          this._built = true;
+          ensureStyle();
+          this._msgs = [];
+          this._onTok = this._onTok.bind(this);
+          this.innerHTML =
+            '<div class="ct-mcp-card">' +
+            "<h3>Inbox</h3>" +
+            '<p class="ct-mcp-meta" data-role="meta">Loading…</p>' +
+            '<p class="ct-mcp-err" data-role="err" hidden></p>' +
+            '<ul class="ct-mcp-list" data-role="list"></ul>' +
+            '<div data-role="reader" hidden>' +
+            '<p class="ct-mcp-meta" data-role="reader-meta"></p>' +
+            '<pre class="ct-mcp-body" data-role="reader-body"></pre>' +
+            "</div>" +
+            '<div class="ct-mcp-actions">' +
+            '<button type="button" data-role="refresh">Refresh</button>' +
+            '<button type="button" data-role="markall">Mark all read</button>' +
+            '<button type="button" data-role="back" hidden>Back to list</button>' +
+            "</div></div>";
+          this.querySelector('[data-role="refresh"]').onclick = function () {
+            void this._list();
+          }.bind(this);
+          this.querySelector('[data-role="markall"]').onclick = function () {
+            void this._markAll();
+          }.bind(this);
+          this.querySelector('[data-role="back"]').onclick = function () {
+            this._showList();
+          }.bind(this);
+          root.addEventListener("clevertree-mcp-token", this._onTok);
+          void this._list();
+        }
+        disconnectedCallback() {
+          root.removeEventListener("clevertree-mcp-token", this._onTok);
+        }
+        _onTok() {
+          void this._list();
+        }
+        _setErr(msg) {
+          var err = this.querySelector('[data-role="err"]');
+          if (!err) return;
+          if (!msg) {
+            err.hidden = true;
+            err.textContent = "";
+            return;
+          }
+          err.hidden = false;
+          err.textContent = msg;
+        }
+        _showList() {
+          var reader = this.querySelector('[data-role="reader"]');
+          var list = this.querySelector('[data-role="list"]');
+          var back = this.querySelector('[data-role="back"]');
+          if (reader) reader.hidden = true;
+          if (list) list.hidden = false;
+          if (back) back.hidden = true;
+        }
+        async _list() {
+          this._showList();
+          var meta = this.querySelector('[data-role="meta"]');
+          var list = this.querySelector('[data-role="list"]');
+          var data = await mcpTool("mail_list", {});
+          if (!data || data.ok === false) {
+            if (meta) meta.textContent = "Locked / unavailable";
+            if (list) list.innerHTML = "";
+            this._setErr(
+              String(
+                (data && (data.hint || data.error)) ||
+                  "Unlock administrator Identity to open inbox."
+              )
+            );
+            return;
+          }
+          this._setErr("");
+          var mail = data.mail || {};
+          var msgs = mail.messages || mail || [];
+          if (!Array.isArray(msgs)) msgs = [];
+          this._msgs = msgs;
+          if (meta) {
+            meta.textContent =
+              msgs.length +
+              " message(s)" +
+              (mail.host ? " · " + mail.host : "");
+          }
+          if (!list) return;
+          list.innerHTML = "";
+          var self = this;
+          msgs.forEach(function (m) {
+            var li = document.createElement("li");
+            if (m.unread) li.className = "ct-mcp-unread";
+            li.innerHTML =
+              '<div class="subj">' +
+              esc(String(m.subject || "(no subject)")) +
+              "</div>" +
+              '<div class="from">' +
+              esc(String(m.from || "")) +
+              (m.date ? " · " + esc(String(m.date)) : "") +
+              "</div>";
+            li.onclick = function () {
+              void self._open(String(m.id || ""));
+            };
+            list.appendChild(li);
+          });
+        }
+        async _open(id) {
+          if (!id) return;
+          var data = await mcpTool("mail_read", { id: id });
+          if (!data || data.ok === false) {
+            this._setErr(String((data && (data.error || data.hint)) || "read_failed"));
+            return;
+          }
+          this._setErr("");
+          var msg = data.message || {};
+          var reader = this.querySelector('[data-role="reader"]');
+          var list = this.querySelector('[data-role="list"]');
+          var back = this.querySelector('[data-role="back"]');
+          var rmeta = this.querySelector('[data-role="reader-meta"]');
+          var rbody = this.querySelector('[data-role="reader-body"]');
+          if (list) list.hidden = true;
+          if (reader) reader.hidden = false;
+          if (back) back.hidden = false;
+          if (rmeta) {
+            rmeta.textContent =
+              String(msg.subject || "") +
+              " — " +
+              String(msg.from || "") +
+              (msg.date ? " · " + msg.date : "");
+          }
+          if (rbody) rbody.textContent = String(msg.body || "");
+          void mcpTool("mail_mark_read", { id: id });
+        }
+        async _markAll() {
+          var data = await mcpTool("mail_mark_all_read", {});
+          if (!data || data.ok === false) {
+            this._setErr(
+              String((data && (data.error || data.hint)) || "mark_all_failed")
+            );
+            return;
+          }
+          void this._list();
+        }
+      }
+      customElements.define("ct-mail", CtMail);
+    }
   }
 
   /** Upgrade any ct-* elements under rootEl (no-op when already defined/upgraded). */
   function upgrade(rootEl) {
     defineElements();
+    try {
+      if (root.ClevertreeGeo && typeof root.ClevertreeGeo.upgrade === "function") {
+        root.ClevertreeGeo.upgrade(rootEl);
+      }
+    } catch (eGeo) {}
     if (rootEl && root.customElements && typeof customElements.upgrade === "function") {
       try {
         customElements.upgrade(rootEl);

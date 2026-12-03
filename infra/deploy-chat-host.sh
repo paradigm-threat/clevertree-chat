@@ -70,10 +70,12 @@ fi
 # Marketing chrome referenced by /chat (theme toggle, site shell).
 cp "$ROOT/assets/"*.css "$ROOT/assets/"*.js "$ROOT/assets/"*.svg \
   "$STAGE/assets/" 2>/dev/null || true
-mkdir -p "$STAGE/fixtures"
+mkdir -p "$STAGE/fixtures/pt-review" "$STAGE/fixtures/maps" "$STAGE/fixtures/weather"
 cp "$ROOT/fixtures/pt-topics.json" "$STAGE/fixtures/" 2>/dev/null || true
 cp "$ROOT/schemas/chat-topics.v1.json" "$STAGE/" 2>/dev/null || true
-cp "$ROOT/fixtures/pt-review/"*.json "$STAGE/fixtures/pt-review/"
+cp "$ROOT/fixtures/pt-review/"*.json "$STAGE/fixtures/pt-review/" 2>/dev/null || true
+cp "$ROOT/fixtures/maps/"* "$STAGE/fixtures/maps/" 2>/dev/null || true
+cp "$ROOT/fixtures/weather/"* "$STAGE/fixtures/weather/" 2>/dev/null || true
 cp "$ROOT/styles.css" "$ROOT/icon-128x128.png" "$ROOT/favicon.ico" "$ROOT/requirements.txt" "$STAGE/"
 cp "$ROOT/infra/linode/"* "$STAGE/infra/linode/"
 # Markdown rules the host loads at runtime (alerts digest, AI backends defaults, …)

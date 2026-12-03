@@ -1544,7 +1544,7 @@
     return roomScriptLoads[name];
   }
 
-  /** SI built-ins: url-chips → media-controller → ct-builtins (skipped if already script-tagged). */
+  /** SI built-ins: url-chips → media-controller → ct-builtins → ct-geo (skipped if already script-tagged). */
   function loadSiBuiltins() {
     return loadRoomScript("url-chips.js", function () {
       return !!(window.ClevertreeUrlChips && ClevertreeUrlChips.linkifyEscapedText);
@@ -1557,6 +1557,11 @@
       .then(function () {
         return loadRoomScript("ct-builtins.js", function () {
           return !!window.ClevertreeSiMarkdown;
+        });
+      })
+      .then(function () {
+        return loadRoomScript("ct-geo.js", function () {
+          return !!(window.ClevertreeGeo && ClevertreeGeo.normalizePlace);
         });
       });
   }
@@ -8464,6 +8469,8 @@
     function siUpgrade(rootEl) {
       var b = window.ClevertreeBuiltins;
       if (b && typeof b.upgrade === "function") b.upgrade(rootEl);
+      var g = window.ClevertreeGeo;
+      if (g && typeof g.upgrade === "function") g.upgrade(rootEl);
     }
 
     function siSlugFromDetail(d) {

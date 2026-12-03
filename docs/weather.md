@@ -1,0 +1,51 @@
+# Weather component (`ct-weather` / native WeatherView)
+
+Standalone **weather** unit (not the maps pin browser). **Single location only.**
+
+## Location / enable
+
+| Config | Behavior |
+|---|---|
+| Fixed `place` and/or `lat`+`lon` | No location UI; weather locked to that place |
+| No attrs and no prefs | Enable UI: enter location and/or use my location |
+| Prefs only (`clevertree.weather.v1`) | Auto-show until cleared |
+
+Prefs shape: `{ place, lat, lon, units, provider, view }`.
+
+## Modes
+
+| `view` | UI |
+|---|---|
+| `week` (default) | 7-day strip: **icon + high/low** |
+| `radar` | Bounded map + RainViewer radar at the place |
+| (fullscreen) | Full-screen radar + overlay of forecast API fields |
+
+```html
+<ct-weather view="week"></ct-weather>
+<ct-weather view="radar" place="תל אביב" units="metric"></ct-weather>
+```
+
+## Providers
+
+| Provider | Role | Key |
+|---|---|---|
+| **Open-Meteo** (default) | Forecast + geocoding | None (non-commercial free tier) |
+| **Visual Crossing** | Production forecast | `VISUAL_CROSSING_API_KEY` on host → `/api/weather` proxy (clients never see the key) |
+| **RainViewer** | Radar frames (~2h past) | None; attribute “Weather data by RainViewer”. Free personal/edu/community — OK for QuizGate edu / nonprofit posture; not a commercial SLA. Revisit only if product terms outgrow RainViewer’s free tier. |
+
+Host proxy: `GET /api/weather?lat=&lon=&units=metric|us` when `VISUAL_CROSSING_API_KEY` is set (503 otherwise — clients use Open-Meteo).
+
+Normalized forecast fixture: [`fixtures/weather/sample-forecast.json`](../fixtures/weather/sample-forecast.json).
+
+## Attribution (required)
+
+UI must show **Weather data by RainViewer** wherever radar tiles appear, plus the forecast provider name (Open-Meteo or Visual Crossing).
+
+## Native (no WebView)
+
+- Android: Compose `chat.clevertree.geo.WeatherView`
+- iOS: SwiftUI `ClevertreeGeo.WeatherView`
+
+## Israel
+
+Place names and geocoding work with Hebrew. Radar coverage includes IL via RainViewer composites.

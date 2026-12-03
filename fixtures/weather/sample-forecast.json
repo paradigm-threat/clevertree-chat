@@ -1,0 +1,23 @@
+{
+  "placeLabel": "תל אביב",
+  "lat": 32.0853,
+  "lon": 34.7818,
+  "units": "metric",
+  "current": {
+    "temp": 24,
+    "code": "partly_cloudy",
+    "summary": "Partly cloudy"
+  },
+  "daily": [
+    { "date": "2026-12-03", "high": 25, "low": 18, "code": "partly_cloudy" },
+    { "date": "2026-12-04", "high": 26, "low": 19, "code": "clear" },
+    { "date": "2026-12-05", "high": 23, "low": 17, "code": "rain" },
+    { "date": "2026-12-06", "high": 22, "low": 16, "code": "cloudy" },
+    { "date": "2026-12-07", "high": 24, "low": 17, "code": "partly_cloudy" },
+    { "date": "2026-12-08", "high": 25, "low": 18, "code": "clear" },
+    { "date": "2026-12-09", "high": 26, "low": 19, "code": "clear" }
+  ],
+  "hourly": null,
+  "attribution": "Open-Meteo",
+  "fetchedAt": "2026-12-03T12:00:00Z"
+}

@@ -71,6 +71,8 @@ ClevertreeRoom(
 )
 ```
 
+Native maps/weather (no WebView): `chat.clevertree.geo.MapView` / `WeatherView` — see [`docs/maps.md`](./maps.md) and [`docs/weather.md`](./weather.md).
+
 The library loads bundled [`fronts/room/live.html`](../fronts/room/live.html) via `WebViewAssetLoader` (`https://appassets.androidplatform.net/assets/...`) so UI version matches the AAR. Mic/camera permissions and file attach are handled inside the composable; declare `CAMERA`, `RECORD_AUDIO`, and `INTERNET` on the host.
 
 ## Live embed (web)

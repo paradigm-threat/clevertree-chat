@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Georgia demo pins</name>
+    <Placemark>
+      <name>Atlanta</name>
+      <Point><coordinates>-84.3880,33.7490,0</coordinates></Point>
+    </Placemark>
+    <Placemark>
+      <name>Savannah</name>
+      <Point><coordinates>-81.0998,32.0809,0</coordinates></Point>
+    </Placemark>
+    <Placemark>
+      <name>Athens</name>
+      <Point><coordinates>-83.3576,33.9519,0</coordinates></Point>
+    </Placemark>
+  </Document>
+</kml>

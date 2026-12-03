@@ -33,6 +33,8 @@ ClevertreeRoomView(
 
 The library loads bundled `live.html` via a custom URL scheme (`clevertree-room://appassets.clevertree.local/...`) so the UI version matches the package (Android equivalent: `WebViewAssetLoader`).
 
+Native maps/weather (no WebView): SwiftUI `MapView` / `WeatherView` under `ClevertreeRoom` Geo — see [`docs/maps.md`](./maps.md) and [`docs/weather.md`](./weather.md). MapKit for maps; RainViewer attribution required on radar.
+
 Host apps must declare camera / microphone / photo library usage strings (see `ClevertreeApp/Resources/Info.plist`).
 
 ## Sync room UI

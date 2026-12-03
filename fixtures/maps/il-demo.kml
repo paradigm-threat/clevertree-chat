@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Israel demo pins</name>
+    <Placemark>
+      <name>תל אביב</name>
+      <Point><coordinates>34.7818,32.0853,0</coordinates></Point>
+    </Placemark>
+    <Placemark>
+      <name>ירושלים</name>
+      <Point><coordinates>35.2137,31.7683,0</coordinates></Point>
+    </Placemark>
+    <Placemark>
+      <name>Haifa</name>
+      <Point><coordinates>34.9896,32.7940,0</coordinates></Point>
+    </Placemark>
+  </Document>
+</kml>
