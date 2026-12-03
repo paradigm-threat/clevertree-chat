@@ -62,6 +62,9 @@ public struct WeatherView: View {
         .background(Color.gray.opacity(0.12))
         .cornerRadius(8)
         .task { await boot() }
+        .task(id: place.map { "\($0.lat),\($0.lon)-\(config.refreshSec)" }) {
+            await refreshLoop()
+        }
         #if os(iOS)
         .fullScreenCover(isPresented: $showFull) {
             if let place, let forecast {
@@ -76,6 +79,18 @@ public struct WeatherView: View {
         }
         #endif
         .environment(\.layoutDirection, lang == "he" ? .rightToLeft : .leftToRight)
+    }
+
+    private func refreshLoop() async {
+        guard let place, config.refreshSec > 0 else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: UInt64(config.refreshSec) * 1_000_000_000)
+            if Task.isCancelled { break }
+            await load(place, quiet: true)
+            if mode == .radar {
+                radarFrame = try? await RainViewer.latestFrame()
+            }
+        }
     }
 
     private var enableForm: some View {
@@ -179,10 +194,12 @@ public struct WeatherView: View {
         await load(hit)
     }
 
-    private func load(_ p: Place) async {
+    private func load(_ p: Place, quiet: Bool = false) async {
         place = p
-        loading = true
-        error = nil
+        if !quiet {
+            loading = true
+            error = nil
+        }
         region = MKCoordinateRegion(
             center: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon),
             span: MKCoordinateSpan(latitudeDelta: 1.5, longitudeDelta: 1.5)
@@ -192,9 +209,9 @@ public struct WeatherView: View {
             if !p.label.isEmpty { fc.placeLabel = p.label }
             forecast = fc
         } catch {
-            self.error = "Could not load forecast."
+            if !quiet { self.error = "Could not load forecast." }
         }
-        loading = false
+        if !quiet { loading = false }
     }
 }
 

@@ -32,12 +32,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * Native Compose weather unit — **no WebView**. Single location only.
  * Fixed place skips enable UI; otherwise prefs / enable form.
+ * Default auto-refresh every [WeatherConfig.refreshSec] (900s); 0 disables.
  */
 @Composable
 fun WeatherView(
@@ -57,18 +60,20 @@ fun WeatherView(
     val scope = rememberCoroutineScope()
     val locked = config.place != null || !config.placeQuery.isNullOrBlank()
 
-    fun load(p: Place) {
+    fun load(p: Place, quiet: Boolean = false) {
         place = p
-        loading = true
-        error = null
+        if (!quiet) {
+            loading = true
+            error = null
+        }
         scope.launch {
             val fc =
                 withContext(Dispatchers.IO) {
                     runCatching { OpenMeteo.forecast(p.lat, p.lon, config.units) }.getOrNull()
                 }
-            loading = false
+            if (!quiet) loading = false
             if (fc == null) {
-                error = "Could not load forecast."
+                if (!quiet) error = "Could not load forecast."
             } else {
                 forecast = fc.copy(placeLabel = p.label.ifBlank { fc.placeLabel })
             }
@@ -89,6 +94,16 @@ fun WeatherView(
             savedPrefs?.lat != null && savedPrefs.lon != null -> {
                 Place.normalize(savedPrefs.lat, savedPrefs.lon, savedPrefs.place)?.let { load(it) }
             }
+        }
+    }
+
+    LaunchedEffect(place, config.refreshSec) {
+        val p = place ?: return@LaunchedEffect
+        val sec = config.refreshSec
+        if (sec <= 0L) return@LaunchedEffect
+        while (isActive) {
+            delay(sec * 1000L)
+            load(p, quiet = true)
         }
     }
 

@@ -69,19 +69,23 @@ public struct WeatherConfig: Sendable {
     public var units: String
     public var view: WeatherViewMode
     public var provider: String
+    /// Auto-refresh interval in seconds; default 900 (15m); 0 disables.
+    public var refreshSec: Int
 
     public init(
         place: Place? = nil,
         placeQuery: String? = nil,
         units: String = "metric",
         view: WeatherViewMode = .week,
-        provider: String = "open-meteo"
+        provider: String = "open-meteo",
+        refreshSec: Int = 900
     ) {
         self.place = place
         self.placeQuery = placeQuery
         self.units = units
         self.view = view
         self.provider = provider
+        self.refreshSec = refreshSec
     }
 }
 

@@ -54,6 +54,8 @@ data class WeatherConfig(
     val units: String = "metric",
     val view: WeatherViewMode = WeatherViewMode.WEEK,
     val provider: String = "open-meteo",
+    /** Auto-refresh interval in seconds; default 900 (15m); 0 disables. */
+    val refreshSec: Long = 900L,
 )
 
 data class WeatherDay(

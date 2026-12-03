@@ -131,6 +131,7 @@
     place: 1,
     units: 1,
     view: 1,
+    refresh: 1,
   };
   // One regex for open, self-closing and close tags (group 1 = "/" for close).
   var CT_TAG_RE =

@@ -27,6 +27,7 @@ assert.strictEqual(gj[2].label, "Haifa");
 
 assert.strictEqual(G.wmoCode(61), "rain");
 assert.ok(G.iconFor("clear"));
+assert.strictEqual(G.WEATHER_REFRESH_DEFAULT_SEC, 900, "15m default refresh");
 
 const sample = JSON.parse(
   fs.readFileSync(path.join(__dirname, "../fixtures/weather/sample-forecast.json"), "utf8")
@@ -36,6 +37,7 @@ assert.ok(Array.isArray(sample.daily) && sample.daily.length >= 1);
 const builtins = fs.readFileSync(path.join(__dirname, "../fronts/room/ct-builtins.js"), "utf8");
 assert.ok(/\bct-map\b/.test(builtins) && /\bct-weather\b/.test(builtins), "builtins allowlist");
 assert.ok(/CT_TAG_RE[\s\S]*ct-map/.test(builtins) || /ct-map\|ct-weather/.test(builtins));
+assert.ok(/\brefresh:\s*1\b/.test(builtins), "refresh attr allowlisted");
 
 const room = fs.readFileSync(path.join(__dirname, "../fronts/room/clevertree-room.js"), "utf8");
 assert.ok(/ct-geo\.js/.test(room), "room loads ct-geo");
@@ -45,5 +47,6 @@ assert.ok(/RainViewer|OpenStreetMap|place\.v1|Hebrew|Israel/i.test(mapsDoc));
 const wxDoc = fs.readFileSync(path.join(__dirname, "../docs/weather.md"), "utf8");
 assert.ok(/RainViewer/.test(wxDoc) && /week/.test(wxDoc));
 assert.ok(/attribution|Weather data by RainViewer/i.test(wxDoc));
+assert.ok(/15 minutes|900/.test(wxDoc), "docs mention default refresh");
 
 console.log("test_ct_geo: ok");

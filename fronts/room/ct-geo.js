@@ -14,6 +14,8 @@
   "use strict";
 
   var WEATHER_PREFS_KEY = "clevertree.weather.v1";
+  /** Default forecast/radar poll interval (seconds). `refresh="0"` disables. */
+  var WEATHER_REFRESH_DEFAULT_SEC = 900;
   var WMO = {
     0: "clear",
     1: "clear",
@@ -607,7 +609,71 @@
         this.setAttribute("dir", isRtl() ? "rtl" : "ltr");
         this._forecast = null;
         this._radarMeta = null;
+        this._refreshTimer = null;
+        this._onVis = null;
         this.boot();
+      }
+
+      disconnectedCallback() {
+        this.stopRefresh();
+      }
+
+      /** Refresh interval in seconds; default 900 (15m); 0 = off. */
+      refreshSec() {
+        var raw = this.getAttribute("refresh");
+        if (raw == null || raw === "") return WEATHER_REFRESH_DEFAULT_SEC;
+        var n = Number(raw);
+        if (!isFinite(n) || n < 0) return WEATHER_REFRESH_DEFAULT_SEC;
+        return Math.floor(n);
+      }
+
+      stopRefresh() {
+        if (this._refreshTimer) {
+          clearInterval(this._refreshTimer);
+          this._refreshTimer = null;
+        }
+        if (this._onVis && typeof document !== "undefined") {
+          document.removeEventListener("visibilitychange", this._onVis);
+          this._onVis = null;
+        }
+      }
+
+      startRefresh() {
+        this.stopRefresh();
+        var sec = this.refreshSec();
+        if (sec <= 0 || !this._place) return;
+        var self = this;
+        var tick = function () {
+          if (typeof document !== "undefined" && document.hidden) return;
+          self.refreshData(true);
+        };
+        this._refreshTimer = setInterval(tick, sec * 1000);
+        this._onVis = function () {
+          if (!document.hidden) self.refreshData(true);
+        };
+        document.addEventListener("visibilitychange", this._onVis);
+      }
+
+      /** Re-fetch forecast (and radar tiles if that view is active). Quiet = no loading flash. */
+      refreshData(quiet) {
+        var place = this._place;
+        if (!place || place.lat == null || place.lon == null) return;
+        var self = this;
+        if (!quiet) {
+          this.innerHTML = '<div class="ct-weather-loading">Loading…</div>';
+        }
+        fetchOpenMeteoForecast(place.lat, place.lon, this.units())
+          .then(function (fc) {
+            fc.placeLabel = place.label || fc.placeLabel;
+            self._forecast = fc;
+            self.renderMain();
+          })
+          .catch(function () {
+            if (!quiet) {
+              self.innerHTML =
+                '<div class="ct-weather-err">Could not load forecast.</div>';
+            }
+          });
       }
 
       fixedPlace() {
@@ -728,20 +794,10 @@
       }
 
       resolveAndShow(place, locked) {
-        var self = this;
         this._place = place;
         this._locked = !!locked;
-        this.innerHTML = '<div class="ct-weather-loading">Loading…</div>';
-        fetchOpenMeteoForecast(place.lat, place.lon, this.units())
-          .then(function (fc) {
-            fc.placeLabel = place.label || fc.placeLabel;
-            self._forecast = fc;
-            self.renderMain();
-          })
-          .catch(function () {
-            self.innerHTML =
-              '<div class="ct-weather-err">Could not load forecast.</div>';
-          });
+        this.refreshData(false);
+        this.startRefresh();
       }
 
       renderMain() {
@@ -990,6 +1046,7 @@
 
   return {
     WEATHER_PREFS_KEY: WEATHER_PREFS_KEY,
+    WEATHER_REFRESH_DEFAULT_SEC: WEATHER_REFRESH_DEFAULT_SEC,
     normalizePlace: normalizePlace,
     parseKml: parseKml,
     parseGeoJson: parseGeoJson,

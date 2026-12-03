@@ -20,9 +20,20 @@ Prefs shape: `{ place, lat, lon, units, provider, view }`.
 | `radar` | Bounded map + RainViewer radar at the place |
 | (fullscreen) | Full-screen radar + overlay of forecast API fields |
 
+## Auto-refresh
+
+Default poll is **15 minutes** (`refresh` omitted). Quiet re-fetch of forecast (and radar frames when `view=radar`); skips ticks while the tab is hidden; refreshes once when the tab becomes visible again.
+
+| Attr | Meaning |
+|---|---|
+| *(omit)* | 900s (15m) |
+| `refresh="600"` | Custom interval in seconds |
+| `refresh="0"` | Disable auto-refresh |
+
 ```html
 <ct-weather view="week"></ct-weather>
 <ct-weather view="radar" place="תל אביב" units="metric"></ct-weather>
+<ct-weather place="Atlanta" refresh="0"></ct-weather>
 ```
 
 ## Providers
