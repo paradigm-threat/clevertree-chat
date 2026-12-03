@@ -1,6 +1,6 @@
 # Offline curation (Phase 1 Cursor / Grok)
 
-**Offline / MCP curation is the only active path.** Host live AI is off (`CLEVERTREE_LIVE_AI=0`): no `!question`, ASR, governor, or auto claim drain. **Cursor** and **Grok** run the full cycle via MCP. Host vendor inference is paused; a future isolated peer may call MCP as a *client* — it is never an MCP tool. Ignore host-provider / model-routing ops in rules or repo docs; curation is SoT + queues via MCP tools.
+**Offline / MCP curation is the only governance path.** Host live AI is off (`CLEVERTREE_LIVE_AI=0`): no `!question`, ASR, governor SI, or auto claim drain. **Cursor** and **Grok** curate via MCP. On-demand history translation is a separate metered worker (`CLEVERTREE_TRANSLATE`, MCP `flag_translations`) — not a governance brain. Ignore host-governor / model-routing ops in old docs.
 Canonical Relay procedure: sibling [`myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) + [`cursor-batch-playbook.md`](../../myproblem/docs/cursor-batch-playbook.md). Clevertree tip = topic/room under comments SoT `pages/…`.
 
 **Prefer MCP:** [`curation-mcp.md`](./curation-mcp.md) · ACL [`mcp-acl.md`](./mcp-acl.md) · alerts journal [`alerts.md`](./alerts.md) (`check_updates` cursor=`0` first, digests in `#alerts`).

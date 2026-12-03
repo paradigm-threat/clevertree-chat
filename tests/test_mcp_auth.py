@@ -70,6 +70,28 @@ class McpAuthFlowTests(unittest.TestCase):
         self.assertEqual(principal.get("role"), "admin")
         self.assertEqual(principal.get("auth_via"), "irc_session")
 
+    def test_mint_browser_session_admin_only(self):
+        bad = mcp_auth.mint_browser_session("guestnick")
+        self.assertFalse(bad.get("ok"))
+        good = mcp_auth.mint_browser_session("clevertree")
+        self.assertTrue(good.get("ok"), good)
+        token = good.get("access_token")
+        self.assertTrue(token and str(token).startswith("ctmcp_"))
+        principal = mcp_acl.resolve_principal(f"Bearer {token}")
+        self.assertTrue(principal.get("authenticated"))
+        self.assertEqual(principal.get("role"), "admin")
+        self.assertEqual(principal.get("auth_via"), "browser_unlock")
+        # Admin-only fleet tool
+        drift = mcp_curation.call_tool(
+            "fleet_drift", {}, authorization=f"Bearer {token}"
+        )
+        # May be unreachable in unit env, but must not be admin_only error
+        self.assertNotEqual(
+            drift.get("error"),
+            "admin_only: fleet status and inbox require admin Bearer",
+            drift,
+        )
+
         # Write tool with session Bearer
         out = mcp_curation.call_tool(
             "propose_sot",

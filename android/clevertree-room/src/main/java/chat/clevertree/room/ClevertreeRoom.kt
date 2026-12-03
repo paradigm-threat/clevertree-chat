@@ -17,6 +17,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,8 +41,9 @@ import org.json.JSONObject
  * Embeddable Clevertree rich chat room (IRC + SI panel) with media upload/playback
  * and protective covers — same UI as the web room, hosted in a WebView.
  *
- * Host apps should declare CAMERA, RECORD_AUDIO, INTERNET, and POST_NOTIFICATIONS
- * (for local IRC alerts) in their manifest.
+ * Host apps should declare CAMERA, RECORD_AUDIO, INTERNET, POST_NOTIFICATIONS
+ * (for local IRC alerts), and CHANGE_WIFI_MULTICAST_STATE (LAN watch-together) in their
+ * manifest.
  * On Android TV (`config.tv` or auto-detected), enables D-pad focus + dictate bridge.
  */
 @SuppressLint("SetJavaScriptEnabled")
@@ -75,6 +77,7 @@ fun ClevertreeRoom(
     }
 
     fun runMediaCommand(cmd: String) {
+        if (ClevertreePlayer.handleMediaCommand(cmd)) return
         val wv = webViewRef ?: return
         val payload = JSONObject.quote(cmd)
         wv.evaluateJavascript(
@@ -225,6 +228,12 @@ fun ClevertreeRoom(
         onDispose {
             dictate?.stop()
             dictate = null
+            ClevertreePlayer.detach()
+            ClevertreeLan.stop()
+            ClevertreeLan.attach(null)
+            ClevertreeSmb.closeAll()
+            ClevertreeHttpProxy.stop()
+            ClevertreeNetworkBridge.attach(context.applicationContext, null)
         }
     }
 
@@ -234,143 +243,255 @@ fun ClevertreeRoom(
                 WebViewAssetLoader.Builder()
                     .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
                     .build()
-            WebView(ctx).apply {
-                if ((ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-                    WebView.setWebContentsDebuggingEnabled(true)
+            val root =
+                FrameLayout(ctx).apply {
+                    layoutParams =
+                        ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 }
-                layoutParams =
-                    ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                isFocusable = true
-                isFocusableInTouchMode = true
-                descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-                setOnTouchListener { v, event ->
-                    if (event.action == MotionEvent.ACTION_DOWN) {
-                        v.requestFocus()
+            val webView =
+                WebView(ctx).apply {
+                    if ((ctx.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                        WebView.setWebContentsDebuggingEnabled(true)
                     }
-                    false
-                }
-                setOnKeyListener { _, keyCode, event ->
-                    if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-                    val media = ClevertreeTv.mediaCommandForKey(keyCode, event.action)
-                    if (media != null) {
-                        runMediaCommand(media)
-                        return@setOnKeyListener true
-                    }
-                    if (tvMode && ClevertreeTv.isVoiceAssistKey(keyCode)) {
-                        requestDictate()
-                        return@setOnKeyListener true
-                    }
-                    false
-                }
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.allowFileAccess = true
-                settings.allowContentAccess = true
-                settings.mediaPlaybackRequiresUserGesture = false
-                settings.cacheMode = WebSettings.LOAD_DEFAULT
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                addJavascriptInterface(
-                    object {
-                        @JavascriptInterface
-                        fun startDictate() {
-                            mainHandler.post { requestDictate() }
+                    layoutParams =
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    ClevertreeLan.attach(this)
+                    ClevertreeNetworkBridge.attach(ctx.applicationContext, this)
+                    setOnTouchListener { v, event ->
+                        if (event.action == MotionEvent.ACTION_DOWN) {
+                            v.requestFocus()
                         }
-
-                        @JavascriptInterface
-                        fun stopDictate() {
-                            mainHandler.post { dictate?.stop() }
+                        false
+                    }
+                    setOnKeyListener { _, keyCode, event ->
+                        if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+                        val media = ClevertreeTv.mediaCommandForKey(keyCode, event.action)
+                        if (media != null) {
+                            runMediaCommand(media)
+                            return@setOnKeyListener true
                         }
-
-                        @JavascriptInterface
-                        fun isTv(): Boolean = tvMode
-
-                        @JavascriptInterface
-                        fun notifyMessage(
-                            channel: String?,
-                            nick: String?,
-                            preview: String?,
-                        ) {
-                            val appCtx = ctx.applicationContext
-                            mainHandler.post {
-                                ClevertreeNotify.notifyMessage(
-                                    appCtx,
-                                    channel.orEmpty(),
-                                    nick.orEmpty(),
-                                    preview.orEmpty(),
-                                )
+                        if (tvMode && ClevertreeTv.isVoiceAssistKey(keyCode)) {
+                            requestDictate()
+                            return@setOnKeyListener true
+                        }
+                        false
+                    }
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.allowFileAccess = true
+                    settings.allowContentAccess = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    /* ALWAYS_ALLOW: SMB/DLNA loopback proxy is http://127.0.0.1 while the
+                     * room loads from https://appassets.androidplatform.net. */
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun startDictate() {
+                                mainHandler.post { requestDictate() }
                             }
-                        }
 
-                        @JavascriptInterface
-                        fun requestNotifyPermission() {
-                            mainHandler.post { askNotifyPermission() }
-                        }
+                            @JavascriptInterface
+                            fun stopDictate() {
+                                mainHandler.post { dictate?.stop() }
+                            }
 
-                        @JavascriptInterface
-                        fun notificationsEnabled(): Boolean =
-                            ClevertreeNotify.areNotificationsEnabled(ctx.applicationContext)
-                    },
-                    "AndroidRoom",
-                )
-                webViewClient =
-                    object : WebViewClient() {
-                        override fun shouldInterceptRequest(
-                            view: WebView?,
-                            request: WebResourceRequest,
-                        ) = assetLoader.shouldInterceptRequest(request.url)
+                            @JavascriptInterface
+                            fun isTv(): Boolean = tvMode
 
-                        override fun onPageFinished(
-                            view: WebView?,
-                            finishedUrl: String?,
-                        ) {
-                            super.onPageFinished(view, finishedUrl)
-                            view?.post {
-                                view.requestFocus()
-                                if (tvMode) {
-                                    view.evaluateJavascript(
-                                        "(function(){try{if(window.CleverTreeRoom&&typeof CleverTreeRoom.tvBoot==='function')" +
-                                            "{CleverTreeRoom.tvBoot();}}catch(e){}})();",
-                                        null,
+                            @JavascriptInterface
+                            fun notifyMessage(
+                                channel: String?,
+                                nick: String?,
+                                preview: String?,
+                            ) {
+                                val appCtx = ctx.applicationContext
+                                mainHandler.post {
+                                    ClevertreeNotify.notifyMessage(
+                                        appCtx,
+                                        channel.orEmpty(),
+                                        nick.orEmpty(),
+                                        preview.orEmpty(),
                                     )
                                 }
                             }
-                        }
-                    }
-                val client =
-                    ClevertreeRoomWebChromeClient(
-                        onPermissionRequest = handlePermission,
-                        onFileChooser = { intent, deliver ->
-                            fileResultHandler = deliver
-                            try {
-                                fileChooserLauncher.launch(intent)
-                                true
-                            } catch (_: Exception) {
-                                fileResultHandler = null
-                                false
+
+                            @JavascriptInterface
+                            fun requestNotifyPermission() {
+                                mainHandler.post { askNotifyPermission() }
                             }
+
+                            @JavascriptInterface
+                            fun notificationsEnabled(): Boolean =
+                                ClevertreeNotify.areNotificationsEnabled(ctx.applicationContext)
+
+                            /** LAN watch-together: UDP multicast presence (URL + playhead). */
+                            @JavascriptInterface
+                            fun lanAvailable(): Boolean = ClevertreeLan.available()
+
+                            @JavascriptInterface
+                            fun lanStart() {
+                                mainHandler.post { ClevertreeLan.start(ctx.applicationContext) }
+                            }
+
+                            @JavascriptInterface
+                            fun lanStop() {
+                                mainHandler.post { ClevertreeLan.stop() }
+                            }
+
+                            @JavascriptInterface
+                            fun lanSend(json: String?) {
+                                if (json.isNullOrBlank()) return
+                                ClevertreeLan.send(json)
+                            }
+
+                            @JavascriptInterface
+                            fun networkAvailable(): Boolean = ClevertreeNetworkBridge.available()
+
+                            @JavascriptInterface
+                            fun networkCall(reqId: String?, method: String?, argsJson: String?) {
+                                if (reqId.isNullOrBlank() || method.isNullOrBlank()) return
+                                ClevertreeNetworkBridge.dispatch(reqId, method, argsJson.orEmpty())
+                            }
+
+                            /** libVLC native cinema — Advanced Video player → Native. */
+                            @JavascriptInterface
+                            fun playerAvailable(): Boolean = ClevertreePlayer.available()
+
+                            @JavascriptInterface
+                            fun playerPlay(optsJson: String?): String =
+                                ClevertreePlayer.play(optsJson.orEmpty())
+
+                            @JavascriptInterface
+                            fun playerPause() {
+                                ClevertreePlayer.pause()
+                            }
+
+                            @JavascriptInterface
+                            fun playerResume() {
+                                ClevertreePlayer.resume()
+                            }
+
+                            @JavascriptInterface
+                            fun playerSeek(ms: Long) {
+                                ClevertreePlayer.seek(ms)
+                            }
+
+                            @JavascriptInterface
+                            fun playerSetRate(rate: Float) {
+                                ClevertreePlayer.setRate(rate)
+                            }
+
+                            @JavascriptInterface
+                            fun playerStop() {
+                                ClevertreePlayer.stop()
+                            }
+
+                            @JavascriptInterface
+                            fun playerGetState(): String = ClevertreePlayer.getStateJson()
+
+                            @JavascriptInterface
+                            fun playerActive(): Boolean = ClevertreePlayer.isActive()
+
+                            @JavascriptInterface
+                            fun playerGetScale(): String = ClevertreePlayer.getScale()
+
+                            @JavascriptInterface
+                            fun playerSetScale(mode: String?): String =
+                                ClevertreePlayer.setScale(mode)
+
+                            @JavascriptInterface
+                            fun playerCycleScale(): String = ClevertreePlayer.cycleScale()
+
+                            @JavascriptInterface
+                            fun playerGetSpuTracks(): String = ClevertreePlayer.getSpuTracksJson()
+
+                            @JavascriptInterface
+                            fun playerCycleSpu(): String = ClevertreePlayer.cycleSpu()
+
+                            @JavascriptInterface
+                            fun openExternal(url: String?): String =
+                                ClevertreePlayer.openExternal(url.orEmpty())
                         },
+                        "AndroidRoom",
                     )
-                chromeClient = client
-                webChromeClient = client
-                webViewRef = this
-                loadUrl(url)
-                if (tvMode) {
-                    post { requestFocus() }
+                    webViewClient =
+                        object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest,
+                            ) = assetLoader.shouldInterceptRequest(request.url)
+
+                            override fun onPageFinished(
+                                view: WebView?,
+                                finishedUrl: String?,
+                            ) {
+                                super.onPageFinished(view, finishedUrl)
+                                view?.post {
+                                    view.requestFocus()
+                                    if (tvMode) {
+                                        view.evaluateJavascript(
+                                            "(function(){try{if(window.CleverTreeRoom&&typeof CleverTreeRoom.tvBoot==='function')" +
+                                                "{CleverTreeRoom.tvBoot();}}catch(e){}})();",
+                                            null,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    val client =
+                        ClevertreeRoomWebChromeClient(
+                            onPermissionRequest = handlePermission,
+                            onFileChooser = { intent, deliver ->
+                                fileResultHandler = deliver
+                                try {
+                                    fileChooserLauncher.launch(intent)
+                                    true
+                                } catch (_: Exception) {
+                                    fileResultHandler = null
+                                    false
+                                }
+                            },
+                        )
+                    chromeClient = client
+                    webChromeClient = client
+                    webViewRef = this
+                    loadUrl(url)
+                    if (tvMode) {
+                        post { requestFocus() }
+                    }
                 }
-            }
+            root.addView(webView)
+            ClevertreePlayer.attach(ctx.applicationContext, root, webView)
+            root
         },
         modifier =
             modifier
                 .fillMaxSize()
                 .navigationBarsPadding()
                 .imePadding(),
-        update = { webView ->
-            webViewRef = webView
-            if (webView.url != url) {
-                webView.loadUrl(url)
+        update = { root ->
+            val webView = root.getChildAt(0) as? WebView
+            if (webView != null) {
+                webViewRef = webView
+                ClevertreeLan.attach(webView)
+                ClevertreeNetworkBridge.attach(context.applicationContext, webView)
+                ClevertreePlayer.attach(context.applicationContext, root, webView)
+                if (webView.url != url) {
+                    webView.loadUrl(url)
+                }
             }
         },
     )

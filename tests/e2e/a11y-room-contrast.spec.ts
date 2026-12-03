@@ -145,6 +145,172 @@ test.describe("room a11y contrast", () => {
   }
 
   for (const theme of ["light", "dark"] as const) {
+    test(`Translate button meets WCAG AA (${theme})`, async ({ page }) => {
+      const roomDir = path.resolve("fronts/room");
+      const msgs = [
+        {
+          id: "msg-he-a11y",
+          nick: "dana",
+          text: "איך מארגנים חיפוש שכונתי אחרי חתול שנעלם?",
+          time: "12:00",
+        },
+      ];
+      const html =
+        "<!doctype html><html><head><meta charset=\"utf-8\">" +
+        `<link rel="stylesheet" href="file://${roomDir}/tokens.css">` +
+        `<link rel="stylesheet" href="file://${roomDir}/clevertree-room.css">` +
+        "</head><body>" +
+        '<div id="host" style="height:640px;max-width:420px"></div>' +
+        `<script src="file://${roomDir}/i18n.js"></script>` +
+        `<script src="file://${roomDir}/clevertree-room.js"></script>` +
+        "<script>localStorage.setItem('clevertree.room.lang','en');" +
+        `localStorage.setItem('clevertree.room.theme','${theme}');` +
+        "window.__room=CleverTreeRoom.mount(document.getElementById('host'),{" +
+        "mode:'embed',channel:'#il-general',lang:'en',defaultLang:'he'," +
+        "apiBase:'http://127.0.0.1:1',mirrors:[],seedMessages:" +
+        JSON.stringify(msgs) +
+        "});</script></body></html>";
+      const file = path.join(
+        require("node:os").tmpdir(),
+        `ct-a11y-trans-${theme}-${process.pid}.html`
+      );
+      require("node:fs").writeFileSync(file, html);
+      await page.route(/^https?:/, (route) => route.abort());
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto("file://" + file);
+      const room = page.locator(".room, .ct-room").first();
+      await expect(room).toBeVisible({ timeout: 15_000 });
+      if (theme === "dark") {
+        await page.evaluate(() => {
+          const el = document.querySelector(".room, .ct-room");
+          if (el) {
+            el.setAttribute("data-theme", "dark");
+            el.setAttribute("data-theme-pref", "dark");
+          }
+        });
+      }
+      const btn = page.locator('[data-role="trans-request"]').first();
+      await expect(btn).toBeVisible();
+      const sample = await btn.evaluate((el) => {
+        const cs = getComputedStyle(el);
+        const parse = (c: string) => {
+          const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+          if (!m) return null;
+          return [Number(m[1]), Number(m[2]), Number(m[3])];
+        };
+        const fg = parse(cs.color);
+        const bg = parse(cs.backgroundColor);
+        const lum = (rgb: number[]) => {
+          const lin = rgb.map((v) => {
+            const c = v / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        };
+        if (!fg || !bg) return { ok: false, fg: cs.color, bg: cs.backgroundColor };
+        const Lfg = lum(fg);
+        const Lbg = lum(bg);
+        const ratio =
+          (Math.max(Lfg, Lbg) + 0.05) / (Math.min(Lfg, Lbg) + 0.05);
+        // Light = white-on-green; dark = dark-ink-on-mint. Either pair is fine if AA.
+        return { ok: ratio >= 4.5, ratio, fg: cs.color, bg: cs.backgroundColor };
+      });
+      expect(
+        sample.ok,
+        `${theme} Translate must meet WCAG AA ≥4.5:1 (got ${JSON.stringify(sample)})`
+      ).toBeTruthy();
+      await expectRoomContrastOk(
+        page,
+        `${theme} Translate button`,
+        '[data-role="trans-request"]'
+      );
+      try {
+        require("node:fs").unlinkSync(file);
+      } catch {
+        /* ignore */
+      }
+    });
+  }
+
+  for (const theme of ["light", "dark"] as const) {
+    test(`ct-mail / ct-health MCP widgets meet WCAG AA (${theme})`, async ({ page }) => {
+      await openRoom(page, theme);
+      await page.addScriptTag({
+        path: path.resolve("fronts/room/ct-builtins.js"),
+      });
+      await page.evaluate(() => {
+        const host = document.querySelector(".room .si-pane, .room [data-role='si-pane'], .room") ||
+          document.querySelector(".room, .ct-room");
+        if (!host) throw new Error("room host missing");
+        const wrap = document.createElement("div");
+        wrap.setAttribute("data-role", "mcp-a11y-fixture");
+        wrap.innerHTML =
+          '<ct-health><div class="ct-mcp-card">' +
+          "<h3>Mesh health</h3>" +
+          '<p class="ct-mcp-meta">node=pub1 · lag=0s</p>' +
+          '<pre class="ct-mcp-body">ok: fleet_snapshot</pre>' +
+          '<p class="ct-mcp-err">Sample error for contrast</p>' +
+          '<div class="ct-mcp-actions">' +
+          "<button type=\"button\">Refresh</button>" +
+          '<button type="button" class="primary">Resync</button>' +
+          "</div></div></ct-health>" +
+          '<ct-mail><div class="ct-mcp-card">' +
+          "<h3>Inbox</h3>" +
+          '<p class="ct-mcp-meta">2 unread</p>' +
+          '<p class="ct-mcp-err">Unlock Identity to load mail</p>' +
+          '<ul class="ct-mcp-list">' +
+          '<li class="ct-mcp-unread"><span class="subj">Hello</span> ' +
+          '<span class="from">ops@clevertree.chat</span></li>' +
+          "<li><span class=\"subj\">Status</span> " +
+          '<span class="from">noreply@example.com</span></li>' +
+          "</ul>" +
+          '<pre class="ct-mcp-body">Body preview for contrast.</pre>' +
+          '<div class="ct-mcp-actions">' +
+          "<button type=\"button\">Refresh</button>" +
+          "<button type=\"button\">Mark all read</button>" +
+          '<button type="button" class="primary">Open</button>' +
+          "</div></div></ct-mail>";
+        host.appendChild(wrap);
+      });
+      await expect(page.locator(".ct-mcp-card").first()).toBeVisible();
+      await expect(page.locator(".ct-mcp-actions button").first()).toBeVisible();
+      await expectRoomContrastOk(
+        page,
+        `${theme} MCP SI widgets`,
+        '[data-role="mcp-a11y-fixture"]'
+      );
+      // Explicit dark-on-light (or AA) check for action chips.
+      const sample = await page.locator(".ct-mcp-actions button").first().evaluate((btn) => {
+        const cs = getComputedStyle(btn);
+        const parse = (c: string) => {
+          const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+          if (!m) return null;
+          return [Number(m[1]), Number(m[2]), Number(m[3])];
+        };
+        const fg = parse(cs.color);
+        const bg = parse(cs.backgroundColor);
+        const lum = (rgb: number[]) => {
+          const lin = rgb.map((v) => {
+            const c = v / 255;
+            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+        };
+        if (!fg || !bg) return { ok: false, fg: cs.color, bg: cs.backgroundColor };
+        const Lfg = lum(fg);
+        const Lbg = lum(bg);
+        const ratio =
+          (Math.max(Lfg, Lbg) + 0.05) / (Math.min(Lfg, Lbg) + 0.05);
+        return { ok: ratio >= 4.5, ratio, fg: cs.color, bg: cs.backgroundColor };
+      });
+      expect(
+        sample.ok,
+        `${theme} MCP action button must meet WCAG AA ≥4.5:1 (got ${JSON.stringify(sample)})`
+      ).toBeTruthy();
+    });
+  }
+
+  for (const theme of ["light", "dark"] as const) {
     test(`full screen button contrast, focus ring, keyboard (${theme})`, async ({ page }) => {
       await openRoom(page, theme);
       const btn = page.locator('[data-role="chrome-fullscreen"]');

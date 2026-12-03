@@ -27,6 +27,11 @@ function hostPage() {
           thumbs_up: 1,
           thumbs_down: 0,
         },
+        fr: {
+          text: "Comment organiser une recherche de quartier?",
+          thumbs_up: 0,
+          thumbs_down: 0,
+        },
       },
     },
     {
@@ -63,7 +68,7 @@ async function roomLang(page: import("@playwright/test").Page) {
 }
 
 test.describe("room translation UI", () => {
-  test("language switcher flips en <-> he and paints stacked bilingual lines", async ({
+  test("settings language select flips en <-> he and paints UI-lang bilingual lines", async ({
     page,
   }) => {
     const file = hostPage();
@@ -95,23 +100,37 @@ test.describe("room translation UI", () => {
     await page.goto("file://" + file);
     const room = page.locator(".room, .ct-room").first();
     await expect(room).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('[data-role="lang-pill"]')).toBeVisible();
+    await expect(page.locator('[data-role="lang-pill"]')).toHaveCount(0);
     await expect(page.locator('[data-role="lang-select"]')).toBeAttached();
+    await expect(
+      page.locator('[data-role="lang-select"] option[value="default"]')
+    ).toBeAttached();
 
     await expect.poll(() => roomLang(page)).toBe("en");
     await expect(page.locator(".msg-line.is-translated")).toBeVisible();
     await expect(page.locator(".msg-line-primary")).toContainText(
       /neighborhood search/i
     );
-    await expect(page.locator(".msg-line-orig")).toContainText("חתול");
-    await expect(page.locator(".msg-line-orig")).toHaveAttribute("dir", "auto");
+    await expect(page.locator('[data-role="trans-toggle"]')).toBeVisible();
+    await expect(page.locator('[data-role="trans-toggle"]')).toContainText(
+      /original/i
+    );
+    await expect(page.locator(".msg-line-primary")).not.toContainText(
+      /Comment organiser/i
+    );
     await expect(page.locator('[data-role="trans-up"]')).toBeVisible();
     await expect(page.locator('[data-role="trans-down"]')).toBeVisible();
+    await expect(page.locator('[data-role="auto-translate-switch"]')).toBeAttached();
 
-    // Header pill cycles languages (menu <select> stays hidden until drawer opens).
-    await page.locator('[data-role="lang-pill"]').click();
+    // Settings language select (open drawer so control is reachable).
+    await page.locator('[data-role="menu-fab"]').click();
+    await expect(page.locator('[data-role="menu-drawer"]')).toBeVisible();
+    await page.locator('[data-role="lang-select"]').selectOption("he");
     await expect.poll(() => roomLang(page)).toBe("he");
     await expect(room).toHaveAttribute("dir", "rtl");
+    await expect(
+      page.locator('[data-role="advanced-toggle"] [data-i18n="menu.advanced"]')
+    ).toContainText("מתקדם");
 
     await page.evaluate(() => {
       const api = (window as unknown as { __room: RoomApi }).__room;
@@ -120,6 +139,17 @@ test.describe("room translation UI", () => {
     await expect.poll(() => roomLang(page)).toBe("en");
     await expect(room).toHaveAttribute("dir", "ltr");
     await expect(page.locator(".msg-line.is-translated")).toBeVisible();
+    await expect(page.locator('[data-role="trans-toggle"]')).toBeVisible();
+
+    await page.locator('[data-role="trans-toggle"]').click();
+    await expect(page.locator(".msg-line-primary")).toContainText("חתול");
+
+    await page.evaluate(() => {
+      const api = (window as unknown as { __room: RoomApi }).__room;
+      api.setLang("default");
+    });
+    await expect.poll(() => roomLang(page)).toBe("he");
+    await expect(page.locator('[data-role="lang-select"]')).toHaveValue("default");
 
     const needs = await page.evaluate(() => {
       const CTR = (

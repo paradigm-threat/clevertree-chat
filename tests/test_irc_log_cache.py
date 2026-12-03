@@ -48,8 +48,8 @@ class IrcLogCacheTests(unittest.TestCase):
         current = irc_log_cache.irc_logs_dir("ga-cats") / "current.jsonl"
         self.assertTrue(current.is_file())
 
-    def test_append_dedupes_same_nick_ts_body(self):
-        """HistServ topic notices often re-fire with distinct msgids — keep one."""
+    def test_append_drops_histserv_topic_spam(self):
+        """HistServ topic notices must not enter room history (re-fire on join)."""
         ts = "2026-11-30T12:31:26Z"
         body = "clevertree-si set the channel topic to: MyProblem Georgia"
         a = irc_log_cache.append_line(
@@ -62,11 +62,40 @@ class IrcLogCacheTests(unittest.TestCase):
             ts=ts,
         )
         b = irc_log_cache.append_line(
+            "il-general",
+            body=body.replace("Georgia", "Israel"),
+            visitor="",
+            source="irc",
+            nick="HistServ",
+            msgid="_msgid_b",
+            ts=ts,
+        )
+        self.assertIsNone(a)
+        self.assertIsNone(b)
+        self.assertEqual(irc_log_cache.recent("ga-general"), [])
+        self.assertEqual(irc_log_cache.recent("il-general"), [])
+
+    def test_append_dedupes_same_nick_ts_body(self):
+        """Same nick+ts+body with distinct msgids — keep one."""
+        from datetime import datetime, timezone
+
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        body = "looking for a lost cat near Forsyth"
+        a = irc_log_cache.append_line(
             "ga-general",
             body=body,
             visitor="",
             source="irc",
-            nick="HistServ",
+            nick="trapper",
+            msgid="_msgid_a",
+            ts=ts,
+        )
+        b = irc_log_cache.append_line(
+            "ga-general",
+            body=body,
+            visitor="",
+            source="irc",
+            nick="trapper",
             msgid="_msgid_b",
             ts=ts,
         )
@@ -76,11 +105,17 @@ class IrcLogCacheTests(unittest.TestCase):
         self.assertEqual(len(recent), 1)
         self.assertEqual(recent[0]["body"], body)
 
-    def test_dedupe_log_rows_keeps_first(self):
+    def test_dedupe_log_rows_drops_topic_spam_and_keeps_first(self):
         rows = [
-            {"nick": "HistServ", "ts": "t1", "body": "same", "msgid": "1"},
-            {"nick": "HistServ", "ts": "t1", "body": "same", "msgid": "2"},
-            {"nick": "alice", "ts": "t2", "body": "hi", "msgid": "3"},
+            {
+                "nick": "HistServ",
+                "ts": "t0",
+                "body": "clevertree-si set the channel topic to: MyProblem Israel",
+                "msgid": "0",
+            },
+            {"nick": "alice", "ts": "t1", "body": "same", "msgid": "1"},
+            {"nick": "alice", "ts": "t1", "body": "same", "msgid": "2"},
+            {"nick": "bob", "ts": "t2", "body": "hi", "msgid": "3"},
         ]
         out = irc_log_cache.dedupe_log_rows(rows)
         self.assertEqual(len(out), 2)

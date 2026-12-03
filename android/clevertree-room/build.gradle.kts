@@ -16,6 +16,10 @@ android {
         minSdk = 26
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
+        /* libvlc-all ships many ABIs; TV fleet is arm64 (keep v7a for older phones). */
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -69,6 +73,8 @@ val syncRoomAssets by tasks.registering(Copy::class) {
             "clevertree-ces.js",
             "media-controller.js",
             "ct-builtins.js",
+            "watch-together.js",
+            "network-library.js",
             "ct-geo.js",
             "guest-nicks.js",
             "guest-nicks.json",
@@ -100,6 +106,10 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("com.hierynomus:smbj:0.13.0")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    /* Native cinema backend (Advanced → Video player → Native). LGPL/GPL — see docs/android-libvlc.md */
+    implementation("org.videolan.android:libvlc-all:3.6.5")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit:2.0.21")

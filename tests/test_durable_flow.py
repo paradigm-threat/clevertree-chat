@@ -37,6 +37,9 @@ class DurableSubmitDrainTests(unittest.TestCase):
                 "CLEVERTREE_IRC_ENABLE": "0",
                 # Engine path: room default is queue-only (batch files SoT).
                 "CLEVERTREE_ROOM_QUEUE_ONLY": "0",
+                # Background drain worker gates on live AI + explicit auto-drain.
+                "CLEVERTREE_LIVE_AI": "1",
+                "CLEVERTREE_AUTO_DRAIN_CLAIMS": "1",
             },
             clear=False,
         )

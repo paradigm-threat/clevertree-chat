@@ -94,10 +94,25 @@ assert.ok(
     !/data-role="si-title"/.test(roomJs),
   "SI head is menu+tabs; channel switch lives on chat-log-head"
 );
+assert.ok(
+  /data-role="log-filter"/.test(roomJs) &&
+    /data-role="log-filter-menu"/.test(roomJs) &&
+    /data-role="log-search"/.test(roomJs) &&
+    /data-role="log-filter-options"/.test(roomJs) &&
+    !/data-role="log-attr"/.test(roomJs) &&
+    /function setLogFilterMenuOpen\s*\(/.test(roomJs),
+  "log search lives inside filter/topic dropdown (not a persistent input row)"
+);
 
 const roomCss = fs.readFileSync(
   path.join(root, "fronts/room/clevertree-room.css"),
   "utf8"
+);
+assert.ok(
+  /\.log-filter-menu/.test(roomCss) &&
+    /\.log-filter-option/.test(roomCss) &&
+    !/\.log-attr\s*\{/.test(roomCss),
+  "filter dropdown styles replace the always-visible log-attr select"
 );
 assert.ok(
   /data-chrome="row"/.test(roomCss) &&

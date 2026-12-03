@@ -94,4 +94,29 @@ assert.ok(
   `dark tag ink/tag-bg contrast ${contrast("#e6eee6", "#324c3b").toFixed(2)} must be ≥ 4.5`
 );
 
+/* Translate request button must use dark-on-mint (not color:inherit on a light wash). */
+assert.ok(
+  /\.room\s+\.msg-trans-request\{[^}]*color:\s*var\(--ct-action-ink/i.test(css),
+  "Translate button must set --ct-action-ink (not inherit light ink)"
+);
+assert.ok(
+  /\.room\s+\.msg-trans-request\{[^}]*background:\s*var\(--ct-action/i.test(css),
+  "Translate button must use --ct-action background"
+);
+assert.ok(
+  !/\.room\s+\.msg-trans-request\{[^}]*color:\s*inherit/i.test(css),
+  "Translate button must not use color:inherit (fails AA on dark mint wash)"
+);
+assert.ok(
+  /\[data-theme="dark"\][^{]*\.msg-trans-request[\s\S]{0,220}ct-action-ink/i.test(
+    css
+  ),
+  "Dark Translate button should restate --ct-action-ink"
+);
+const translateRatio = contrast("#14291d", "#a8d4b4");
+assert.ok(
+  translateRatio >= 4.5,
+  `Translate dark action pair ${translateRatio.toFixed(2)} must be ≥ 4.5`
+);
+
 console.log("test_room_ada_contrast.js: ok");

@@ -56,10 +56,12 @@ class IrcMcpChannelTests(unittest.TestCase):
         self.assertTrue(ch_msgs)
         self.assertTrue(any("allowed" in m for m in ch_msgs))
         self.assertFalse(any("code=" in m for m in ch_msgs))
-        # Code only via mcp_auth PM helper path / not channel
+        # Code only via PM to the admin nick — never channel.
         for dest, t in client.msgs:
             if dest == "#staff":
                 self.assertNotIn("code=", t)
+        pm_codes = [t for dest, t in client.msgs if dest == "clevertree" and "code=" in t]
+        self.assertTrue(pm_codes, client.msgs)
 
     def test_unauthorized_flags_alerts(self) -> None:
         bridge = IrcBridge.__new__(IrcBridge)

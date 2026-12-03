@@ -1,0 +1,8 @@
+Clevertree Room embeds VideoLAN libVLC (org.videolan.android:libvlc-all).
+
+libVLC is Copyright © VideoLAN and VLC authors.
+Licensed under the GNU Lesser General Public License, version 2.1 or later.
+Many bundled plugins are under the GNU General Public License, version 2 or later.
+
+See docs/android-libvlc.md in the Clevertree Chat repository and
+https://www.videolan.org/ for upstream license details and source availability.

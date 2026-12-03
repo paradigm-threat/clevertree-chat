@@ -22,6 +22,7 @@ public final class ClevertreeRoomWebViewController: UIViewController {
     public var onMediaCaptureDecision: ((Bool) -> Void)?
 
     private let webView: WKWebView
+    private let networkHandler = ClevertreeNetworkHandler()
     private var keyboardObserverTokens: [NSObjectProtocol] = []
     private var bottomConstraint: NSLayoutConstraint?
 
@@ -39,9 +40,11 @@ public final class ClevertreeRoomWebViewController: UIViewController {
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.websiteDataStore = .default()
+        networkHandler.attach(to: configuration)
 
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(nibName: nil, bundle: nil)
+        networkHandler.bindWebView(webView)
     }
 
     @available(*, unavailable)

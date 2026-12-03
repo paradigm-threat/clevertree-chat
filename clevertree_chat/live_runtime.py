@@ -59,6 +59,30 @@ def _env_flag(name: str, *, default: bool) -> bool:
     return default
 
 
+def _mcp_browser_token_fields(nick: str) -> dict:
+    """Auto-mint MCP Bearer after admin Identity unlock (no extra UI)."""
+    from clevertree_chat import nick_claims
+
+    if not nick_claims.is_administrator_display_nick(nick):
+        return {}
+    try:
+        from clevertree_chat import mcp_auth
+
+        minted = mcp_auth.mint_browser_session(nick_claims.fold_nick(nick))
+        if not minted.get("ok") or not minted.get("access_token"):
+            return {}
+        return {
+            "mcp_access_token": minted["access_token"],
+            "mcp_token_type": minted.get("token_type") or "Bearer",
+            "mcp_expires_in": minted.get("expires_in"),
+            "mcp_expires_at": minted.get("expires_at"),
+            "mcp_role": minted.get("role"),
+            "mcp_subject": minted.get("subject"),
+        }
+    except Exception:
+        return {}
+
+
 def live_ai_enabled() -> bool:
     """Host provider automation (Groq/Bedrock/Akamai jobs). Default off — MCP curates."""
     return _env_flag("CLEVERTREE_LIVE_AI", default=False)
@@ -1003,12 +1027,14 @@ def dispatch(
                 )
             except Exception:
                 irc_info = {}
-            return 200, {
+            body: dict = {
                 "ok": True,
                 "claim": claim,
                 "nick": claim["nick"],
                 "irc": irc_info,
             }
+            body.update(_mcp_browser_token_fields(claim["nick"]))
+            return 200, body
         except nick_claims.NickTakenError:
             return 409, {"error": "nick_taken", "ok": False}
         except PermissionError as exc:
@@ -1039,19 +1065,59 @@ def dispatch(
                 )
             except Exception:
                 irc_info = {}
-            return 200, {
+            body = {
                 "ok": True,
                 "claim": claim,
                 "nick": claim["nick"],
                 "irc": irc_info,
                 "via": "session",
             }
+            body.update(_mcp_browser_token_fields(claim["nick"]))
+            return 200, body
         except nick_claims.NickTakenError:
             return 409, {"error": "nick_taken", "ok": False}
         except PermissionError as exc:
             return 403, {"error": str(exc), "ok": False}
         except ValueError as exc:
             return 400, {"error": str(exc), "ok": False}
+
+    if action == "mcp_session_refresh":
+        # Silent remint when already unlocked as administrator (no new UI).
+        from clevertree_chat import nick_claims
+
+        nick = str(payload.get("name") or payload.get("nick") or "").strip()
+        if not nick_claims.is_administrator_display_nick(nick):
+            return 403, {"error": "admin_required", "ok": False}
+        claim = nick_claims.load_claim(nick)
+        if not claim or not claim.get("locked"):
+            return 403, {"error": "unlock_required", "ok": False}
+        if str(claim.get("visitor") or "") != str(visitor or ""):
+            return 403, {"error": "unlock_required", "ok": False}
+        fields = _mcp_browser_token_fields(str(claim.get("nick") or nick))
+        if not fields.get("mcp_access_token"):
+            return 403, {"error": "admin_required", "ok": False}
+        return 200, {"ok": True, "nick": claim.get("nick") or nick, **fields}
+
+    if action == "mcp_auth_codes":
+        # Fleet-equivalent auth banner for unlocked admin in the room UI.
+        # Never expose /api/mcp-auth/fleet (fleet secret) to browsers.
+        from clevertree_chat import mcp_auth, nick_claims
+
+        nick = str(payload.get("name") or payload.get("nick") or "").strip()
+        if not nick_claims.is_administrator_display_nick(nick):
+            return 403, {"ok": False, "error": "admin_required"}
+        claim = nick_claims.load_claim(nick)
+        if not claim or not claim.get("locked"):
+            return 403, {"ok": False, "error": "unlock_required"}
+        if str(claim.get("visitor") or "") != str(visitor or ""):
+            return 403, {"ok": False, "error": "unlock_required"}
+        snap = mcp_auth.room_auth_codes_snapshot()
+        return 200, {
+            "ok": True,
+            "nick": claim.get("nick") or nick,
+            "challenges": snap.get("challenges") or [],
+            "ts": snap.get("ts"),
+        }
 
     if action == "nick_change_passphrase":
         from clevertree_chat import nick_claims
@@ -1180,6 +1246,31 @@ def dispatch(
             err = str(res.get("error") or "translate_failed")
             code = 429 if err == "rate_limited" else 503 if err == "translation_disabled" else 400
             return code, res
+        return 200, res
+
+    if action == "translate_status":
+        from clevertree_chat import translate
+
+        raw_ids = payload.get("message_ids")
+        if raw_ids is None:
+            raw_q = str(query.get("message_ids") or "").strip()
+            raw_ids = [s.strip() for s in raw_q.split(",") if s.strip()] if raw_q else []
+        if not isinstance(raw_ids, list):
+            return 400, {"ok": False, "error": "message_ids_must_be_list"}
+        target_lang = str(
+            payload.get("target_lang")
+            or payload.get("lang")
+            or query.get("target_lang")
+            or query.get("lang")
+            or ""
+        )
+        try:
+            res = translate.translation_status(
+                message_ids=raw_ids,
+                target_lang=target_lang,
+            )
+        except ValueError as exc:
+            return 400, {"ok": False, "error": str(exc)}
         return 200, res
 
     if action == "translation_feedback":
@@ -1538,7 +1629,8 @@ def start_drain_worker(interval_s: float = 2.0) -> None:
                         pass
 
                 if live_ai:
-                    # Provider-backed backlog drains — off when MCP-only
+                    # Provider-backed backlog drains (ASR / media / question) —
+                    # off when MCP-only. No host governor SI ticks.
                     try:
                         from clevertree_chat import governor as gov
 
@@ -1553,13 +1645,6 @@ def start_drain_worker(interval_s: float = 2.0) -> None:
                         ):
                             drain_question_jobs(limit=1)
                             gov.mark_drain_ran("investigate")
-                        if gov.should_run_drain("translate"):
-                            from clevertree_chat import translate
-
-                            translate.drain_pending(max_batches=2)
-                            gov.mark_drain_ran("translate")
-                        if ticks % 30 == 0:
-                            gov.drain_governor()
                     except Exception:
                         pass
             except Exception:
@@ -1568,13 +1653,15 @@ def start_drain_worker(interval_s: float = 2.0) -> None:
 
     _drain_thread = threading.Thread(target=loop, name="clevertree-drain", daemon=True)
     _drain_thread.start()
-    if live_ai_enabled():
-        try:
-            from clevertree_chat import translate
+    # On-demand translate worker: CLEVERTREE_TRANSLATE=1, independent of LIVE_AI /
+    # governor. MCP + room share the same SQLite queue.
+    try:
+        from clevertree_chat import translate
 
+        if translate.enabled():
             translate.start_translate_worker()
-        except Exception:
-            pass
+    except Exception:
+        pass
 
 
 def stop_drain_worker() -> None:
@@ -2098,6 +2185,17 @@ def fanout_submit(
             )
             if mcp_out and mcp_out.get("handled") and mcp_out.get("reply"):
                 reply = str(mcp_out["reply"])
+                private = str(mcp_out.get("private_reply") or "").strip()
+                code = str(mcp_out.get("code") or "").strip()
+                # Hard strip: never let a one-time code leak into channel ASR/chat.
+                if code and code in reply:
+                    reply = reply.replace(code, "[redacted]")
+                if "code=" in reply.lower():
+                    # Defensive: channel ack must stay code-free even if reply drifts.
+                    reply = (
+                        f"allowed {mcp_out.get('challenge_id')} — one-time code in "
+                        "Staff MCP Auth panel (and PM)."
+                    )
                 try:
                     from clevertree_chat.channel_asr import default_channel_reply
 
@@ -2107,12 +2205,22 @@ def fanout_submit(
                         "clevertree-si",
                     )
                 except Exception:
+                    pass
+                # Private PM with code (room admin) — mirrors IRC bridge PM path.
+                if private or code:
                     try:
                         from clevertree_chat.irc_bridge import get_bridge
 
                         bridge = get_bridge()
                         if bridge is not None and bridge._client is not None:  # noqa: SLF001
-                            bridge._client.privmsg(speak_as, reply)  # noqa: SLF001
+                            bridge._client.privmsg(  # noqa: SLF001
+                                speak_as,
+                                private
+                                or (
+                                    f"mcp code={code} for {mcp_out.get('challenge_id')} "
+                                    f"(Staff MCP Auth panel too)"
+                                ),
+                            )
                     except Exception:
                         pass
         except Exception:

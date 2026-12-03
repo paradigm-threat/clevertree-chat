@@ -134,6 +134,8 @@ class CheckUpdatesTests(unittest.TestCase):
         counts = out.get("counts") or {}
         self.assertIn("claims_actionable", counts)
         self.assertIn("bot_topic_spam", counts)
+        self.assertIn("assessments_open", counts)
+        self.assertIn("assessment_ids_sample", out)
         if out.get("alerts"):
             prior = out["alerts"][0].get("prior_actions") or {}
             self.assertIn("count", prior)

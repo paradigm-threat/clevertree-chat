@@ -499,6 +499,60 @@ def attach_translations(
     return out
 
 
+def translation_status(
+    message_ids: list[str],
+    target_lang: str,
+) -> dict[str, Any]:
+    """Per-id status for reconnect/backup — never enqueues."""
+    lang = normalize_lang(target_lang)
+    if not lang:
+        return {"statuses": {}, "target_lang": ""}
+    clean: list[str] = []
+    seen: set[str] = set()
+    for raw in message_ids or []:
+        mid = str(raw or "").strip()
+        if mid and mid not in seen:
+            seen.add(mid)
+            clean.append(mid)
+        if len(clean) >= 32:
+            break
+    if not clean:
+        return {"statuses": {}, "target_lang": lang}
+    ph = ",".join("?" for _ in clean)
+    with _lock:
+        conn = _conn()
+        rows = conn.execute(
+            f"""
+            SELECT message_id, status, translated_text, provider, model, last_error,
+                   thumbs_up, thumbs_down
+            FROM message_translations
+            WHERE target_lang = ? AND message_id IN ({ph})
+            """,
+            [lang, *clean],
+        ).fetchall()
+    by_id = {str(r["message_id"]): dict(r) for r in rows}
+    statuses: dict[str, Any] = {}
+    for mid in clean:
+        row = by_id.get(mid)
+        if not row:
+            statuses[mid] = {"status": "missing"}
+            continue
+        st = str(row.get("status") or "")
+        entry: dict[str, Any] = {"status": st}
+        if st == "ready" and str(row.get("translated_text") or "").strip():
+            entry["text"] = str(row["translated_text"]).strip()
+            entry["provider"] = str(row.get("provider") or "")
+            entry["model"] = str(row.get("model") or "")
+            entry["thumbs_up"] = int(row.get("thumbs_up") or 0)
+            entry["thumbs_down"] = int(row.get("thumbs_down") or 0)
+        if st == "same_lang":
+            entry["same_lang"] = True
+        if row.get("last_error"):
+            entry["error"] = str(row["last_error"])[:200]
+        statuses[mid] = entry
+    return {"statuses": statuses, "target_lang": lang}
+
+
 def enqueue_or_get_translations(
     topic: str,
     message_ids: list[str],

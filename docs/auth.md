@@ -1,5 +1,7 @@
 # Passkeys
 
+**Public setup guide (users):** [clevertree.chat/setup](https://clevertree.chat/setup) — passphrase vs Remember this device. No Google account required; USB / KeePassXC / any WebAuthn authenticator work. Clevertree never stores the nick passphrase in the browser; remember-device binds a WebAuthn passkey instead.
+
 A visitor is a UUID in local storage. They can type immediately. The first comment or vote writes that UUID into `users/index.json` on the comments branch, in the same commit as the comment or vote. Comments and votes store the short incremental id, not the UUID.
 
 A passkey is how that same UUID comes back on another browser. The private key never leaves the device. The browser proves it with WebAuthn:

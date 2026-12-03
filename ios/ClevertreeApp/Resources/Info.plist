@@ -53,11 +53,34 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
-	<!-- ATS: api.clevertree.chat is HTTPS. Keep ATS on; only add exceptions if a Mac debug build needs a cleartext local host. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Clevertree Chat browses SMB shares and DLNA servers on your LAN and syncs watch-together sessions.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_clevertree-watch._udp</string>
+	</array>
+	<!-- ATS: HTTPS for api; allow loopback proxy + LAN DLNA HTTP. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<false/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>localhost</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<true/>
+			</dict>
+			<key>127.0.0.1</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
 	</dict>
 </dict>
 </plist>

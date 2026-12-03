@@ -31,7 +31,9 @@ cd android
 adb -s <device> install -r clevertree-app/build/outputs/apk/debug/clevertree-app-debug.apk
 ```
 
-Do not auto-launch after install unless you intend to; use the launcher / Leanback row on TV.
+Activity: `chat.clevertree/.app.MainActivity`. Do not auto-launch after install unless you intend to; use the launcher / Leanback row on TV.
+
+LAN watch-together device smoke (two authorized adb devices): `npm run smoke:watch-lan` — see [`watch-together.md`](./watch-together.md).
 
 ## Local IRC notifications (APK)
 

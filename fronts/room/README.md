@@ -6,7 +6,8 @@ Shared room chrome for web embed, full page, Relay side panel, and the Android A
 - **Production / APK shell:** [`live.html`](live.html) — query `channel`, `api`, `title`, `collection`, `topic`, `theme`, `ai` (no seeds)
 - **Channel policy:** [`channel-policy.json`](channel-policy.json) — `network_channels` (`#web`, `#ga-general`, `#il-general`, `#staff`, `#alerts`) ship in every picker; repos with `listed: false` (Flashback, PT, SongWalker, SNESology, Staff) appear only when the host passes `channel` / `data-channel` / `siteChannels` (Staff is also a network channel)
 - **`#web` SI panel:** [`si/web/panel.md`](si/web/panel.md) — front-door routing desk (regions + new-channel requests)
-- **`#staff` SI panel:** [`si/staff/panel.md`](si/staff/panel.md) — ops desk (approvals, `!mcp`; same fronts pattern as `#web`)
+- **`#staff` SI panel:** [`si/staff/panel.md`](si/staff/panel.md) — ops desk + live `<ct-health>` / `<ct-mcp-auth>` (MCP)
+- **`#inbox` SI panel:** [`si/inbox/panel.md`](si/inbox/panel.md) — admin `<ct-mail>` via MCP `mail_*`
 
 - **Chat server:** room menu → Settings (`localStorage` `clevertree.room.apiBase.v1`, default `api.clevertree.chat`)
 - **Add channel / search:** icon + Search in the channel menu; LIST/WHO on the connected host (Channels | People). People open Direct `@nick` (`clevertree.room.queries.v1`). Custom channels: `clevertree.room.customChannels.v1` (no per-channel server)
@@ -16,9 +17,10 @@ Shared room chrome for web embed, full page, Relay side panel, and the Android A
 
 Shared UI copy lives under [`i18n/`](i18n/) (`en.json`, `he.json`, `index.json`). The loader is [`i18n.js`](i18n.js).
 
-- Auto-detect: browser/device locale (`navigator.languages` on web; system locale on Android/iOS) picks a known pack (e.g. Hebrew devices → `he` + RTL). Override with `?lang=he`, mount `{ lang }`, or `localStorage.clevertree.room.lang`.
-- Order: explicit `lang` → saved `clevertree.room.lang` → **page default** → browser/device locale → `en`.
-- Page default (e.g. a Hebrew landing page): `<meta name="clevertree:default-lang" content="he">`, mount `{ defaultLang: "he" }`, `?defaultLang=he` on `live.html` / `embed.html`, or Android/iOS `ClevertreeRoomConfig(defaultLang = "he")`. It only applies when the visitor has not picked a language.
+- Settings **Language** select: **Default** | pack codes (en / he). Default clears `localStorage.clevertree.room.lang` and follows page attribute then OS/browser. Explicit pack writes that key.
+- Resolve order: mount/query `lang` (not Default) → saved pack pref → **page default** (`defaultLang` / meta) → browser/device locale → `en`.
+- Page default (e.g. a Hebrew landing page): `<meta name="clevertree:default-lang" content="he">`, mount `{ defaultLang: "he" }`, `?defaultLang=he` on `live.html` / `embed.html`, or Android/iOS `ClevertreeRoomConfig(defaultLang = "he")`.
+- Per-line Translate / Show original uses **active UI lang vs message script only** — other cached `translations[lang]` rows are ignored for display.
 - Pack `meta.dir` drives RTL (Hebrew) without Hebrew-specific CSS branches.
 - Adding a language later: drop `i18n/{code}.json`, list it in `index.json`, run `node scripts/embed_room_i18n.js` (also run by sync scripts), sync assets — no Android/iOS API rewiring.
 - English remains the fallback for missing keys / unknown codes.

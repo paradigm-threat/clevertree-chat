@@ -1,8 +1,8 @@
 # AI backends protocol (posted)
 
-**Status (MCP-only cutover):** Host `CLEVERTREE_LIVE_AI=0` — governor drains, `!question`, ASR/VL, and heuristic claim auto-file are **paused**. Curation runs via Cursor/Grok MCP ([`curation-mcp.md`](./curation-mcp.md)). This file is **dormant protocol** for a future isolated peer that *calls* MCP as a client — never tools *on* MCP, and not part of an MCP auditor’s job.
+**Status:** Governance is **MCP-only** ([`curation-mcp.md`](./curation-mcp.md)). There is **no host governor SI** interpreting this file. Use this doc as a **provider/model reference** for metered on-demand workers (especially history translation via Groq→Bedrock). `CLEVERTREE_LIVE_AI=0` keeps ASR / `!question` / claim auto-drain paused; `CLEVERTREE_TRANSLATE=1` can still run the translate worker alone.
 
-This file is the **backend protocol**: which metered peers exist, which models to use, how often jobs run, rates, reply shapes, and cross-check. A single **governor** SI reads this file and interprets it in the simplest way possible. It publishes a runtime snapshot runners use, and may dispatch scheduled drains / cross-check completes.
+Optional future isolated peers may *call* MCP as clients — never as tools *on* MCP.
 
 Debate fairness and filing policy stay in `rules.md`. **Do not** put API keys or AWS secrets here. Keys live only in host env (`GROQ_API_KEY`, `AKAMAI_INFERENCE_API_KEY`, `AWS_*`).
 
@@ -16,7 +16,7 @@ Automation and AI tasks are written here, not programmed as standing exceptions 
 
 | Name | Role | Base (code default) | When to use |
 |---|---|---|---|
-| **bedrock** | Primary text SI (promo / metered) | AWS Bedrock Converse (`us-east-2`) | First choice for investigate / translate / governor text |
+| **bedrock** | Primary text SI (promo / metered) | AWS Bedrock Converse (`us-east-2`) | First choice for investigate / translate failover |
 | **groq** | Cheap peer + Whisper + vision | `https://api.groq.com/openai/v1` | Text failover; ASR + VL stay here |
 | **akamai** | Open-weight peer (Serverless Inference beta) | `https://api.akamai-inference.com/v1` | Text peer when key exists / cross-check; skip if no key |
 

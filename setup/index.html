@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Setup · Clevertree Chat</title>
+  <meta name="description" content="How Clevertree Chat passkeys and Remember this device work — no Google account required. Passphrase, USB keys, KeePassXC, or any WebAuthn authenticator.">
+  <meta name="theme-color" content="#F2F4EF">
+  <link rel="canonical" href="https://clevertree.chat/setup">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Clevertree Chat">
+  <meta property="og:title" content="Setup · Clevertree Chat">
+  <meta property="og:description" content="Passkeys and Remember this device without storing your password. Google is optional.">
+  <meta property="og:url" content="https://clevertree.chat/setup">
+  <meta property="og:image" content="https://clevertree.chat/images/og-default.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://clevertree.chat/images/og-default.jpg">
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <script>
+    try {
+      var t = localStorage.getItem("ct-theme") || localStorage.getItem("clevertree.room.theme");
+      if (t === "dark" || t === "light" || t === "system") document.documentElement.dataset.theme = t;
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/assets/theme.css">
+  <link rel="stylesheet" href="/assets/site.css">
+</head>
+<body class="page-setup">
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-head">
+    <div class="wrap nav">
+      <a class="wordmark" href="/">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 79V21 M50 56L26 35 M26 35V23 M26 35H38 M50 43L73 22 M73 22H61 M73 22V34 M50 70L77 55 M77 55H65 M77 55V67" fill="none" stroke="currentColor" stroke-width="6.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Clevertree Chat</span>
+      </a>
+      <nav class="nav-primary" aria-label="Primary">
+        <a href="/">Room</a>
+        <a href="/extension">Extension</a>
+        <a href="/setup" aria-current="page">Setup</a>
+        <a href="/dev">Dev</a>
+        <a href="/forest">Forest</a>
+      </nav>
+      <button type="button" class="theme" data-theme-toggle aria-label="Switch theme">◐</button>
+    </div>
+  </header>
+  <main id="main">
+    <section class="wrap prose">
+      <span class="kicker">IDENTITY</span>
+      <h1>Passkeys &amp; Remember this device</h1>
+      <p class="lead">Clevertree does <strong>not</strong> require a Google account. Chat works with a nick passphrase alone. A passkey is optional convenience so this device can unlock without retyping — and the passphrase is never stored in the browser.</p>
+
+      <h2>1. Passphrase only (always works)</h2>
+      <p>Room menu → <strong>Identity security</strong>. Unlock a reserved nick with your passphrase. Leave “Remember this device” unchecked if you prefer to enter it each session. You are unlocked for that visit when the status says <strong>Unlocked as …</strong>.</p>
+
+      <h2>2. Save a passkey (any authenticator)</h2>
+      <p>After unlock, check <strong>Remember this device with a passkey</strong>, or tap <strong>Register passkey</strong>. The browser will offer whatever authenticators it supports — for example:</p>
+      <ul class="ext-bullets">
+        <li><strong>USB FIDO2 key</strong> (YubiKey, Titan, …) — plug in, PIN/touch</li>
+        <li><strong>KeePassXC</strong> (or another password manager with WebAuthn) + browser extension</li>
+        <li><strong>OS / browser store</strong> on the machine you are using</li>
+        <li><strong>Phone</strong> only if you intentionally choose “another device” and <em>create</em> the passkey on the phone</li>
+      </ul>
+      <p>Do this first on <a href="https://clevertree.chat/">https://clevertree.chat</a> (HTTPS). The Chrome extension side panel cannot create the first passkey for the Clevertree site — open the website instead.</p>
+      <p>Status after a successful bind: <strong>Passkey saved — this device will unlock next time.</strong> If bind fails, you still see <strong>Unlocked</strong> plus a clear <strong>passkey not saved: …</strong> reason — enter the passphrase next time.</p>
+
+      <h2>3. Phone hybrid (optional)</h2>
+      <p>Use a phone QR only when you mean the passkey to live on the phone. Bluetooth on both devices. Creating on the phone during Register is required before Sign-in via phone will work. “No applicable passkeys” means none exist for Clevertree on that phone yet.</p>
+
+      <h2>4. USB key on Ubuntu (optional)</h2>
+      <pre><code>sudo apt install libfido2-1 fido2-tools
+fido2-token -L</code></pre>
+      <p>Then Register passkey → choose the security key. No Google account involved.</p>
+
+      <h2>5. Chrome + Google Password Manager (optional tip)</h2>
+      <p>If you already use Chrome signed into Google, you <em>may</em> store a passkey in Google Password Manager. That is one convenience path — not a Clevertree requirement.</p>
+
+      <h2>Builders</h2>
+      <p>Internal notes: <a href="https://github.com/paradigm-threat/clevertree-chat/blob/main/docs/auth.md">docs/auth.md</a> · <a href="https://github.com/paradigm-threat/clevertree-chat/blob/main/docs/nicks.md">docs/nicks.md</a></p>
+
+      <p class="cta">
+        <a class="button primary" href="/">Open the room →</a>
+        <a class="button secondary" href="/extension">Extension</a>
+      </p>
+    </section>
+  </main>
+  <footer class="site-foot">
+    <div class="wrap foot-grid">
+      <div class="foot-brand">
+        <strong>Clevertree Chat</strong>
+        <p>A public room with an SI panel. People speak; SI curates. It never votes or takes sides.</p>
+      </div>
+      <nav class="foot-col" aria-label="Use">
+        <p class="foot-title">Use</p>
+        <a href="/#room">Public room</a>
+        <a href="/extension">Extension</a>
+        <a href="/setup">Setup</a>
+        <a href="https://chromewebstore.google.com/detail/clevertree-chat/pbhcpphmeikecencojgnblfkmejfmgol" rel="noopener">Chrome Web Store</a>
+      </nav>
+      <nav class="foot-col" aria-label="Build">
+        <p class="foot-title">Build</p>
+        <a href="/dev">Dev brief</a>
+        <a href="https://github.com/paradigm-threat/clevertree-chat">GitHub</a>
+        <a href="https://gitlab.com/clevertree/clevertree-chat">GitLab</a>
+        <a href="https://api.clevertree.chat/chat">API host</a>
+      </nav>
+      <nav class="foot-col" aria-label="Rooms">
+        <p class="foot-title">Rooms</p>
+        <a href="https://myproblem.app">MyProblem</a>
+        <a href="https://flashbackrepository.org">Flashback</a>
+        <a href="/forest">Forest manifesto</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="/assets/site.js"></script>
+</body>
+</html>

@@ -1,16 +1,18 @@
 # Clevertree curation + fleet MCP
 
-**Clients:** **Grok** (xAI) and **Cursor** speak to this MCP — they are the curators of record while `CLEVERTREE_LIVE_AI=0`. Host inference is paused; any future vendor peer calls MCP as an isolated *client* — never as a tool on this endpoint. Ignore host-inference / governor ops if they appear in old docs; curation is SoT + queues via these tools. Other connectors (Gmail, GitHub, …) are **not** this MCP.
+**Clients:** **Grok** (xAI) and **Cursor** speak to this MCP — they are the curators of record. Host governor SI is **retired**; `CLEVERTREE_LIVE_AI=0` pauses ASR/`!question`/claim auto-drain. On-demand translate uses host worker + tools `flag_translations` / `get_translation_status` (same SQLite cache as the room — MCP does **not** call Groq/Bedrock in-tool). Ignore host-governor ops in old docs. Other connectors (Gmail, GitHub, …) are **not** this MCP.
 **Auth model:** [mcp-acl.md](./mcp-acl.md) — public curation read; authenticated write; **fleet observe + mesh sync + inbox are admin-only**.
 **Rule store:** `get_rules` returns posted comments SoT `rules.md` (else bundled defaults).
 
 ## Use cases
 
-| | Use case 1 (default) | Use case 2 |
-|--|--|--|
-| Auth | None (anonymous) | `Authorization: Bearer …` (IRC mint or ops token) |
-| Job | **Audit** — backlog/rules/SoT; report only | Propose / approve / **mesh sync** / mail / SSH-advanced ops |
-| Start | `list_curation_tasks` → `modes.audit` | Same + `modes.write` + `list_fleet_tasks.mesh_sync_loop` |
+| | Use case 1 (default) | Use case 1b (auditor) | Use case 2 |
+|--|--|--|--|
+| Auth | None (anonymous) | Bearer `role=auditor` | Bearer admin / reviewer |
+| Job | **Audit** — backlog/rules/SoT; report only | Grade decisions via `submit_assessment`; optional md/image evidence on Bunny | Propose / approve / **mesh sync** / mail / SSH-advanced ops |
+| Start | `list_curation_tasks` → `modes.audit` | `modes.auditor` | `modes.write` + `list_fleet_tasks.mesh_sync_loop` |
+
+Instruction / `AGENTS.md` / skills edits stay on **GitLab** Issues/MRs (`ai-audit`, `rules-feedback`) — not MCP write. Assessment evidence: **`.md` + images only** under smart folders `assessments/{YYYY}/{MM}/{type}/{key}/{id}/`.
 
 ## Endpoints
 
@@ -36,6 +38,14 @@ Exact order is also in `initialize.instructions`, `list_curation_tasks.cold_star
 6. `get_decide_context(tip=…)` — default tip `web` if unsure
 7. **STOP** — markdown findings only (see `cold_start.deliverable`). No fleet/mail without admin Bearer.
 
+## Auditor path (use case 1b)
+
+1. `mcp_auth_begin` `{"agent_label":"grok-auditor","requested_role":"auditor"}` → admin `!mcp allow` → `mcp_auth_complete`
+2. `list_approvals` / `get_alert` (public) to pick a subject
+3. `submit_assessment` with `grade` + `subject` (append-only; short `#staff` notice)
+4. Optional `upload_assessment_artifact` (`report.md` or PNG) into the assessment’s Bunny smart folder
+5. **STOP** — for standing-instruction changes open a GitLab Issue/MR; do not `propose_sot` unless a human asks
+
 ## Mesh sync (use case 2 admin)
 
 After IRC auth, default fleet path (no SSH, no Fleet UI):
@@ -49,15 +59,20 @@ SSH-backed `ops_sync` / `ops_repair` / `ops_update` / ownership / known_hosts ar
 
 Host wiring: colocated `relay-ops` on pub1 (`RELAY_OPS_URL=http://127.0.0.1:7780`). Install/update: [`infra/deploy-relay-ops-pub1.sh`](../infra/deploy-relay-ops-pub1.sh). Laptop reverse tunnel is not required.
 
+## Browser SI (same MCP)
+
+`#staff` `<ct-health>` / `<ct-mcp-auth>` and `#inbox` `<ct-mail>` are SI MCP clients. Unlocking `clevertree` Identity auto-mints a browser Bearer (no extra UI, no `!mcp allow`). Guests cannot call `mail_*` / fleet admin tools. Pending agent codes copy from `<ct-mcp-auth>` (never from `#staff` chat).
+
 ## Periodic poll (agents)
 
 `check_updates(cursor?, tips?, include_queues?, persist_cursor?)`:
 
 - **`cursor`** = **last scanned** journal seq after this window (not last returned alert). `0` / missing = oldest retained seq.
 - **`counts.claims_actionable`** = pending claims that are not HistServ topic spam; prefer this over raw `claims`.
+- **`counts.assessments_open`** + **`assessment_ids_sample`** = open auditor assessments (same poll — use `get_assessment`; no extra list call just to discover feedback).
 - **`spam_backlog_only`** / **`audit_hint`** — when spam dominates, summarize once; do not inspect every spam claim.
-- **`needs_attention` / `work_remaining`** = journal window, actionable backlog, or spam-only pile.
-- **`actionable_work`** = alerts needing review or non-spam queues (approvals/questions/claims_actionable).
+- **`needs_attention` / `work_remaining`** = journal window, actionable backlog (incl. open assessments), or spam-only pile.
+- **`actionable_work`** = alerts needing review or non-spam queues (approvals/questions/claims_actionable/assessments_open).
 - **`persist_cursor`** defaults **false**. Set `true` with `agent_id` to store a host watermark (not a SoT write). Prefer explicit `set_agent_cursor` when you want to persist.
 - Digests also land in IRC **`#alerts`** (virtual tip `alerts` in `list_tips` / `get_tip`).
 - Journal retention: see response `journal_retention_*` and [`alerts.md`](./alerts.md).
@@ -85,7 +100,7 @@ See live `GET /mcp` or `list_curation_tasks` / `list_fleet_tasks`. Use `starter_
 
 1. `mcp_auth_begin` `{agent_label, requested_role?}`.
 2. Human (SASL admin) PMs bridge: `!mcp allow <challenge_id>`.
-3. Copy code from **Fleet UI Auth banner** (or IRC PM) — optional UI; IRC PM is enough.
+3. Copy code from **Staff MCP Auth panel** (`<ct-mcp-auth>`) or IRC PM — never from `#staff` chat.
 4. `mcp_auth_complete` `{challenge_id, code}` → Bearer; pass as `Authorization` on admin tools.
 5. Mesh: `fleet_drift` → `irc_resync` → `fleet_drift`. Inbox: `mail_list` / `mail_read`.
 6. Prompt helper: `prompts/get` name=`irc_write_auth`.

@@ -88,12 +88,37 @@
     "theme.toLight": "Switch room to light theme",
     "theme.toDark": "Switch room to dark theme",
     "lang.label": "Language",
+    "lang.default": "Default",
     "lang.selectAria": "Chat room language",
     "lang.switchShort": "Language: {name}",
     "trans.originalAria": "Original message",
     "trans.good": "Good translation",
     "trans.improve": "Translation could be improved",
     "trans.limitReached": "Feedback limit reached (5 max)",
+    "trans.translate": "Translate",
+    "trans.pending": "Translating…",
+    "trans.retry": "Retry translate",
+    "trans.showOriginal": "Show original",
+    "trans.showTranslation": "Show translation",
+    "menu.translate": "Translation",
+    "menu.autoTranslate": "Auto-translate visible lines",
+    "menu.autoTranslateHint": "Only requests translation for lines in view (max 3 at a time). Scroll to cover older history.",
+    "menu.watchTogether": "Watch together (LAN)",
+    "menu.watchLan": "LAN broadcast / listen",
+    "menu.watchLanHint": "Discover nearby Clevertree apps sharing a video (on by default).",
+    "menu.watchNotify": "Notifications",
+    "menu.watchNotifyHint": "Show when someone nearby starts Watch together.",
+    "menu.watchAuto": "Auto-connect",
+    "menu.watchAutoHint": "Automatically join a new LAN broadcast (off by default).",
+    "menu.watchFs": "Remote fullscreen",
+    "menu.watchFsEnter": "Auto enter",
+    "menu.watchFsMirror": "Enter & exit",
+    "menu.watchFsOff": "Off",
+    "menu.watchFsHint": "Auto enter (default): remotes go fullscreen when joining or when the host does. Enter & exit also follows host exit. Off keeps your view.",
+    "menu.networkLibrary": "Network library",
+    "menu.networkLibraryHint": "Browse SMB shares or DLNA media servers on your LAN. Available in the Clevertree app.",
+    "menu.networkBrowseSmb": "Browse SMB…",
+    "menu.networkBrowseDlna": "Browse DLNA…",
     "nick.label": "Name",
     "nick.prefix": "Nick:",
     "nick.locked": "Locked",
@@ -114,8 +139,14 @@
     "nick.reservedBody": "“{nick}” is a reserved name. Enter the NickServ / admin passphrase to unlock it. Soft-claim without a password is not allowed.",
     "nick.reservedPassword": "Passphrase",
     "nick.reservedPasswordRequired": "Enter the passphrase to continue.",
-    "nick.reservedSavePassword": "Remember this device",
+    "nick.reservedSavePassword": "Remember this device with a passkey",
     "nick.rememberNeedsPasskey": "Passkeys unavailable here — enter passphrase each session (password is never saved).",
+    "nick.rememberBinding": "Saving a passkey on this device (password is never stored)…",
+    "nick.rememberBindOk": "Passkey saved — this device will unlock next time.",
+    "nick.rememberBindFailed": "Unlocked — passkey not saved: {reason}. Enter passphrase next time. See clevertree.chat/setup",
+    "nick.rememberUnsupportedOrigin": "Unlocked — passkey can't be created in this browser shell. Open https://clevertree.chat to save one (password is never stored).",
+    "nick.showPassphrase": "Show passphrase",
+    "nick.hidePassphrase": "Hide passphrase",
     "nick.reservedUnlock": "Unlock",
     "nick.reservedCancel": "Cancel",
     "nick.reservedRequired": "“{nick}” needs a passphrase before you can use it.",
@@ -219,7 +250,10 @@
     "chat.channelMenu": "IRC channels",
     "chat.searchLog": "Search log…",
     "chat.searchAria": "Search chat history",
-    "chat.filterAttr": "Filter by attribution",
+    "chat.filterAttr": "Filter by topic",
+    "chat.filterMenu": "Filter & search",
+    "chat.filterMenuAria": "Filter and search chat log",
+    "chat.filterSearchActive": "Search: {q}",
     "chat.history": "Public IRC channel messages",
     "chat.searchChannels": "Search channels",
     "chat.searchChannelsAria": "Search channels",
@@ -389,8 +423,33 @@
     "theme.toLight": "עבור לערכת נושא בהירה",
     "theme.toDark": "עבור לערכת נושא כהה",
     "lang.label": "שפה",
+    "lang.default": "ברירת מחדל",
     "lang.selectAria": "שפת חדר הצ׳אט",
     "lang.switchShort": "שפה: {name}",
+    "trans.translate": "תרגם",
+    "trans.pending": "מתרגם…",
+    "trans.retry": "נסה שוב לתרגם",
+    "trans.showOriginal": "הצג מקור",
+    "trans.showTranslation": "הצג תרגום",
+    "menu.translate": "תרגום",
+    "menu.autoTranslate": "תרגום אוטומטי לשורות גלויות",
+    "menu.autoTranslateHint": "מבקש תרגום רק לשורות שבתצוגה (עד 3 במקביל). גללו להיסטוריה ישנה יותר.",
+    "menu.watchTogether": "צפייה משותפת (רשת מקומית)",
+    "menu.watchLan": "שידור / האזנה ברשת המקומית",
+    "menu.watchLanHint": "גילוי אפליקציות Clevertree קרובות שמשתפות וידאו (ברירת מחדל: פעיל).",
+    "menu.watchNotify": "התראות",
+    "menu.watchNotifyHint": "הצג כאשר מישהו בקרבת מקום מתחיל צפייה משותפת.",
+    "menu.watchAuto": "התחברות אוטומטית",
+    "menu.watchAutoHint": "הצטרף אוטומטית לשידור LAN חדש (ברירת מחדל: כבוי).",
+    "menu.watchFs": "מסך מלא במכשירים מרוחקים",
+    "menu.watchFsEnter": "כניסה אוטומטית",
+    "menu.watchFsMirror": "כניסה ויציאה",
+    "menu.watchFsOff": "כבוי",
+    "menu.watchFsHint": "כניסה אוטומטית (ברירת מחדל): מכשירים מרוחקים עוברים למסך מלא בהצטרפות או כשהמארח עושה זאת. כניסה ויציאה עוקבים גם אחרי יציאת המארח. כבוי משאיר את התצוגה שלך.",
+    "menu.networkLibrary": "ספריית רשת",
+    "menu.networkLibraryHint": "עיון בשיתופי SMB או שרתי DLNA ברשת המקומית. זמין באפליקציית Clevertree.",
+    "menu.networkBrowseSmb": "עיון ב־SMB…",
+    "menu.networkBrowseDlna": "עיון ב־DLNA…",
     "trans.originalAria": "הודעה מקורית",
     "trans.good": "תרגום טוב",
     "trans.improve": "התרגום דורש שיפור",
@@ -415,8 +474,14 @@
     "nick.reservedBody": "«{nick}» הוא כינוי שמור. הזינו את סיסמת NickServ / המנהל כדי לפתוח אותו. אין soft-claim בלי סיסמה.",
     "nick.reservedPassword": "סיסמה",
     "nick.reservedPasswordRequired": "הזינו סיסמה כדי להמשיך.",
-    "nick.reservedSavePassword": "זכור את המכשיר הזה",
+    "nick.reservedSavePassword": "זכור את המכשיר הזה עם מפתח גישה",
     "nick.rememberNeedsPasskey": "מפתחות גישה אינם זמינים כאן — יש להזין סיסמה בכל הפעלה (הסיסמה לא נשמרת).",
+    "nick.rememberBinding": "שומרים מפתח גישה במכשיר זה (הסיסמה לא נשמרת)…",
+    "nick.rememberBindOk": "מפתח הגישה נשמר — המכשיר ייפתח בפעם הבאה.",
+    "nick.rememberBindFailed": "נפתח — מפתח הגישה לא נשמר: {reason}. בפעם הבאה הזינו סיסמה. ראו clevertree.chat/setup",
+    "nick.rememberUnsupportedOrigin": "נפתח — לא ניתן ליצור מפתח גישה במעטפת דפדפן זו. פתחו https://clevertree.chat כדי לשמור (הסיסמה לא נשמרת).",
+    "nick.showPassphrase": "הצג סיסמה",
+    "nick.hidePassphrase": "הסתר סיסמה",
     "nick.reservedUnlock": "פתיחה",
     "nick.reservedCancel": "ביטול",
     "nick.reservedRequired": "«{nick}» דורש סיסמה לפני השימוש.",
@@ -520,7 +585,10 @@
     "chat.channelMenu": "ערוצי IRC",
     "chat.searchLog": "חיפוש ביומן…",
     "chat.searchAria": "חיפוש בהיסטוריית הצ׳אט",
-    "chat.filterAttr": "סינון לפי ייחוס",
+    "chat.filterAttr": "סינון לפי נושא",
+    "chat.filterMenu": "סינון וחיפוש",
+    "chat.filterMenuAria": "סינון וחיפוש ביומן הצ׳אט",
+    "chat.filterSearchActive": "חיפוש: {q}",
     "chat.history": "הודעות ערוץ IRC ציבורי",
     "chat.searchChannels": "חיפוש ערוצים",
     "chat.searchChannelsAria": "חיפוש ערוצים",
@@ -674,20 +742,55 @@
         root.localStorage ||
         (typeof localStorage !== "undefined" ? localStorage : null);
       if (!ls) return "";
-      return normalizeCode(ls.getItem(LANG_PREF_KEY) || "");
+      var raw = String(ls.getItem(LANG_PREF_KEY) || "")
+        .trim()
+        .toLowerCase();
+      if (!raw || raw === "default") return "";
+      return normalizeCode(raw);
     } catch (e) {
       return "";
     }
   }
 
-  function writeStoredLang(code) {
-    var c = normalizeCode(code);
-    if (!c) return;
+  /**
+   * UI preference: "default" (follow OS / page attribute) or a pack code.
+   */
+  function readStoredLangPref() {
     try {
       var ls =
         root.localStorage ||
         (typeof localStorage !== "undefined" ? localStorage : null);
-      if (ls) ls.setItem(LANG_PREF_KEY, c);
+      if (!ls) return "default";
+      var raw = String(ls.getItem(LANG_PREF_KEY) || "")
+        .trim()
+        .toLowerCase();
+      if (!raw || raw === "default") return "default";
+      var c = normalizeCode(raw);
+      return c && packKnown(c) ? c : "default";
+    } catch (e) {
+      return "default";
+    }
+  }
+
+  function writeStoredLang(code) {
+    var raw = String(code || "")
+      .trim()
+      .toLowerCase();
+    try {
+      var ls =
+        root.localStorage ||
+        (typeof localStorage !== "undefined" ? localStorage : null);
+      if (!ls) return;
+      if (!raw || raw === "default") {
+        ls.removeItem(LANG_PREF_KEY);
+        return;
+      }
+      var c = normalizeCode(raw);
+      if (!c) {
+        ls.removeItem(LANG_PREF_KEY);
+        return;
+      }
+      ls.setItem(LANG_PREF_KEY, c);
     } catch (e) {}
   }
 
@@ -859,11 +962,16 @@
 
   /**
    * Resolve active language:
-   * explicit mount/query → stored preference → page default (mount
-   * defaultLang or meta clevertree:default-lang) → browser/device locale → en
+   * explicit mount/query (not "default") → stored pack preference → page
+   * default (mount defaultLang or meta clevertree:default-lang) →
+   * browser/device locale → en.
+   * Stored "default" / cleared pref means follow page attribute then OS.
    */
   function resolveLang(explicit, defaultLang) {
-    var forced = normalizeCode(explicit);
+    var raw = String(explicit || "")
+      .trim()
+      .toLowerCase();
+    var forced = raw === "default" ? "" : normalizeCode(explicit);
     if (forced) return forced;
     var stored = readStoredLang();
     if (stored && packKnown(stored)) return stored;
@@ -1007,6 +1115,8 @@
     detectLang: detectLang,
     resolveLang: resolveLang,
     writeStoredLang: writeStoredLang,
+    readStoredLang: readStoredLang,
+    readStoredLangPref: readStoredLangPref,
     applyTo: applyTo,
     applyDocument: applyDocument,
     registerPack: registerPack,

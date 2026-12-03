@@ -134,7 +134,7 @@ class AssembleAndPreviewTests(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
 
-    def test_investigate_assemble_respects_profile(self):
+    def test_investigate_assemble_and_preview(self):
         path = context_profile.profiles_dir() / "ga-general.json"
         path.write_text(
             json.dumps(
@@ -149,15 +149,17 @@ class AssembleAndPreviewTests(unittest.TestCase):
             encoding="utf-8",
         )
         with mock.patch(
-            "clevertree_chat.investigate._context_lines",
+            "clevertree_chat.question._context_lines",
             return_value=["<alice> hello claim", "<bob> counter point"],
         ):
             messages, recipe = investigate.assemble_context("ga-general", "fees")
             self.assertEqual(len(messages), 2)
-            self.assertIn("Keep axes short.", messages[0]["content"])
-            self.assertFalse(recipe["pin"])
-            self.assertEqual(recipe["abuse_cues"], 0)
-            # preview_context matches assemble
+            self.assertIn("READ-ONLY Q&A", messages[0]["content"])
+            self.assertIn("fees", messages[1]["content"])
+            self.assertEqual(recipe.get("topic"), "ga-general")
+            self.assertTrue(recipe.get("question"))
+            self.assertEqual(recipe.get("context_lines"), 2)
+            # preview_context matches assemble; profile still returned separately
             code, body = dispatch(
                 {
                     "action": "preview_context",
@@ -170,7 +172,9 @@ class AssembleAndPreviewTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(body.get("ok"))
         self.assertEqual(body["messages"], messages)
-        self.assertEqual(body["recipe"]["focus"], recipe["focus"])
+        self.assertEqual(body["recipe"]["topic"], recipe["topic"])
+        self.assertEqual(body["profile"].get("system_addendum"), "Keep axes short.")
+        self.assertFalse(body["profile"].get("include_pin"))
 
     def test_translate_assemble_and_preview(self):
         rows = [{"id": "m1", "nick": "alice", "body": "שלום"}]

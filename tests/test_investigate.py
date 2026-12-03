@@ -40,12 +40,13 @@ class QuotaInvestigateTests(unittest.TestCase):
                 "CLEVERTREE_INVESTIGATE_COOLDOWN_S": "600",
                 "CLEVERTREE_INVESTIGATE_DAILY_MAX": "2",
                 "CLEVERTREE_INVESTIGATE": "1",
+                "CLEVERTREE_LIVE_AI": "1",
             },
             clear=False,
         )
         self.env.start()
         self.addCleanup(self.env.stop)
-        # Point live_root at tmp via irc_log_cache
+        # Point live_root at tmp (quota imports from irc_log_cache).
         self.live = mock.patch(
             "clevertree_chat.quota.live_root",
             return_value=self.root,
@@ -53,7 +54,7 @@ class QuotaInvestigateTests(unittest.TestCase):
         self.live.start()
         self.addCleanup(self.live.stop)
         self.live2 = mock.patch(
-            "clevertree_chat.investigate.live_root",
+            "clevertree_chat.irc_log_cache.live_root",
             return_value=self.root,
         )
         self.live2.start()
@@ -91,6 +92,7 @@ class InvestigateEnqueueTests(unittest.TestCase):
                 "CLEVERTREE_INVESTIGATE": "1",
                 "CLEVERTREE_INVESTIGATE_COOLDOWN_S": "0",
                 "CLEVERTREE_INVESTIGATE_DAILY_MAX": "48",
+                "CLEVERTREE_LIVE_AI": "1",
             },
             clear=False,
         )
@@ -98,8 +100,8 @@ class InvestigateEnqueueTests(unittest.TestCase):
         self.addCleanup(self.env.stop)
         for target in (
             "clevertree_chat.quota.live_root",
-            "clevertree_chat.investigate.live_root",
             "clevertree_chat.irc_log_cache.live_root",
+            "clevertree_chat.question.live_root",
         ):
             p = mock.patch(target, return_value=self.root)
             p.start()
@@ -112,7 +114,7 @@ class InvestigateEnqueueTests(unittest.TestCase):
             replies.append((topic, body, nick))
 
         # Patch recent context empty
-        with mock.patch("clevertree_chat.investigate.recent", return_value=[]):
+        with mock.patch("clevertree_chat.question.recent", return_value=[]):
             result = investigate.request_investigate(
                 "mp-general",
                 focus="fees",
@@ -121,10 +123,11 @@ class InvestigateEnqueueTests(unittest.TestCase):
             )
         self.assertTrue(result["ok"])
         job_id = result["job_id"]
-        path = self.root / "queue" / "investigate" / f"{job_id}.json"
+        path = self.root / "queue" / "questions" / f"{job_id}.json"
         self.assertTrue(path.is_file())
         data = json.loads(path.read_text())
-        self.assertEqual(data["kind"], "investigate")
+        self.assertEqual(data["kind"], "question")
+        self.assertEqual(data["command"], "investigate")
         self.assertEqual(data["status"], "pending")
         self.assertEqual(data["focus"], "fees")
         # No debate job.json minted

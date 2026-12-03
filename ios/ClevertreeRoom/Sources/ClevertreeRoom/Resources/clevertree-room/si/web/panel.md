@@ -28,6 +28,14 @@ One chat suggestion, listed here only after SI curation (spam / fraud / scam che
 
 - **[ninite.com](https://ninite.com)** — simple multi-installer for Windows. Recommended by `Quad1d` in `#web`.
 
+## Local weather & map
+
+Week forecast (enable a place if you have not yet) and a sample Israel map for routing demos:
+
+<ct-weather view="week"></ct-weather>
+
+<ct-map size="m" src="https://api.clevertree.chat/fixtures/maps/il-demo.kml"></ct-map>
+
 ## Need a channel that doesn't exist?
 
 Ask here in `#web`. Describe the place, interest, or group you want. Admins approve new channels — that process is still being written. Until then, say what you need and someone will note the request.

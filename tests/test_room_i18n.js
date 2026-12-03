@@ -87,6 +87,11 @@ assert.strictEqual(auto.t("rail.hideChat"), "צ׳אט");
 store["clevertree.room.lang"] = "en";
 auto.activate("");
 assert.strictEqual(auto.lang, "en", "stored preference wins over navigator");
+assert.strictEqual(auto.readStoredLangPref(), "en");
+auto.writeStoredLang("");
+assert.strictEqual(auto.readStoredLangPref(), "default");
+auto.activate("default", "", "");
+assert.strictEqual(auto.lang, "he", "Default follows navigator after clear");
 
 /* Page default (Hebrew landing page): beats navigator, loses to stored pref. */
 const store2 = {};

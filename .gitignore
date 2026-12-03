@@ -1,5 +1,6 @@
 .vercel
 .env*
+.venv-gemini/
 __pycache__/
 *.pyc
 var/
@@ -8,6 +9,8 @@ test-results/
 playwright-report/
 blob-report/
 .playwright/
+.tmp-*/
+.tmp-*
 android/local.properties
 android/**/build/
 android/.gradle/
@@ -19,5 +22,6 @@ ios/**/*.xcodeproj/
 ios/**/xcuserdata/
 ios/dist/
 dist/chrome-web-store/
+downloads/*.apk
 .cursor/mcp.json
 .cursor/mcp.local.json

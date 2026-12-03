@@ -46,7 +46,8 @@ def _truthy(name: str, default: str = "1") -> bool:
 
 
 def governor_enabled() -> bool:
-    return _truthy("CLEVERTREE_GOVERNOR", "1")
+    # Default off — MCP governance only; no host governor SI.
+    return _truthy("CLEVERTREE_GOVERNOR", "0")
 
 
 def _int_env(name: str, default: int) -> int:

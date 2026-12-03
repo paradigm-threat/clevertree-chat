@@ -307,6 +307,36 @@
     };
   }
 
+  var PLAY_TIMEOUT_MS = 20000;
+
+  function withTimeout(promise, ms, errorCode) {
+    return new Promise(function (resolve) {
+      var settled = false;
+      var timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        resolve({ ok: false, error: errorCode || "timeout" });
+      }, ms);
+      Promise.resolve(promise).then(
+        function (v) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(v);
+        },
+        function (err) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve({
+            ok: false,
+            error: (err && err.name) || errorCode || "rejected",
+          });
+        }
+      );
+    });
+  }
+
   function tryPlay(cur) {
     var p;
     try {
@@ -314,32 +344,36 @@
     } catch (e) {
       p = Promise.reject(e);
     }
-    return Promise.resolve(p).then(
-      function () {
-        if (active !== cur) return { ok: false, superseded: true };
-        setState({
-          playing: true,
-          needsPlay: false,
-          error: state.error === "no-video" ? "no-video" : "",
-        });
-        emit("play");
-        return { ok: true, needsPlay: false };
-      },
-      function (err) {
-        if (active !== cur) return { ok: false, superseded: true };
-        if (isBlocked(err)) {
-          setState({ playing: false, needsPlay: true, error: "" });
-          emit("needs-play");
-          return { ok: false, needsPlay: true };
+    return withTimeout(
+      Promise.resolve(p).then(
+        function () {
+          if (active !== cur) return { ok: false, superseded: true };
+          setState({
+            playing: true,
+            needsPlay: false,
+            error: state.error === "no-video" ? "no-video" : "",
+          });
+          emit("play");
+          return { ok: true, needsPlay: false };
+        },
+        function (err) {
+          if (active !== cur) return { ok: false, superseded: true };
+          if (isBlocked(err)) {
+            setState({ playing: false, needsPlay: true, error: "" });
+            emit("needs-play");
+            return { ok: false, needsPlay: true };
+          }
+          setState({ playing: false, needsPlay: false, error: "play-failed" });
+          emit("error", { message: String((err && err.message) || err || "") });
+          return {
+            ok: false,
+            needsPlay: false,
+            error: String((err && err.message) || err),
+          };
         }
-        setState({ playing: false, needsPlay: false, error: "play-failed" });
-        emit("error", { message: String((err && err.message) || err || "") });
-        return {
-          ok: false,
-          needsPlay: false,
-          error: String((err && err.message) || err),
-        };
-      }
+      ),
+      PLAY_TIMEOUT_MS,
+      "play_timeout"
     );
   }
 
@@ -431,6 +465,13 @@
       }
       return Promise.resolve();
     }
+    try {
+      exitCssFullscreen();
+    } catch (eFs) {}
+    if (lastFsEmit) {
+      lastFsEmit = false;
+      emit("fullscreen_exit");
+    }
     active = null;
     var prevOwner = cur.owner;
     var prevUrl = cur.url;
@@ -513,7 +554,9 @@
         el.playsInline = true;
         el.setAttribute("playsinline", "");
         el.controls = opts.controls !== false;
-        el.preload = "metadata";
+        /* auto: TV WebViews (esp. Fire) often stall at HAVE_METADATA with
+         * preload=metadata + remote MP4; auto starts buffering for play(). */
+        el.preload = opts.preload != null ? String(opts.preload) : "auto";
         /* Only set CORS mode when caller asks — many CDNs lack ACAO and
          * anonymous mode would block decode entirely. Tracks use blob: URLs. */
         if (opts.crossOrigin) el.crossOrigin = opts.crossOrigin;
@@ -646,6 +689,9 @@
     (document.head || document.documentElement).appendChild(s);
   }
 
+  var fsChangeBound = false;
+  var lastFsEmit = false;
+
   function exitCssFullscreen() {
     if (!active || !active.el) return;
     try {
@@ -655,53 +701,120 @@
     if (bak && bak.parentNode) bak.parentNode.removeChild(bak);
   }
 
-  function fullscreen() {
-    if (!active || active.kind !== "video") return false;
+  function isFullscreen() {
+    if (!active || !active.el) return false;
     var el = active.el;
     try {
-      if (document.fullscreenElement === el || el.classList.contains("ct-media-fs")) {
-        if (document.exitFullscreen) document.exitFullscreen();
-        exitCssFullscreen();
-        return true;
+      if (document.fullscreenElement === el) return true;
+      if (document.webkitFullscreenElement === el) return true;
+    } catch (e) {}
+    try {
+      if (el.classList && el.classList.contains("ct-media-fs")) return true;
+    } catch (e2) {}
+    return false;
+  }
+
+  function emitFullscreenState() {
+    var on = isFullscreen();
+    if (on === lastFsEmit) return;
+    lastFsEmit = on;
+    emit(on ? "fullscreen" : "fullscreen_exit");
+  }
+
+  function ensureFsChangeListener() {
+    if (fsChangeBound || typeof document === "undefined") return;
+    fsChangeBound = true;
+    function onFsChange() {
+      emitFullscreenState();
+    }
+    try {
+      document.addEventListener("fullscreenchange", onFsChange);
+      document.addEventListener("webkitfullscreenchange", onFsChange);
+    } catch (e) {}
+  }
+
+  function enterCssFullscreen(el) {
+    if (!el) return false;
+    ensureFsStyle();
+    ensureFsChangeListener();
+    try {
+      if (!document.querySelector(".ct-media-fs-backdrop")) {
+        var bak = document.createElement("button");
+        bak.type = "button";
+        bak.className = "ct-media-fs-backdrop";
+        bak.setAttribute("aria-label", "Exit fullscreen");
+        bak.onclick = function () {
+          exitFullscreen();
+        };
+        (document.body || document.documentElement).appendChild(bak);
       }
+      el.classList.add("ct-media-fs");
+      emitFullscreenState();
+      return true;
+    } catch (e2) {
+      return false;
+    }
+  }
+
+  /** Enter fullscreen only (no-op if already FS). Prefer native, CSS fallback for TV WebViews. */
+  function enterFullscreen() {
+    if (!active || active.kind !== "video") return false;
+    ensureFsChangeListener();
+    if (isFullscreen()) return true;
+    var el = active.el;
+    try {
       if (el.requestFullscreen) {
         var p = el.requestFullscreen();
         if (p && typeof p.then === "function") {
-          p.catch(function () {
+          p.then(function () {
+            emitFullscreenState();
+          }).catch(function () {
             enterCssFullscreen(el);
           });
+        } else {
+          emitFullscreenState();
         }
         return true;
       }
       if (el.webkitRequestFullscreen) {
         el.webkitRequestFullscreen();
+        emitFullscreenState();
         return true;
       }
       if (el.webkitEnterFullscreen) {
         el.webkitEnterFullscreen();
+        emitFullscreenState();
         return true;
       }
     } catch (e) {}
     return enterCssFullscreen(el);
   }
 
-  function enterCssFullscreen(el) {
-    if (!el) return false;
-    ensureFsStyle();
-    try {
-      var bak = document.createElement("button");
-      bak.type = "button";
-      bak.className = "ct-media-fs-backdrop";
-      bak.setAttribute("aria-label", "Exit fullscreen");
-      bak.onclick = function () {
-        exitCssFullscreen();
-      };
-      (document.body || document.documentElement).appendChild(bak);
-      el.classList.add("ct-media-fs");
+  /** Exit fullscreen only (no-op if not FS). */
+  function exitFullscreen() {
+    if (!active || !active.el) {
+      exitCssFullscreen();
+      lastFsEmit = false;
       return true;
-    } catch (e2) {
-      return false;
     }
+    if (!isFullscreen()) return true;
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen();
+      } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      }
+    } catch (e) {}
+    exitCssFullscreen();
+    emitFullscreenState();
+    return true;
+  }
+
+  /** Toggle fullscreen (UI button). */
+  function fullscreen() {
+    if (!active || active.kind !== "video") return false;
+    if (isFullscreen()) return exitFullscreen();
+    return enterFullscreen();
   }
 
   function subscribe(fn) {
@@ -731,6 +844,9 @@
     stop: stop,
     stopWithin: stopWithin,
     fullscreen: fullscreen,
+    enterFullscreen: enterFullscreen,
+    exitFullscreen: exitFullscreen,
+    isFullscreen: isFullscreen,
     setVolume: setVolume,
     getVolume: getVolume,
     subscribe: subscribe,

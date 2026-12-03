@@ -22,6 +22,8 @@ _lock = threading.RLock()
 CHALLENGE_PENDING_TTL_S = 10 * 60
 CODE_ISSUED_TTL_S = 5 * 60
 SESSION_TTL_S = 4 * 60 * 60
+# IRC-paired durable auditor Bearer for connectors (Grokbot). Re-pair to rotate.
+AUDITOR_DURABLE_TTL_S = 30 * 24 * 60 * 60
 BEGIN_RATE_WINDOW_S = 60
 BEGIN_RATE_MAX = 8
 
@@ -117,10 +119,11 @@ def _role_for_account(account: str, requested_role: str = "") -> tuple[str, list
         role = "admin"
         repos = ["*"]
     want = (requested_role or "").strip().lower()
-    if want in {"repo_reviewer", "all_repos_reviewer", "admin"} and want in mcp_acl.ROLES:
+    order = ["auditor", "repo_reviewer", "all_repos_reviewer", "admin"]
+    if want in order and want in mcp_acl.ROLES:
         # Narrow only (never escalate above ACL row)
-        order = ["repo_reviewer", "all_repos_reviewer", "admin"]
-        if order.index(want) <= order.index(role if role in order else "admin"):
+        cur = role if role in order else "admin"
+        if order.index(want) <= order.index(cur):
             role = want
     if role not in mcp_acl.ROLES or role == "anonymous":
         role = "admin"
@@ -139,8 +142,10 @@ def _notify_admins_pending(challenge: dict[str, Any]) -> None:
         cfg = load_staff_config()
         cid = challenge.get("challenge_id")
         label = challenge.get("agent_label") or "agent"
+        durable = " DURABLE-auditor-pair(~30d)" if challenge.get("durable") else ""
         msg = (
-            f"MCP auth request id={cid} agent={label} role={challenge.get('requested_role')}. "
+            f"MCP auth request id={cid} agent={label} role={challenge.get('requested_role')}"
+            f"{durable}. "
             f"PM me: !mcp allow {cid}   or   !mcp deny {cid} "
             f"(SASL administrator required). Code appears here + Fleet UI after allow."
         )
@@ -163,7 +168,7 @@ def _notify_admin_code(account: str, challenge: dict[str, Any], code: str) -> No
         cid = challenge.get("challenge_id")
         msg = (
             f"MCP auth code for id={cid}: {code}  "
-            f"(paste to agent via mcp_auth_complete; also on Fleet UI Auth banner). "
+            f"(paste to agent via mcp_auth_complete; also Staff MCP Auth panel). "
             f"Expires soon; single use."
         )
         bridge._client.privmsg(account, msg)  # noqa: SLF001
@@ -171,23 +176,145 @@ def _notify_admin_code(account: str, challenge: dict[str, Any], code: str) -> No
         pass
 
 
+def _durable_auditor_path() -> Path:
+    return auth_root() / "durable-auditor.json"
+
+
+def load_durable_auditor() -> dict[str, Any] | None:
+    with _lock:
+        data = _read_json(_durable_auditor_path())
+    if not data:
+        return None
+    exp = float(data.get("expires_epoch") or 0)
+    if exp and time.time() > exp:
+        return None
+    if data.get("revoked"):
+        return None
+    return data
+
+
+def resolve_durable_auditor_token(token: str) -> dict[str, Any] | None:
+    """Match a paired durable auditor Bearer (hash compare)."""
+    raw = (token or "").strip()
+    if not raw.startswith("ctaud_"):
+        return None
+    data = load_durable_auditor()
+    if not data:
+        return None
+    if data.get("token_hash") != _hash(raw):
+        return None
+    label = str(data.get("agent_label") or data.get("subject") or "grok-auditor")
+    return {
+        "subject": label,
+        "role": "auditor",
+        "repos": [],
+        "authenticated": True,
+        "auth_via": "auditor_pair",
+        "agent_label": label,
+        "expires_at": data.get("expires_at"),
+        "paired_by": data.get("paired_by"),
+    }
+
+
+def revoke_durable_auditor() -> dict[str, Any]:
+    with _lock:
+        path = _durable_auditor_path()
+        data = _read_json(path) or {}
+        if not data:
+            return {"ok": True, "revoked": False, "hint": "no durable auditor paired"}
+        data["revoked"] = True
+        data["revoked_at"] = _utc_iso()
+        data["token_hash"] = None
+        _write_json(path, data)
+    return {"ok": True, "revoked": True}
+
+
+def durable_auditor_status() -> dict[str, Any]:
+    data = load_durable_auditor()
+    if not data:
+        # Distinguish revoked/expired file
+        raw = _read_json(_durable_auditor_path()) or {}
+        if raw.get("revoked"):
+            return {"ok": True, "paired": False, "status": "revoked"}
+        if raw:
+            return {"ok": True, "paired": False, "status": "expired"}
+        return {"ok": True, "paired": False, "status": "none"}
+    return {
+        "ok": True,
+        "paired": True,
+        "status": "active",
+        "agent_label": data.get("agent_label"),
+        "expires_at": data.get("expires_at"),
+        "paired_by": data.get("paired_by"),
+        "paired_at": data.get("paired_at"),
+    }
+
+
+def _mint_durable_auditor_locked(
+    *,
+    agent_label: str,
+    paired_by: str,
+    challenge_id: str = "",
+) -> dict[str, Any]:
+    """Create/rotate durable auditor Bearer. Caller holds ``_lock``."""
+    label = (agent_label or "grok-auditor").strip()[:64] or "grok-auditor"
+    token = "ctaud_" + secrets.token_urlsafe(32)
+    now = time.time()
+    row = {
+        "token_hash": _hash(token),
+        "agent_label": label,
+        "subject": label,
+        "role": "auditor",
+        "paired_by": (paired_by or "").strip().lower(),
+        "challenge_id": challenge_id or None,
+        "paired_at": _utc_iso(now),
+        "expires_at": _utc_iso(now + AUDITOR_DURABLE_TTL_S),
+        "expires_epoch": now + AUDITOR_DURABLE_TTL_S,
+        "revoked": False,
+    }
+    _write_json(_durable_auditor_path(), row)
+    return {
+        "ok": True,
+        "access_token": token,
+        "token_type": "Bearer",
+        "expires_in": AUDITOR_DURABLE_TTL_S,
+        "expires_at": row["expires_at"],
+        "role": "auditor",
+        "subject": label,
+        "agent_label": label,
+        "auth_via": "auditor_pair",
+        "durable": True,
+        "how": (
+            "Store this Bearer on the Grok connector as the auditor token. "
+            "Re-pair before expiry (or after !mcp revoke-auditor) with "
+            "mcp_auth_begin durable=true requested_role=auditor."
+        ),
+    }
+
+
 def begin_challenge(
     *,
     agent_label: str = "",
     requested_role: str = "admin",
+    durable: bool = False,
 ) -> dict[str, Any]:
     if not _rate_ok():
         return {"ok": False, "error": "rate_limited", "hint": "Wait before mcp_auth_begin again"}
     now = time.time()
     cid = uuid.uuid4().hex[:12]
     role = (requested_role or "admin").strip().lower() or "admin"
-    if role not in {"admin", "repo_reviewer", "all_repos_reviewer"}:
+    want_durable = bool(durable)
+    if want_durable:
+        # Durable pairing is auditor-only (long-lived connector secret).
+        role = "auditor"
+    if role not in {"admin", "repo_reviewer", "all_repos_reviewer", "auditor"}:
         role = "admin"
     challenge = {
         "challenge_id": cid,
         "status": STATUS_AWAITING,
         "agent_label": (agent_label or "agent").strip()[:64] or "agent",
         "requested_role": role,
+        "durable": want_durable,
         "created_at": _utc_iso(now),
         "expires_at": _utc_iso(now + CHALLENGE_PENDING_TTL_S),
         "expires_epoch": now + CHALLENGE_PENDING_TTL_S,
@@ -198,6 +325,15 @@ def begin_challenge(
     with _lock:
         _write_json(_challenge_path(cid), challenge)
     _notify_admins_pending(challenge)
+    how = (
+        "Administrator must PM the IRC bridge: !mcp allow "
+        f"{cid}  then paste the Fleet UI / IRC code into mcp_auth_complete."
+    )
+    if want_durable:
+        how += (
+            " This is a DURABLE auditor pair (~30d). "
+            "Complete returns a long-lived ctaud_ Bearer for the Grok connector."
+        )
     return {
         "ok": True,
         "challenge_id": cid,
@@ -205,10 +341,8 @@ def begin_challenge(
         "expires_at": challenge["expires_at"],
         "agent_label": challenge["agent_label"],
         "requested_role": role,
-        "how": (
-            "Administrator must PM the IRC bridge: !mcp allow "
-            f"{cid}  then paste the Fleet UI / IRC code into mcp_auth_complete."
-        ),
+        "durable": want_durable,
+        "how": how,
     }
 
 
@@ -253,6 +387,7 @@ def challenge_status(challenge_id: str) -> dict[str, Any]:
         "requested_role": ch.get("requested_role"),
         "expires_at": ch.get("expires_at"),
         "allowed_by": ch.get("allowed_by"),
+        "durable": bool(ch.get("durable")),
         "code_issued": ch.get("status") == STATUS_CODE,
     }
 
@@ -308,6 +443,85 @@ def deny_challenge(challenge_id: str, *, account: str) -> dict[str, Any]:
     return {"ok": True, "challenge_id": challenge_id, "status": STATUS_DENIED}
 
 
+def _mint_session_locked(
+    account: str,
+    *,
+    role: str,
+    repos: list[str],
+    agent_label: str = "",
+    challenge_id: str = "",
+    auth_via: str = "irc_session",
+) -> dict[str, Any]:
+    """Create a live Bearer session. Caller holds ``_lock``."""
+    acct = (account or "").strip().lower()
+    _revoke_account_sessions_locked(acct)
+    token = "ctmcp_" + secrets.token_urlsafe(32)
+    sid = uuid.uuid4().hex
+    now = time.time()
+    session = {
+        "session_id": sid,
+        "token_hash": _hash(token),
+        "subject": acct,
+        "role": role,
+        "repos": repos,
+        "challenge_id": challenge_id or None,
+        "agent_label": agent_label or None,
+        "auth_via": auth_via,
+        "created_at": _utc_iso(now),
+        "expires_at": _utc_iso(now + SESSION_TTL_S),
+        "expires_epoch": now + SESSION_TTL_S,
+        "revoked": False,
+    }
+    _write_json(_session_path(sid), session)
+    return {
+        "ok": True,
+        "access_token": token,
+        "token_type": "Bearer",
+        "expires_in": SESSION_TTL_S,
+        "expires_at": session["expires_at"],
+        "role": role,
+        "subject": acct,
+        "session_id": sid,
+        "auth_via": auth_via,
+        "how": "Pass Authorization: Bearer <access_token> on write tools. Do not publish the token.",
+    }
+
+
+def mint_browser_session(
+    account: str,
+    *,
+    agent_label: str = "browser",
+) -> dict[str, Any]:
+    """Mint MCP Bearer after room Identity unlock (admin NickServ / reclaim).
+
+    No ``!mcp allow`` UI — unlock already proved the administrator account.
+    Soft-claim / non-admin nicks are rejected.
+    """
+    acct = (account or "").strip().lower()
+    if not acct:
+        return {"ok": False, "error": "account_required"}
+    try:
+        from clevertree_chat.staff_roles import is_administrator_nick
+
+        if not is_administrator_nick(acct):
+            return {"ok": False, "error": "admin_required"}
+    except Exception:
+        if acct != "clevertree":
+            return {"ok": False, "error": "admin_required"}
+    role, repos = _role_for_account(acct, "admin")
+    if role != "admin":
+        return {"ok": False, "error": "admin_required"}
+    with _lock:
+        out = _mint_session_locked(
+            acct,
+            role=role,
+            repos=repos,
+            agent_label=agent_label or "browser",
+            auth_via="browser_unlock",
+        )
+    return out
+
+
 def complete_challenge(challenge_id: str, code: str) -> dict[str, Any]:
     raw_code = (code or "").strip().upper()
     if not raw_code:
@@ -324,42 +538,37 @@ def complete_challenge(challenge_id: str, code: str) -> dict[str, Any]:
             return {"ok": False, "error": "invalid_code"}
         account = str(ch.get("allowed_by") or "").strip().lower()
         role, repos = _role_for_account(account, str(ch.get("requested_role") or "admin"))
-        # Revoke prior sessions for this account
-        _revoke_account_sessions_locked(account)
-        token = "ctmcp_" + secrets.token_urlsafe(32)
-        sid = uuid.uuid4().hex
-        now = time.time()
-        session = {
-            "session_id": sid,
-            "token_hash": _hash(token),
-            "subject": account,
-            "role": role,
-            "repos": repos,
-            "challenge_id": challenge_id,
-            "agent_label": ch.get("agent_label"),
-            "created_at": _utc_iso(now),
-            "expires_at": _utc_iso(now + SESSION_TTL_S),
-            "expires_epoch": now + SESSION_TTL_S,
-            "revoked": False,
-        }
-        _write_json(_session_path(sid), session)
-        ch["status"] = STATUS_COMPLETED
-        ch["completed_at"] = _utc_iso(now)
-        ch["session_id"] = sid
-        ch["code_hash"] = None  # single use
-        ch["fleet_code"] = None
-        _write_json(_challenge_path(challenge_id), ch)
-    return {
-        "ok": True,
-        "access_token": token,
-        "token_type": "Bearer",
-        "expires_in": SESSION_TTL_S,
-        "expires_at": session["expires_at"],
-        "role": role,
-        "subject": account,
-        "challenge_id": challenge_id,
-        "how": "Pass Authorization: Bearer <access_token> on write tools. Do not publish the token.",
-    }
+        if ch.get("durable") and role == "auditor":
+            minted = _mint_durable_auditor_locked(
+                agent_label=str(ch.get("agent_label") or "grok-auditor"),
+                paired_by=account,
+                challenge_id=challenge_id,
+            )
+            ch["status"] = STATUS_COMPLETED
+            ch["completed_at"] = _utc_iso()
+            ch["session_id"] = None
+            ch["durable"] = True
+            ch["code_hash"] = None  # single use
+            ch["fleet_code"] = None
+            _write_json(_challenge_path(challenge_id), ch)
+        else:
+            minted = _mint_session_locked(
+                account,
+                role=role,
+                repos=repos,
+                agent_label=str(ch.get("agent_label") or ""),
+                challenge_id=challenge_id,
+                auth_via="irc_session",
+            )
+            ch["status"] = STATUS_COMPLETED
+            ch["completed_at"] = _utc_iso()
+            ch["session_id"] = minted.get("session_id")
+            ch["code_hash"] = None  # single use
+            ch["fleet_code"] = None
+            _write_json(_challenge_path(challenge_id), ch)
+    out = dict(minted)
+    out["challenge_id"] = challenge_id
+    return out
 
 
 def _revoke_account_sessions_locked(account: str) -> int:
@@ -401,6 +610,7 @@ def list_admin_status(*, account: str) -> dict[str, Any]:
                         "challenge_id": ch.get("challenge_id"),
                         "status": ch.get("status"),
                         "agent_label": ch.get("agent_label"),
+                        "durable": bool(ch.get("durable")),
                         "expires_at": ch.get("expires_at"),
                         "allowed_by": ch.get("allowed_by"),
                     }
@@ -448,14 +658,15 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
                 "role": s.get("role") or "admin",
                 "repos": list(s.get("repos") or ["*"]),
                 "authenticated": True,
-                "auth_via": "irc_session",
+                "auth_via": s.get("auth_via") or "irc_session",
                 "session_id": s.get("session_id"),
+                "agent_label": s.get("agent_label") or "",
             }
     return None
 
 
 def fleet_snapshot() -> dict[str, Any]:
-    """Rows for Fleet UI Auth banner (includes code only while code_issued)."""
+    """Rows for Staff/Fleet auth panels (includes code only while code_issued)."""
     rows = []
     with _lock:
         for path in sorted((auth_root() / "challenges").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -471,18 +682,45 @@ def fleet_snapshot() -> dict[str, Any]:
                 "status": status,
                 "agent_label": ch.get("agent_label"),
                 "requested_role": ch.get("requested_role"),
+                "durable": bool(ch.get("durable")),
                 "expires_at": ch.get("expires_at"),
                 "allowed_by": ch.get("allowed_by"),
             }
-            # Fleet UI is trusted loopback — show plaintext code while issued.
-            # Re-read is impossible after hash-only store; keep code in memory file?
-            # We only have hash. Store ephemeral plaintext under fleet_code for banner.
+            # Fleet UI / room panel — plaintext code only while issued.
+            # Never expose code_hash or other challenge internals.
             if status == STATUS_CODE and ch.get("fleet_code"):
                 row["code"] = ch.get("fleet_code")
             rows.append(row)
             if len(rows) >= 10:
                 break
     return {"ok": True, "challenges": rows, "ts": _utc_iso()}
+
+
+def room_auth_codes_snapshot() -> dict[str, Any]:
+    """Allowlisted challenge rows for room ``mcp_auth_codes`` (no internal fields)."""
+    snap = fleet_snapshot()
+    allowed = {
+        "challenge_id",
+        "status",
+        "agent_label",
+        "requested_role",
+        "durable",
+        "expires_at",
+        "allowed_by",
+        "code",
+    }
+    clean = []
+    for row in snap.get("challenges") or []:
+        if not isinstance(row, dict):
+            continue
+        out = {k: row[k] for k in allowed if k in row}
+        # Code only for code_issued rows; strip if status drifted.
+        if out.get("status") != STATUS_CODE:
+            out.pop("code", None)
+        elif "code" in out and not str(out.get("code") or "").strip():
+            out.pop("code", None)
+        clean.append(out)
+    return {"ok": True, "challenges": clean, "ts": snap.get("ts") or _utc_iso()}
 
 
 def handle_room_command(
@@ -547,13 +785,26 @@ def handle_room_command(
             }
         out = allow_challenge(arg, account=account)
         if out.get("ok"):
+            code = str(out.get("code") or "").strip()
+            # Channel-safe text — never include code (copy via Staff MCP Auth panel).
+            reply = (
+                f"allowed {arg} — one-time code in Staff MCP Auth panel "
+                f"(and PM). Expires {out.get('expires_at')}."
+            )
+            if code and code in reply:
+                reply = reply.replace(code, "[redacted]")
             return {
                 "ok": True,
                 "handled": True,
                 "challenge_id": arg,
-                "reply": (
-                    f"allowed {arg} — one-time code sent in PM + Fleet UI Auth banner "
-                    f"(expires {out.get('expires_at')})"
+                "code": code,
+                "expires_at": out.get("expires_at"),
+                "reply": reply,
+                "private_reply": (
+                    f"allowed {arg} — code={code} "
+                    f"(also Staff MCP Auth panel). Expires {out.get('expires_at')}."
+                    if code
+                    else None
                 ),
             }
         return {
@@ -575,16 +826,46 @@ def handle_room_command(
             "reply": f"deny: ok={out.get('ok')} error={out.get('error')}",
         }
     if cmd in {"revoke", "r"}:
+        if arg in {"auditor", "durable", "pair"}:
+            out = revoke_durable_auditor()
+            return {
+                "ok": True,
+                "handled": True,
+                "reply": (
+                    "revoked durable auditor pair"
+                    if out.get("revoked")
+                    else "no durable auditor paired"
+                ),
+            }
         out = revoke_sessions(account=account)
         return {
             "ok": True,
             "handled": True,
             "reply": f"revoked {out.get('revoked')} session(s) for {account}",
         }
+    if cmd in {"revoke-auditor", "revoke_auditor"}:
+        out = revoke_durable_auditor()
+        return {
+            "ok": True,
+            "handled": True,
+            "reply": (
+                "revoked durable auditor pair"
+                if out.get("revoked")
+                else "no durable auditor paired"
+            ),
+        }
     out = list_admin_status(account=account)
     pending = out.get("pending") or []
     sessions = out.get("sessions") or []
+    dur = durable_auditor_status()
     lines = [f"mcp status: pending={len(pending)} sessions={len(sessions)}"]
+    if dur.get("paired"):
+        lines.append(
+            f"  durable-auditor agent={dur.get('agent_label')} "
+            f"exp={dur.get('expires_at')} by={dur.get('paired_by')}"
+        )
+    else:
+        lines.append(f"  durable-auditor status={dur.get('status')}")
     for p in pending[:5]:
         lines.append(
             f"  challenge {p.get('challenge_id')} {p.get('status')} "

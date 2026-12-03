@@ -64,7 +64,14 @@ def _who_browse_channels() -> list[str]:
     except Exception:
         pass
     if not channels:
-        channels = ["#web", "#ga-general", "#il-general", "#staff", "#alerts"]
+        channels = [
+            "#web",
+            "#ga-general",
+            "#il-general",
+            "#staff",
+            "#alerts",
+            "#inbox",
+        ]
     pt = normalize_channel("#pt")
     if pt not in {c.lower() for c in channels}:
         channels.append(pt)

@@ -15,7 +15,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-ROLES = frozenset({"anonymous", "repo_reviewer", "all_repos_reviewer", "admin"})
+ROLES = frozenset(
+    {"anonymous", "auditor", "repo_reviewer", "all_repos_reviewer", "admin"}
+)
 
 # Tools anyone may call without auth (read-only).
 PUBLIC_READ_TOOLS = frozenset(
@@ -35,9 +37,21 @@ PUBLIC_READ_TOOLS = frozenset(
         "get_queue_item",
         "list_approvals",  # summaries only; payloads stripped for anon
         "get_drain_report",
+        "get_translation_status",
+        "list_pending_translations",
+        "list_assessments",
+        "get_assessment",
         "mcp_auth_begin",
         "mcp_auth_status",
         "mcp_auth_complete",
+    }
+)
+
+# Append-only AI-on-AI feedback — auditor (or admin); never SoT commit.
+ASSESSMENT_WRITE_TOOLS = frozenset(
+    {
+        "submit_assessment",
+        "upload_assessment_artifact",
     }
 )
 
@@ -49,6 +63,7 @@ WRITE_TOOLS = frozenset(
         "decide_approval",
         "drain_ready",
         "write_drain_report",
+        "flag_translations",
         # Advanced SSH-backed fleet jobs (not the default mesh sync path).
         "ops_sync",
         "ops_index_warm",
@@ -168,8 +183,10 @@ def resolve_principal(authorization: str | None = None, subject: str | None = No
 
     Auth paths (first match wins):
     1. Shared ops Bearer ``CLEVERTREE_MCP_WRITE_TOKEN`` / ``CLEVERTREE_IRC_OPS_TOKEN``
-       (break-glass / Cursor stdio with AUTO_AUTH).
-    2. IRC-minted session Bearer from ``mcp_auth`` (``ctmcp_…``).
+       (break-glass / Cursor stdio with AUTO_AUTH) — role admin unless subject narrows.
+    2. Long-lived auditor Bearer ``CLEVERTREE_MCP_AUDITOR_TOKEN`` (Grokbot etc.) —
+       **always** role=auditor; never escalate.
+    3. IRC-minted session Bearer from ``mcp_auth`` (``ctmcp_…``, ~4h).
 
     A bare ``subject`` claim never authenticates by itself.
     """
@@ -182,6 +199,7 @@ def resolve_principal(authorization: str | None = None, subject: str | None = No
         or os.environ.get("CLEVERTREE_IRC_OPS_TOKEN")
         or ""
     ).strip()
+    auditor_tok = (os.environ.get("CLEVERTREE_MCP_AUDITOR_TOKEN") or "").strip()
     # Stdio/Cursor only: set CLEVERTREE_MCP_AUTO_AUTH=1 so the process env token
     # authenticates writes without a Bearer header. Never enable on public HTTP hosts.
     auto = (os.environ.get("CLEVERTREE_MCP_AUTO_AUTH") or "").strip().lower() in {
@@ -217,7 +235,30 @@ def resolve_principal(authorization: str | None = None, subject: str | None = No
             "auth_via": "ops_token",
         }
 
-    # 2) IRC session Bearer
+    # 2) Env bootstrap auditor token (never admin / never SoT write)
+    if auditor_tok and token and token == auditor_tok:
+        label = sub or (os.environ.get("CLEVERTREE_MCP_AUDITOR_SUBJECT") or "grok-auditor").strip()
+        return {
+            "subject": label or "grok-auditor",
+            "role": "auditor",
+            "repos": [],
+            "authenticated": True,
+            "auth_via": "auditor_token",
+            "agent_label": label or "grok-auditor",
+        }
+
+    # 3) IRC-paired durable auditor Bearer (ctaud_…, ~30d; rotate via re-pair)
+    if token:
+        try:
+            from clevertree_chat import mcp_auth
+
+            paired = mcp_auth.resolve_durable_auditor_token(token)
+            if paired and paired.get("authenticated"):
+                return paired
+        except Exception:
+            pass
+
+    # 4) IRC session Bearer (~4h)
     if token:
         try:
             from clevertree_chat import mcp_auth
@@ -229,7 +270,7 @@ def resolve_principal(authorization: str | None = None, subject: str | None = No
                     acl = load_acl()
                     row = (acl.get("subjects") or {}).get(sub) or {}
                     want = str(row.get("role") or session.get("role") or "admin").strip()
-                    order = ["repo_reviewer", "all_repos_reviewer", "admin"]
+                    order = ["auditor", "repo_reviewer", "all_repos_reviewer", "admin"]
                     cur = session.get("role") or "admin"
                     if want in order and cur in order and order.index(want) <= order.index(cur):
                         session = dict(session)
@@ -267,7 +308,9 @@ def authorize_tool(
     name = (tool or "").strip()
     role = principal.get("role") or "anonymous"
 
-    known = PUBLIC_READ_TOOLS | WRITE_TOOLS | ADMIN_ONLY_TOOLS
+    known = (
+        PUBLIC_READ_TOOLS | WRITE_TOOLS | ADMIN_ONLY_TOOLS | ASSESSMENT_WRITE_TOOLS
+    )
     if name not in known:
         # Typos must not look like auth failures
         return {"ok": False, "error": "unknown_tool"}
@@ -288,6 +331,24 @@ def authorize_tool(
     if name in PUBLIC_READ_TOOLS:
         return {"ok": True, "error": ""}
 
+    if name in ASSESSMENT_WRITE_TOOLS:
+        if not principal.get("authenticated"):
+            return {
+                "ok": False,
+                "error": "authentication_required_for_assessment",
+                "hint": (
+                    "Request auditor Bearer: mcp_auth_begin requested_role=auditor "
+                    "→ admin !mcp allow → mcp_auth_complete"
+                ),
+            }
+        if role in {"auditor", "admin"}:
+            return {"ok": True, "error": ""}
+        return {
+            "ok": False,
+            "error": "auditor_required",
+            "hint": "submit_assessment / upload_assessment_artifact need role=auditor (or admin)",
+        }
+
     if not principal.get("authenticated"):
         return {
             "ok": False,
@@ -296,6 +357,14 @@ def authorize_tool(
                 "Use case 1 (audit) is read-only. For use case 2 set "
                 "Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN"
             ),
+        }
+
+    # Auditors cannot use SoT write / fleet mutate tools
+    if role == "auditor":
+        return {
+            "ok": False,
+            "error": "write_denied",
+            "hint": "auditor may only submit_assessment / upload_assessment_artifact",
         }
 
     if name == "decide_approval":

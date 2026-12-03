@@ -26,6 +26,22 @@ class ClevertreeTvTest {
             ClevertreeTv.mediaCommandForKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.ACTION_UP),
         )
         assertNull(ClevertreeTv.mediaCommandForKey(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN))
+        assertEquals(
+            "scale",
+            ClevertreeTv.mediaCommandForKey(KeyEvent.KEYCODE_PROG_BLUE, KeyEvent.ACTION_DOWN),
+        )
+        assertEquals(
+            "spu",
+            ClevertreeTv.mediaCommandForKey(KeyEvent.KEYCODE_CAPTIONS, KeyEvent.ACTION_DOWN),
+        )
+        assertEquals(
+            "spu",
+            ClevertreeTv.mediaCommandForKey(KeyEvent.KEYCODE_PROG_GREEN, KeyEvent.ACTION_DOWN),
+        )
+        assertEquals(
+            "spu",
+            ClevertreeTv.mediaCommandForKey(KeyEvent.KEYCODE_INFO, KeyEvent.ACTION_DOWN),
+        )
     }
 
     @Test

@@ -325,6 +325,8 @@ def request_translations(
     if not lang or lang not in history_db.supported_langs():
         raise ValueError("unsupported_lang")
     ids = [str(x or "").strip() for x in (message_ids or []) if str(x or "").strip()]
+    # Cap per request (room/MCP share this); worker still batches further.
+    ids = ids[:16]
     t = str(topic or "").strip().lower() or "web"
     # Ensure ring is hydrated into SQLite before lookup.
     try:
@@ -349,6 +351,53 @@ def request_translations(
         "cached": result["cached"],
         "queued": result["queued"],
         "same_lang": result["same_lang"],
+    }
+
+
+def translation_status(
+    *,
+    message_ids: list[Any],
+    target_lang: str,
+) -> dict[str, Any]:
+    """Status-only lookup for reconnect / MCP — never enqueues."""
+    lang = history_db.normalize_lang(target_lang)
+    if not lang or lang not in history_db.supported_langs():
+        raise ValueError("unsupported_lang")
+    ids = [str(x or "").strip() for x in (message_ids or []) if str(x or "").strip()]
+    res = history_db.translation_status(ids, lang)
+    cached: dict[str, Any] = {}
+    same_lang: list[str] = []
+    queued: list[str] = []
+    failed: list[str] = []
+    missing: list[str] = []
+    for mid, entry in (res.get("statuses") or {}).items():
+        st = str(entry.get("status") or "")
+        if st == "ready" and entry.get("text"):
+            cached[mid] = {
+                "text": entry["text"],
+                "provider": entry.get("provider") or "",
+                "model": entry.get("model") or "",
+                "thumbs_up": entry.get("thumbs_up") or 0,
+                "thumbs_down": entry.get("thumbs_down") or 0,
+            }
+        elif st == "same_lang":
+            same_lang.append(mid)
+        elif st in {"pending", "leased"}:
+            queued.append(mid)
+        elif st == "failed":
+            failed.append(mid)
+        else:
+            missing.append(mid)
+    return {
+        "ok": True,
+        "target_lang": lang,
+        "statuses": res.get("statuses") or {},
+        "cached": cached,
+        "same_lang": same_lang,
+        "queued": queued,
+        "failed": failed,
+        "missing": missing,
+        "enabled": enabled(),
     }
 
 

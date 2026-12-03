@@ -1,0 +1,1212 @@
+/**
+ * Clevertree Watch Together (LAN group-watch) — URL + playhead sync, not screen cast.
+ *
+ * Prefs clevertree.cast.v1:
+ *   { lanBroadcast: true, notify: true, autoConnect: false,
+ *     remoteFullscreen: "enter"|"mirror"|"off" }
+ *
+ * Transport: AndroidRoom.lan* bridge (UDP multicast) when present; else
+ * BroadcastChannel fallback for same-origin multi-tab testing only.
+ *
+ *   ClevertreeWatchTogether.startFromMedia() / stopHost()
+ *   ClevertreeWatchTogether.join(session)
+ *   ClevertreeWatchTogether.mountUi(roomRoot)
+ */
+(function (root, factory) {
+  var api = factory(root);
+  root.ClevertreeWatchTogether = api;
+  if (typeof module === "object" && module.exports) module.exports = api;
+})(typeof globalThis !== "undefined" ? globalThis : typeof self !== "undefined" ? self : this, function (root) {
+  "use strict";
+
+  var PREFS_KEY = "clevertree.cast.v1";
+  var HEARTBEAT_MS = 15000;
+  var STALE_MS = 45000;
+  var SOFT_SYNC_SKEW_MS = 1500; /* heartbeat / soft drift */
+  var CONTROL_SYNC_SKEW_MS = 400; /* immediate master control */
+  var LAG_CLAMP_MS = 2000;
+  var SEEK_DEBOUNCE_MS = 150;
+  var LAG_EWMA_ALPHA = 0.3;
+  var BC_NAME = "clevertree.watch.lan.v1";
+
+  var FS_MODES = { enter: "enter", mirror: "mirror", off: "off" };
+  var FS_MODE_ORDER = ["enter", "mirror", "off"];
+
+  var defaults = {
+    lanBroadcast: true,
+    notify: true,
+    autoConnect: false,
+    remoteFullscreen: "enter",
+  };
+
+  var hostSession = null;
+  var remoteSessions = {}; // id → session
+  var lagEwma = {}; // cast_id → ms
+  var heartbeatTimer = null;
+  var pruneTimer = null;
+  var mediaUnsub = null;
+  var followingId = null;
+  var deviceId = null;
+  var stripEl = null;
+  var bc = null;
+  var listening = false;
+  var lastNotifiedId = "";
+  var boundMediaEl = null;
+  var seekDebounceTimer = null;
+  var onSeekedBound = null;
+  var onRateChangeBound = null;
+  var onFsChangeBound = null;
+  var lastHostFsSent = null;
+
+  function normalizeFsMode(v) {
+    var s = String(v || "").toLowerCase();
+    if (s === FS_MODES.mirror || s === FS_MODES.off) return s;
+    return FS_MODES.enter;
+  }
+
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function readPrefs() {
+    try {
+      var raw = localStorage.getItem(PREFS_KEY);
+      if (!raw) return Object.assign({}, defaults);
+      var o = JSON.parse(raw);
+      return {
+        lanBroadcast: o.lanBroadcast !== false,
+        notify: o.notify !== false,
+        autoConnect: !!o.autoConnect,
+        remoteFullscreen: normalizeFsMode(o.remoteFullscreen),
+      };
+    } catch (e) {
+      return Object.assign({}, defaults);
+    }
+  }
+
+  function writePrefs(patch) {
+    var cur = readPrefs();
+    if (patch && typeof patch === "object") {
+      if ("lanBroadcast" in patch) cur.lanBroadcast = !!patch.lanBroadcast;
+      if ("notify" in patch) cur.notify = !!patch.notify;
+      if ("autoConnect" in patch) cur.autoConnect = !!patch.autoConnect;
+      if ("remoteFullscreen" in patch) {
+        cur.remoteFullscreen = normalizeFsMode(patch.remoteFullscreen);
+      }
+    }
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(cur));
+    } catch (e) {}
+    applyListenState();
+    renderStrip();
+    return cur;
+  }
+
+  function getDeviceId() {
+    if (deviceId) return deviceId;
+    try {
+      deviceId = localStorage.getItem("clevertree.cast.device.v1");
+      if (!deviceId) {
+        deviceId =
+          "d-" +
+          Math.random().toString(36).slice(2, 10) +
+          Date.now().toString(36).slice(-4);
+        localStorage.setItem("clevertree.cast.device.v1", deviceId);
+      }
+    } catch (e) {
+      deviceId = "d-tmp-" + Math.random().toString(36).slice(2, 8);
+    }
+    return deviceId;
+  }
+
+  function nickHint() {
+    try {
+      var n = localStorage.getItem("clevertree.room.nick.v1");
+      if (n) return String(n).trim();
+    } catch (e) {}
+    return "guest";
+  }
+
+  function lanNative() {
+    try {
+      return root.AndroidRoom && typeof root.AndroidRoom.lanSend === "function"
+        ? root.AndroidRoom
+        : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function lanAvailable() {
+    var n = lanNative();
+    if (n && typeof n.lanAvailable === "function") {
+      try {
+        return !!n.lanAvailable();
+      } catch (e) {
+        return true;
+      }
+    }
+    return !!n;
+  }
+
+  function sendRaw(obj) {
+    var json = JSON.stringify(obj);
+    var n = lanNative();
+    if (n) {
+      try {
+        n.lanSend(json);
+      } catch (e) {}
+    }
+    try {
+      if (
+        root.webkit &&
+        root.webkit.messageHandlers &&
+        root.webkit.messageHandlers.clevertreeLan
+      ) {
+        root.webkit.messageHandlers.clevertreeLan.postMessage({ op: "send", json: json });
+      }
+    } catch (eIos) {}
+    if (bc) {
+      try {
+        bc.postMessage(obj);
+      } catch (e2) {}
+    }
+  }
+
+  function ensureBc() {
+    if (bc || typeof root.BroadcastChannel !== "function") return;
+    try {
+      bc = new root.BroadcastChannel(BC_NAME);
+      bc.onmessage = function (ev) {
+        if (ev && ev.data) onLanPayload(ev.data);
+      };
+    } catch (e) {}
+  }
+
+  function applyListenState() {
+    var prefs = readPrefs();
+    var n = lanNative();
+    if (prefs.lanBroadcast) {
+      ensureBc();
+      if (n && typeof n.lanStart === "function") {
+        try {
+          n.lanStart();
+        } catch (e) {}
+      }
+      try {
+        if (
+          root.webkit &&
+          root.webkit.messageHandlers &&
+          root.webkit.messageHandlers.clevertreeLan
+        ) {
+          root.webkit.messageHandlers.clevertreeLan.postMessage({ op: "start" });
+        }
+      } catch (eIosLan) {}
+      listening = true;
+      if (!pruneTimer) {
+        pruneTimer = setInterval(pruneRemotes, 4000);
+      }
+    } else {
+      listening = false;
+      if (n && typeof n.lanStop === "function") {
+        try {
+          n.lanStop();
+        } catch (e2) {}
+      }
+      try {
+        if (
+          root.webkit &&
+          root.webkit.messageHandlers &&
+          root.webkit.messageHandlers.clevertreeLan
+        ) {
+          root.webkit.messageHandlers.clevertreeLan.postMessage({ op: "stop" });
+        }
+      } catch (eIosLan2) {}
+      if (pruneTimer) {
+        clearInterval(pruneTimer);
+        pruneTimer = null;
+      }
+      remoteSessions = {};
+      renderStrip();
+    }
+  }
+
+  /** Called from Android bridge: AndroidRoom → ClevertreeWatchTogether.onLanMessage(json) */
+  function onLanMessage(json) {
+    try {
+      var obj = typeof json === "string" ? JSON.parse(json) : json;
+      onLanPayload(obj);
+    } catch (e) {}
+  }
+
+  function onLanPayload(obj) {
+    if (!obj || obj.v !== 1 || obj.type !== "watch") return;
+    if (obj.device_id && obj.device_id === getDeviceId()) return;
+    if (!readPrefs().lanBroadcast) return;
+
+    if (obj.op === "stop") {
+      if (obj.cast_id && remoteSessions[obj.cast_id]) {
+        delete remoteSessions[obj.cast_id];
+        delete lagEwma[obj.cast_id];
+        if (followingId === obj.cast_id) followingId = null;
+        renderStrip();
+      }
+      return;
+    }
+
+    if (
+      obj.op !== "start" &&
+      obj.op !== "heartbeat" &&
+      obj.op !== "control" &&
+      obj.op !== "state" /* legacy pause/play */
+    ) {
+      return;
+    }
+    var netIn = obj.network || null;
+    var srcIn = obj.src != null ? String(obj.src) : "";
+    /* Require cast_id and either a shareable src or a network locator. */
+    if (
+      !obj.cast_id ||
+      (!srcIn &&
+        !(netIn && (netIn.locator || netIn.dlna_http)))
+    ) {
+      return;
+    }
+
+    var prev = remoteSessions[obj.cast_id];
+    var localSrc = prev && prev.localSrc;
+    var fsFlag =
+      typeof obj.fullscreen === "boolean"
+        ? obj.fullscreen
+        : obj.reason === "fullscreen"
+          ? true
+          : obj.reason === "fullscreen_exit"
+            ? false
+            : prev && typeof prev.fullscreen === "boolean"
+              ? prev.fullscreen
+              : false;
+    var sess = {
+      cast_id: String(obj.cast_id),
+      device_id: String(obj.device_id || ""),
+      nick: String(obj.nick || "guest"),
+      title: String(obj.title || ""),
+      src: srcIn || peerSafeSrc("", netIn),
+      position_ms: Number(obj.position_ms) || 0,
+      paused: !!obj.paused,
+      started_at: obj.started_at || new Date().toISOString(),
+      updated_at: Date.now(),
+      network: netIn || (prev && prev.network) || null,
+      sent_at_ms: Number(obj.sent_at_ms) || Date.now(),
+      rate: Number(obj.rate) > 0 ? Number(obj.rate) : 1,
+      reason: obj.reason ? String(obj.reason) : "",
+      last_op: String(obj.op),
+      localSrc: localSrc,
+      fullscreen: !!fsFlag,
+    };
+    remoteSessions[obj.cast_id] = sess;
+    updateLagEwma(sess);
+
+    if (!prev && readPrefs().notify) {
+      notifyNew(sess);
+    }
+
+    if (
+      !prev &&
+      readPrefs().autoConnect &&
+      !hostSession &&
+      followingId !== sess.cast_id
+    ) {
+      join(sess);
+    } else if (followingId === sess.cast_id) {
+      applyFollow(sess);
+      reconcileFullscreen(sess);
+    }
+
+    renderStrip();
+  }
+
+  function updateLagEwma(sess) {
+    if (!sess || !sess.sent_at_ms) return;
+    var sample = Math.max(0, Date.now() - sess.sent_at_ms);
+    if (sample > LAG_CLAMP_MS) sample = LAG_CLAMP_MS;
+    var prevLag = lagEwma[sess.cast_id];
+    if (prevLag == null || !isFinite(prevLag)) {
+      lagEwma[sess.cast_id] = sample;
+    } else {
+      lagEwma[sess.cast_id] =
+        LAG_EWMA_ALPHA * sample + (1 - LAG_EWMA_ALPHA) * prevLag;
+    }
+  }
+
+  function lagMsFor(sess) {
+    if (!sess) return 0;
+    var id = sess.cast_id;
+    if (lagEwma[id] != null && isFinite(lagEwma[id])) {
+      return Math.min(LAG_CLAMP_MS, Math.max(0, lagEwma[id]));
+    }
+    if (!sess.sent_at_ms) return 0;
+    return Math.min(LAG_CLAMP_MS, Math.max(0, Date.now() - sess.sent_at_ms));
+  }
+
+  /** Exported for tests: target playhead in ms after latency compensation. */
+  function computeFollowTargetMs(sess) {
+    if (!sess) return 0;
+    var pos = Number(sess.position_ms) || 0;
+    var rate = Number(sess.rate) > 0 ? Number(sess.rate) : 1;
+    if (sess.paused) return pos;
+    return pos + lagMsFor(sess) * rate;
+  }
+
+  function peerSafeSrc(localSrc, network) {
+    try {
+      var NL = root.ClevertreeNetworkLibrary;
+      if (NL && typeof NL.shareableSrc === "function") {
+        return NL.shareableSrc(network, localSrc) || String(localSrc || "");
+      }
+    } catch (e) {}
+    if (network) {
+      if (network.kind === "dlna" && network.dlna_http) return String(network.dlna_http);
+      if (network.locator) return String(network.locator);
+    }
+    return String(localSrc || "");
+  }
+
+  function notifyPath(sess) {
+    try {
+      var NL = root.ClevertreeNetworkLibrary;
+      if (NL && typeof NL.shortPathLabel === "function") {
+        return NL.shortPathLabel(sess.network, sess.src) || "";
+      }
+    } catch (e) {}
+    return peerSafeSrc(sess && sess.src, sess && sess.network) || "";
+  }
+
+  function notifyNew(sess) {
+    if (lastNotifiedId === sess.cast_id) return;
+    lastNotifiedId = sess.cast_id;
+    try {
+      if (root.AndroidRoom && typeof root.AndroidRoom.notifyMessage === "function") {
+        var path = notifyPath(sess);
+        var body =
+          (sess.title || "a video") +
+          (path ? " · " + path : "") +
+          " — Watch together";
+        root.AndroidRoom.notifyMessage("watch", sess.nick, body);
+      }
+    } catch (e) {}
+  }
+
+  function pruneRemotes() {
+    var now = Date.now();
+    var changed = false;
+    Object.keys(remoteSessions).forEach(function (id) {
+      if (now - (remoteSessions[id].updated_at || 0) > STALE_MS) {
+        delete remoteSessions[id];
+        delete lagEwma[id];
+        if (followingId === id) followingId = null;
+        changed = true;
+      }
+    });
+    if (changed) renderStrip();
+  }
+
+  function mediaPositionMs() {
+    try {
+      var mc = root.ClevertreeMediaController;
+      var el = mc && mc.getElement && mc.getElement();
+      if (el && isFinite(el.currentTime)) return Math.floor(el.currentTime * 1000);
+    } catch (e) {}
+    return 0;
+  }
+
+  function mediaPaused() {
+    try {
+      var st = root.ClevertreeMediaController && root.ClevertreeMediaController.getState();
+      return !(st && st.playing);
+    } catch (e) {
+      return true;
+    }
+  }
+
+  function mediaRate() {
+    try {
+      var mc = root.ClevertreeMediaController;
+      var el = mc && mc.getElement && mc.getElement();
+      var r = el && el.playbackRate;
+      return r > 0 ? Number(r) : 1;
+    } catch (e) {
+      return 1;
+    }
+  }
+
+  function mediaFullscreen() {
+    try {
+      var mc = root.ClevertreeMediaController;
+      if (mc && typeof mc.isFullscreen === "function") return !!mc.isFullscreen();
+      var el = mc && mc.getElement && mc.getElement();
+      if (!el) return false;
+      if (typeof document !== "undefined" && document.fullscreenElement === el) return true;
+      if (el.classList && el.classList.contains("ct-media-fs")) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function buildHostPayload(op, reason) {
+    if (!hostSession) return null;
+    var advertise = peerSafeSrc(
+      hostSession.localSrc || hostSession.src,
+      hostSession.network
+    );
+    var fs = mediaFullscreen();
+    lastHostFsSent = fs;
+    var payload = {
+      v: 1,
+      type: "watch",
+      op: op || "heartbeat",
+      cast_id: hostSession.cast_id,
+      device_id: getDeviceId(),
+      nick: hostSession.nick,
+      title: hostSession.title,
+      src: advertise || hostSession.src,
+      position_ms: mediaPositionMs(),
+      paused: mediaPaused(),
+      sent_at_ms: Date.now(),
+      rate: mediaRate(),
+      reason: reason || (op === "heartbeat" ? "tick" : ""),
+      started_at: hostSession.started_at,
+      fullscreen: fs,
+    };
+    if (hostSession.network) payload.network = hostSession.network;
+    return payload;
+  }
+
+  function maybeSendFullscreenControl() {
+    if (!hostSession) return;
+    var fs = mediaFullscreen();
+    if (lastHostFsSent === fs) return;
+    sendControl(fs ? "fullscreen" : "fullscreen_exit");
+  }
+
+  function localIsFullscreen() {
+    return mediaFullscreen();
+  }
+
+  function applyRemoteFullscreen(wantEnter) {
+    var mode = readPrefs().remoteFullscreen;
+    if (mode === FS_MODES.off) return { ok: false, skipped: "off" };
+    var mc = root.ClevertreeMediaController;
+    if (!mc) return { ok: false, error: "no_mc" };
+    var on = localIsFullscreen();
+    if (wantEnter) {
+      if (on) return { ok: true, already: true };
+      if (typeof mc.enterFullscreen === "function") {
+        mc.enterFullscreen();
+        return { ok: true, action: "enter" };
+      }
+      if (typeof mc.fullscreen === "function" && !on) mc.fullscreen();
+      return { ok: true, action: "enter" };
+    }
+    /* exit */
+    if (mode !== FS_MODES.mirror) return { ok: false, skipped: "enter_keeps_fs" };
+    if (!on) return { ok: true, already: true };
+    if (typeof mc.exitFullscreen === "function") {
+      mc.exitFullscreen();
+      return { ok: true, action: "exit" };
+    }
+    if (typeof mc.fullscreen === "function") mc.fullscreen();
+    return { ok: true, action: "exit" };
+  }
+
+  /**
+   * Reconcile local FS to host flag (control + heartbeat safety net).
+   * enter/mirror: enter when host fullscreen true.
+   * mirror only: exit when host fullscreen false.
+   * off: no-op. Idempotent.
+   */
+  function reconcileFullscreen(sess) {
+    if (!sess || followingId !== sess.cast_id) return { ok: false };
+    var mode = readPrefs().remoteFullscreen;
+    if (mode === FS_MODES.off) return { ok: false, skipped: "off" };
+    var want = !!sess.fullscreen;
+    if (want) return applyRemoteFullscreen(true);
+    if (mode === FS_MODES.mirror) return applyRemoteFullscreen(false);
+    return { ok: false, skipped: "enter_ignores_exit" };
+  }
+
+  function sendControl(reason) {
+    if (!hostSession) return;
+    var p = buildHostPayload("control", reason || "seek");
+    if (p) sendRaw(p);
+  }
+
+  function tickHost() {
+    var p = buildHostPayload("heartbeat", "tick");
+    if (p) sendRaw(p);
+  }
+
+  function unbindMediaElement() {
+    if (boundMediaEl) {
+      try {
+        if (onSeekedBound) boundMediaEl.removeEventListener("seeked", onSeekedBound);
+        if (onRateChangeBound) boundMediaEl.removeEventListener("ratechange", onRateChangeBound);
+      } catch (e) {}
+    }
+    if (onFsChangeBound && typeof document !== "undefined") {
+      try {
+        document.removeEventListener("fullscreenchange", onFsChangeBound);
+        document.removeEventListener("webkitfullscreenchange", onFsChangeBound);
+      } catch (e2) {}
+    }
+    boundMediaEl = null;
+    onSeekedBound = null;
+    onRateChangeBound = null;
+    onFsChangeBound = null;
+    if (seekDebounceTimer) {
+      clearTimeout(seekDebounceTimer);
+      seekDebounceTimer = null;
+    }
+  }
+
+  function bindMediaElement() {
+    var mc = root.ClevertreeMediaController;
+    var el = mc && mc.getElement && mc.getElement();
+    if (!el || el === boundMediaEl) return;
+    unbindMediaElement();
+    boundMediaEl = el;
+    onSeekedBound = function () {
+      if (!hostSession) return;
+      if (seekDebounceTimer) clearTimeout(seekDebounceTimer);
+      seekDebounceTimer = setTimeout(function () {
+        seekDebounceTimer = null;
+        sendControl("seek");
+      }, SEEK_DEBOUNCE_MS);
+    };
+    onRateChangeBound = function () {
+      if (!hostSession) return;
+      sendControl("rate");
+    };
+    onFsChangeBound = function () {
+      if (!hostSession) return;
+      maybeSendFullscreenControl();
+    };
+    try {
+      el.addEventListener("seeked", onSeekedBound);
+      el.addEventListener("ratechange", onRateChangeBound);
+    } catch (e2) {}
+    try {
+      if (typeof document !== "undefined") {
+        document.addEventListener("fullscreenchange", onFsChangeBound);
+        document.addEventListener("webkitfullscreenchange", onFsChangeBound);
+      }
+    } catch (e3) {}
+  }
+
+  function wireHostMedia() {
+    var mc = root.ClevertreeMediaController;
+    bindMediaElement();
+    lastHostFsSent = mediaFullscreen();
+    if (mediaUnsub) {
+      try {
+        mediaUnsub();
+      } catch (e) {}
+      mediaUnsub = null;
+    }
+    if (mc && mc.subscribe) {
+      mediaUnsub = mc.subscribe(function (ev) {
+        if (!hostSession) return;
+        if (ev && (ev.type === "play" || ev.type === "load")) {
+          bindMediaElement();
+        }
+        if (ev && ev.type === "pause") {
+          sendControl("pause");
+        }
+        if (ev && (ev.type === "play" || ev.type === "resume")) {
+          sendControl("resume");
+        }
+        if (ev && ev.type === "fullscreen") {
+          sendControl("fullscreen");
+        }
+        if (ev && ev.type === "fullscreen_exit") {
+          sendControl("fullscreen_exit");
+        }
+        if (ev && ev.type === "stop") stopHost();
+      });
+    }
+  }
+
+  function startFromMedia(opts) {
+    opts = opts || {};
+    var mc = root.ClevertreeMediaController;
+    var st = mc && mc.getState && mc.getState();
+    var localUrl = (opts.src || (st && st.url) || "").trim();
+    var network = opts.network || null;
+    if (!localUrl && !(network && (network.locator || network.dlna_http))) {
+      return { ok: false, error: "no_media" };
+    }
+    if (!readPrefs().lanBroadcast) return { ok: false, error: "lan_off" };
+
+    var advertise = peerSafeSrc(localUrl, network) || localUrl;
+    stopHost(true);
+    hostSession = {
+      cast_id: "c-" + getDeviceId() + "-" + Date.now().toString(36),
+      nick: opts.nick || nickHint(),
+      title: opts.title || "",
+      /* src = what peers see on the wire; localSrc = what this device plays */
+      src: advertise,
+      localSrc: localUrl || advertise,
+      network: network,
+      started_at: new Date().toISOString(),
+    };
+    followingId = null;
+    ensureBc();
+    applyListenState();
+    sendRaw(buildHostPayload("start", "start"));
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = setInterval(tickHost, HEARTBEAT_MS);
+    wireHostMedia();
+    renderStrip();
+    syncWatchButtons();
+    return { ok: true, session: hostSession };
+  }
+
+  function stopHost(silent) {
+    if (hostSession && !silent) {
+      sendRaw({
+        v: 1,
+        type: "watch",
+        op: "stop",
+        cast_id: hostSession.cast_id,
+        device_id: getDeviceId(),
+      });
+    }
+    hostSession = null;
+    unbindMediaElement();
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    if (mediaUnsub) {
+      try {
+        mediaUnsub();
+      } catch (e) {}
+      mediaUnsub = null;
+    }
+    renderStrip();
+    syncWatchButtons();
+  }
+
+  function applyFollow(sess, playUrl) {
+    var mc = root.ClevertreeMediaController;
+    if (!mc || !sess) return;
+    var el = mc.getElement && mc.getElement();
+    var st = mc.getState && mc.getState();
+    var expected = playUrl || sess.localSrc || sess.src;
+    if (!st || st.url !== expected) return;
+    /* Don't seek into an unbuffered element — causes long stalls on SMB/proxy. */
+    if (el && el.readyState < 2) {
+      if (sess.paused && st.playing) mc.pause();
+      else if (!sess.paused && !st.playing) mc.resume();
+      return;
+    }
+
+    var threshold =
+      sess.last_op === "control" || sess.last_op === "state"
+        ? CONTROL_SYNC_SKEW_MS
+        : SOFT_SYNC_SKEW_MS;
+    var targetMs = computeFollowTargetMs(sess);
+    if (el && isFinite(targetMs)) {
+      var target = targetMs / 1000;
+      var cur = el.currentTime || 0;
+      if (Math.abs(cur - target) * 1000 > threshold) {
+        try {
+          el.currentTime = Math.max(0, target);
+        } catch (e) {}
+      }
+    }
+    if (sess.paused && st.playing) mc.pause();
+    else if (!sess.paused && !st.playing) mc.resume();
+  }
+
+  var RESOLVE_TIMEOUT_MS = 25000;
+  var READY_WAIT_MS = 20000;
+
+  function withTimeout(promise, ms, errorCode) {
+    return new Promise(function (resolve) {
+      var settled = false;
+      var timer = setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        resolve({ ok: false, error: errorCode || "timeout" });
+      }, ms);
+      Promise.resolve(promise).then(
+        function (v) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(v);
+        },
+        function () {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve({ ok: false, error: errorCode || "rejected" });
+        }
+      );
+    });
+  }
+
+  /** Wait until media has buffered enough to seek/play, or timeout. */
+  function waitForMediaReady(mc, expectedUrl, ms) {
+    return new Promise(function (resolve) {
+      var start = Date.now();
+      function tick() {
+        try {
+          var el = mc && mc.getElement && mc.getElement();
+          var st = mc && mc.getState && mc.getState();
+          var urlOk = !expectedUrl || (st && st.url === expectedUrl);
+          var rs = el && el.readyState;
+          if (urlOk && rs >= 2) {
+            resolve({ ok: true, readyState: rs, currentTime: el.currentTime || 0 });
+            return;
+          }
+        } catch (e) {}
+        if (Date.now() - start >= (ms || READY_WAIT_MS)) {
+          resolve({ ok: false, error: "not_ready" });
+          return;
+        }
+        setTimeout(tick, 250);
+      }
+      tick();
+    });
+  }
+
+  function join(sess) {
+    var hasNet =
+      sess &&
+      sess.network &&
+      (sess.network.locator || sess.network.dlna_http);
+    if (!sess || (!sess.src && !hasNet)) {
+      return Promise.resolve({ ok: false });
+    }
+    followingId = sess.cast_id;
+    var mc = root.ClevertreeMediaController;
+    if (!mc) return Promise.resolve({ ok: false, error: "no_mc" });
+
+    var resolveP = Promise.resolve({ ok: true, src: sess.src, network: sess.network });
+    try {
+      var NL = root.ClevertreeNetworkLibrary;
+      var srcStr = sess.src ? String(sess.src) : "";
+      var directHttp =
+        srcStr &&
+        !/^smb:\/\//i.test(srcStr) &&
+        !(NL && NL.isLoopbackSrc && NL.isLoopbackSrc(srcStr));
+      /* CDN / direct HTTP: skip native resolve (fast path). */
+      if (directHttp && !hasNet) {
+        resolveP = Promise.resolve({ ok: true, src: srcStr, network: sess.network || null });
+      } else if (NL && typeof NL.resolvePlayUrl === "function") {
+        resolveP = withTimeout(NL.resolvePlayUrl(sess), RESOLVE_TIMEOUT_MS, "resolve_timeout");
+      } else if (
+        NL &&
+        NL.isLoopbackSrc &&
+        NL.isLoopbackSrc(sess.src) &&
+        !hasNet
+      ) {
+        resolveP = Promise.resolve({ ok: false, error: "foreign_loopback" });
+      } else if (NL && NL.isLoopbackSrc && NL.isLoopbackSrc(sess.src) && hasNet) {
+        resolveP = Promise.resolve({ ok: false, error: "need_native_network" });
+      } else if (sess.src && /^smb:\/\//i.test(String(sess.src)) && !hasNet) {
+        resolveP = Promise.resolve({ ok: false, error: "need_native_network" });
+      }
+    } catch (e) {}
+
+    return resolveP
+      .then(function (resolved) {
+        if (!resolved || !resolved.ok || !resolved.src) {
+          return { ok: false, error: (resolved && resolved.error) || "unresolvable" };
+        }
+        sess.localSrc = resolved.src;
+        return mc
+          .play(resolved.src, {
+            kind: "video",
+            owner: null,
+            container: null,
+          })
+          .then(function (res) {
+            return waitForMediaReady(mc, resolved.src, READY_WAIT_MS).then(function (ready) {
+              try {
+                if (mc.resume) mc.resume();
+              } catch (e) {}
+              applyFollow(sess, resolved.src);
+              setTimeout(function () {
+                if (followingId === sess.cast_id) applyFollow(sess, resolved.src);
+              }, 400);
+              /* Default enter: always FS after ready so remotes visibly play.
+                 Mirror: enter only if host is already fullscreen. */
+              try {
+                var mode = readPrefs().remoteFullscreen;
+                if (mode === FS_MODES.enter) {
+                  applyRemoteFullscreen(true);
+                } else if (mode === FS_MODES.mirror && sess.fullscreen) {
+                  applyRemoteFullscreen(true);
+                } else {
+                  reconcileFullscreen(sess);
+                }
+              } catch (eFs) {}
+              renderStrip();
+              var out = res || { ok: true };
+              out.ready = ready;
+              if (ready && !ready.ok) out.ok = false;
+              if (ready && !ready.ok) out.error = ready.error || "not_ready";
+              return out;
+            });
+          });
+      })
+      .catch(function () {
+        return { ok: false, error: "play_failed" };
+      });
+  }
+
+  function listRemotes() {
+    return Object.keys(remoteSessions)
+      .map(function (k) {
+        return remoteSessions[k];
+      })
+      .sort(function (a, b) {
+        return (b.updated_at || 0) - (a.updated_at || 0);
+      });
+  }
+
+  function latestRemote() {
+    var list = listRemotes();
+    return list.length ? list[0] : null;
+  }
+
+  function getHostSession() {
+    return hostSession;
+  }
+
+  function playbackSnapshot() {
+    var mc = root.ClevertreeMediaController;
+    var el = mc && mc.getElement && mc.getElement();
+    var st = mc && mc.getState && mc.getState();
+    var buf = 0;
+    try {
+      if (el && el.buffered && el.buffered.length) {
+        buf = el.buffered.end(el.buffered.length - 1);
+      }
+    } catch (e) {}
+    return {
+      hosting: !!hostSession,
+      followingId: followingId,
+      prefs: readPrefs(),
+      host: hostSession
+        ? { cast_id: hostSession.cast_id, title: hostSession.title, src: hostSession.src }
+        : null,
+      remotes: listRemotes().map(function (r) {
+        return {
+          cast_id: r.cast_id,
+          title: r.title,
+          src: r.src,
+          position_ms: r.position_ms,
+          last_op: r.last_op,
+          fullscreen: !!r.fullscreen,
+        };
+      }),
+      media: {
+        playing: !!(st && st.playing),
+        needsPlay: !!(st && st.needsPlay),
+        url: (st && st.url) || "",
+        currentTime: el ? el.currentTime : null,
+        paused: el ? !!el.paused : null,
+        readyState: el ? el.readyState : null,
+        networkState: el ? el.networkState : null,
+        bufferedEnd: buf,
+        fullscreen: localIsFullscreen(),
+        error: st && st.error ? st.error : null,
+      },
+    };
+  }
+
+  function isHosting() {
+    return !!hostSession;
+  }
+
+  function isFollowing() {
+    return !!followingId;
+  }
+
+  /* -------------------- UI strip -------------------- */
+
+  function ensureStripStyles() {
+    if (typeof document === "undefined") return;
+    if (document.getElementById("ct-watch-style")) return;
+    var st = document.createElement("style");
+    st.id = "ct-watch-style";
+    st.textContent =
+      ".ct-watch-strip{display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;" +
+      "margin:6px 8px;border:1px solid var(--line,#ccc);border-radius:8px;background:var(--card,#f6f6f6);" +
+      "font:12px/1.3 system-ui,sans-serif}" +
+      ".ct-watch-strip.is-on{display:flex}" +
+      ".ct-watch-strip strong{font-weight:600}" +
+      ".ct-watch-strip button{font:12px/1 system-ui,sans-serif;padding:4px 10px;cursor:pointer}" +
+      ".ct-watch-host{opacity:.85}" +
+      "ct-video .ct-btn[data-ct=\"watch\"]{font-size:12px}";
+    document.head.appendChild(st);
+  }
+
+  function renderStrip() {
+    if (!stripEl) return;
+    var prefs = readPrefs();
+    var remotes = listRemotes();
+    var parts = [];
+    if (hostSession) {
+      var hostPath = notifyPath(hostSession);
+      parts.push(
+        '<span class="ct-watch-host">Broadcasting' +
+          (hostSession.title ? ": <strong>" + esc(hostSession.title) + "</strong>" : "") +
+          (hostPath ? " <code>" + esc(hostPath) + "</code>" : "") +
+          '</span><button type="button" data-role="ct-watch-stop">Stop</button>'
+      );
+    }
+    /* Notifications off → suppress remote noise; Join still available when notify on. */
+    if (prefs.notify) {
+      remotes.forEach(function (s) {
+        var path = notifyPath(s);
+        parts.push(
+          '<span><strong>' +
+            esc(s.nick) +
+            "</strong> playing " +
+            esc(s.title || "a video") +
+            (path ? " <code>" + esc(path) + "</code>" : "") +
+            '</span><button type="button" data-role="ct-watch-join" data-id="' +
+            esc(s.cast_id) +
+            '">Join</button>'
+        );
+      });
+    }
+    if (!prefs.lanBroadcast) {
+      parts.push("<span>LAN watch-together off (Settings)</span>");
+    }
+    stripEl.classList.toggle("is-on", parts.length > 0);
+    stripEl.innerHTML = parts.join("");
+    var stop = stripEl.querySelector('[data-role="ct-watch-stop"]');
+    if (stop) stop.onclick = function () {
+      stopHost();
+    };
+    stripEl.querySelectorAll('[data-role="ct-watch-join"]').forEach(function (btn) {
+      btn.onclick = function () {
+        var id = btn.getAttribute("data-id");
+        if (id && remoteSessions[id]) join(remoteSessions[id]);
+      };
+    });
+  }
+
+  function mountUi(roomRoot) {
+    ensureStripStyles();
+    applyListenState();
+    if (!roomRoot || !roomRoot.querySelector) return;
+    var host =
+      roomRoot.querySelector('[data-role="ct-watch-strip"]') ||
+      roomRoot.querySelector(".ai-panel") ||
+      roomRoot.querySelector("[data-role=\"ai-body\"]") ||
+      roomRoot;
+    if (!stripEl) {
+      stripEl = document.createElement("div");
+      stripEl.className = "ct-watch-strip";
+      stripEl.setAttribute("data-role", "ct-watch-strip");
+      stripEl.setAttribute("aria-live", "polite");
+    }
+    if (!stripEl.parentNode) {
+      var chrome = roomRoot.querySelector("[data-role=\"ai-head\"]") ||
+        roomRoot.querySelector(".surface-label");
+      if (chrome && chrome.parentNode) {
+        chrome.parentNode.insertBefore(stripEl, chrome.nextSibling);
+      } else if (host.firstChild) {
+        host.insertBefore(stripEl, host.firstChild);
+      } else {
+        host.appendChild(stripEl);
+      }
+    }
+    renderStrip();
+  }
+
+  function syncWatchButtons() {
+    try {
+      document.querySelectorAll('ct-video [data-ct="watch"]').forEach(function (btn) {
+        btn.textContent = hostSession ? "Stop share" : "Watch together";
+        btn.setAttribute("aria-pressed", hostSession ? "true" : "false");
+      });
+    } catch (e) {}
+  }
+
+  function bindVideoButton(ctVideoEl) {
+    if (!ctVideoEl || !ctVideoEl.querySelector) return;
+    var bar = ctVideoEl.querySelector(".ct-toolbar");
+    if (!bar || bar.querySelector('[data-ct="watch"]')) return;
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ct-btn secondary";
+    btn.setAttribute("data-ct", "watch");
+    btn.textContent = "Watch together";
+    btn.addEventListener("click", function () {
+      if (hostSession) {
+        stopHost();
+        return;
+      }
+      var label =
+        (ctVideoEl.getAttribute("label") || ctVideoEl.getAttribute("title") || "").trim();
+      var src = ctVideoEl.getAttribute("src") || "";
+      try {
+        if (root.ClevertreeBuiltins && root.ClevertreeBuiltins.resolveUrl) {
+          src = root.ClevertreeBuiltins.resolveUrl(src, ctVideoEl);
+        }
+      } catch (e) {}
+      var mc = root.ClevertreeMediaController;
+      var st = mc && mc.getState && mc.getState();
+      if (!st || !st.url) {
+        if (ctVideoEl._start) ctVideoEl._start();
+      }
+      setTimeout(function () {
+        startFromMedia({ title: label, src: src || undefined });
+      }, 80);
+    });
+    var fs = bar.querySelector('[data-ct="fs"]');
+    if (fs && fs.parentNode) fs.parentNode.insertBefore(btn, fs.nextSibling);
+    else bar.appendChild(btn);
+    syncWatchButtons();
+  }
+
+  function fsModeLabel(mode) {
+    mode = normalizeFsMode(mode);
+    if (mode === FS_MODES.mirror) return "Enter & exit";
+    if (mode === FS_MODES.off) return "Off";
+    return "Auto enter";
+  }
+
+  function cycleRemoteFullscreen() {
+    var cur = readPrefs().remoteFullscreen;
+    var i = FS_MODE_ORDER.indexOf(cur);
+    if (i < 0) i = 0;
+    var next = FS_MODE_ORDER[(i + 1) % FS_MODE_ORDER.length];
+    writePrefs({ remoteFullscreen: next });
+    return next;
+  }
+
+  function settingsHtml() {
+    var p = readPrefs();
+    return (
+      '<div class="menu-section" data-role="watch-section">' +
+      '<label class="menu-label">Watch together (LAN)</label>' +
+      '<div class="menu-switch-row">' +
+      '<button type="button" class="menu-switch" role="switch" data-role="watch-lan-switch" aria-checked="' +
+      (p.lanBroadcast ? "true" : "false") +
+      '"><span class="menu-switch-knob" aria-hidden="true"></span></button>' +
+      '<span class="menu-switch-text">LAN broadcast / listen</span></div>' +
+      '<p class="menu-hint">Discover nearby Clevertree apps sharing a video (on by default).</p>' +
+      '<div class="menu-switch-row menu-gap">' +
+      '<button type="button" class="menu-switch" role="switch" data-role="watch-notify-switch" aria-checked="' +
+      (p.notify ? "true" : "false") +
+      '"><span class="menu-switch-knob" aria-hidden="true"></span></button>' +
+      '<span class="menu-switch-text">Notifications</span></div>' +
+      '<p class="menu-hint">Show when someone nearby starts Watch together.</p>' +
+      '<div class="menu-switch-row menu-gap">' +
+      '<button type="button" class="menu-switch" role="switch" data-role="watch-auto-switch" aria-checked="' +
+      (p.autoConnect ? "true" : "false") +
+      '"><span class="menu-switch-knob" aria-hidden="true"></span></button>' +
+      '<span class="menu-switch-text">Auto-connect</span></div>' +
+      '<p class="menu-hint">Automatically join a new LAN broadcast (off by default).</p>' +
+      '<div class="menu-switch-row menu-gap">' +
+      '<button type="button" class="menu-cycle" data-role="watch-fs-cycle" data-mode="' +
+      esc(p.remoteFullscreen) +
+      '">' +
+      esc(fsModeLabel(p.remoteFullscreen)) +
+      "</button>" +
+      '<span class="menu-switch-text">Remote fullscreen</span></div>' +
+      '<p class="menu-hint">Auto enter (default): remotes go fullscreen when joining / host does. Enter &amp; exit also follows host exit. Off keeps your view.</p>' +
+      (lanAvailable()
+        ? '<p class="menu-hint">LAN bridge: ready</p>'
+        : '<p class="menu-hint">LAN bridge: app required for cross-device (tabs can still test locally).</p>') +
+      "</div>"
+    );
+  }
+
+  function bindSettings(rootEl) {
+    if (!rootEl) return;
+    function wire(role, key) {
+      var btn = rootEl.querySelector('[data-role="' + role + '"]');
+      if (!btn) return;
+      btn.onclick = function () {
+        var p = readPrefs();
+        var next = !p[key];
+        var patch = {};
+        patch[key] = next;
+        writePrefs(patch);
+        btn.setAttribute("aria-checked", next ? "true" : "false");
+      };
+    }
+    wire("watch-lan-switch", "lanBroadcast");
+    wire("watch-notify-switch", "notify");
+    wire("watch-auto-switch", "autoConnect");
+    var fsBtn = rootEl.querySelector('[data-role="watch-fs-cycle"]');
+    if (fsBtn) {
+      fsBtn.onclick = function () {
+        var next = cycleRemoteFullscreen();
+        fsBtn.setAttribute("data-mode", next);
+        fsBtn.textContent = fsModeLabel(next);
+      };
+    }
+  }
+
+  function boot() {
+    applyListenState();
+    if (typeof document !== "undefined") {
+      document.addEventListener(
+        "ct-video-upgraded",
+        function (ev) {
+          if (ev && ev.detail) bindVideoButton(ev.detail);
+        },
+        false
+      );
+    }
+  }
+
+  boot();
+
+  return {
+    PREFS_KEY: PREFS_KEY,
+    readPrefs: readPrefs,
+    writePrefs: writePrefs,
+    startFromMedia: startFromMedia,
+    stopHost: stopHost,
+    join: join,
+    listRemotes: listRemotes,
+    latestRemote: latestRemote,
+    getHostSession: getHostSession,
+    playbackSnapshot: playbackSnapshot,
+    waitForMediaReady: waitForMediaReady,
+    reconcileFullscreen: reconcileFullscreen,
+    cycleRemoteFullscreen: cycleRemoteFullscreen,
+    fsModeLabel: fsModeLabel,
+    isHosting: isHosting,
+    isFollowing: isFollowing,
+    onLanMessage: onLanMessage,
+    mountUi: mountUi,
+    bindVideoButton: bindVideoButton,
+    settingsHtml: settingsHtml,
+    bindSettings: bindSettings,
+    lanAvailable: lanAvailable,
+    computeFollowTargetMs: computeFollowTargetMs,
+    sendControl: sendControl,
+    bindMediaElement: bindMediaElement,
+    HEARTBEAT_MS: HEARTBEAT_MS,
+    STALE_MS: STALE_MS,
+    SOFT_SYNC_SKEW_MS: SOFT_SYNC_SKEW_MS,
+    CONTROL_SYNC_SKEW_MS: CONTROL_SYNC_SKEW_MS,
+    LAG_CLAMP_MS: LAG_CLAMP_MS,
+    SEEK_DEBOUNCE_MS: SEEK_DEBOUNCE_MS,
+  };
+});

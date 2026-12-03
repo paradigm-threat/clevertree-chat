@@ -73,6 +73,12 @@ ClevertreeRoom(
 
 Native maps/weather (no WebView): `chat.clevertree.geo.MapView` / `WeatherView` — see [`docs/maps.md`](./maps.md) and [`docs/weather.md`](./weather.md).
 
+LAN **Watch together** (URL + playhead sync, not screen cast): `ClevertreeLan` UDP multicast bridged as `AndroidRoom.lan*` → [`docs/watch-together.md`](./watch-together.md). Declare `CHANGE_WIFI_MULTICAST_STATE` on the host.
+
+**Network library** (SMB + DLNA browse/play): Settings → Advanced → Network library; `AndroidRoom.networkCall` → [`docs/network-library.md`](./network-library.md).
+
+**Native video** (libVLC cinema): Settings → Advanced → Video player (`native` default on Android). Bridge `AndroidRoom.player*`; license/ABI notes → [`docs/android-libvlc.md`](./android-libvlc.md).
+
 The library loads bundled [`fronts/room/live.html`](../fronts/room/live.html) via `WebViewAssetLoader` (`https://appassets.androidplatform.net/assets/...`) so UI version matches the AAR. Mic/camera permissions and file attach are handled inside the composable; declare `CAMERA`, `RECORD_AUDIO`, and `INTERNET` on the host.
 
 ## Live embed (web)

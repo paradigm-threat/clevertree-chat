@@ -29,7 +29,8 @@ Line shapes (pointers only — counts + tips, never full chat bodies):
 - **`cursor=0` or missing** means: start at the **oldest retained** journal entry and walk forward (including “old” alerts still in the window).
 - Retention defaults: **`max_age_hours: 48`**, **`max_lines: 500`** (see below). Agents do not need history older than the journal window.
 - Persistence is **opt-in**: `check_updates(..., persist_cursor=true, agent_id=…)` or explicit `set_agent_cursor`. `agent_id` alone does **not** write a watermark.
-- **`needs_attention` / `work_remaining`** is true when new alerts need handling **or** pending claims/approvals/questions remain — even at the journal tail.
+- **`needs_attention` / `work_remaining`** is true when new alerts need handling **or** pending claims/approvals/questions/**open assessments** remain — even at the journal tail.
+- **`counts.assessments_open`** and **`assessment_ids_sample`** (up to 5 ids) ship on the same `check_updates` response so agents do not need a second discovery call for auditor feedback.
 
 ## Digest tick (live)
 

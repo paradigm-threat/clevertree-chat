@@ -32,6 +32,17 @@ object ClevertreeTv {
             KeyEvent.KEYCODE_MEDIA_NEXT -> "next"
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "prev"
             KeyEvent.KEYCODE_MEDIA_STOP -> "stop"
+            /* Aspect / zoom on many TV remotes — Fit ↔ Fill while cinema is up. */
+            KeyEvent.KEYCODE_ZOOM_IN,
+            KeyEvent.KEYCODE_ZOOM_OUT,
+            KeyEvent.KEYCODE_TV_ZOOM_MODE,
+            KeyEvent.KEYCODE_PROG_BLUE,
+            -> "scale"
+            /* Captions / green / info — cycle Spu Off ↔ tracks. */
+            KeyEvent.KEYCODE_CAPTIONS,
+            KeyEvent.KEYCODE_PROG_GREEN,
+            KeyEvent.KEYCODE_INFO,
+            -> "spu"
             else -> null
         }
     }

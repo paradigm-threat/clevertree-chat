@@ -32,7 +32,7 @@ Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).
 | Browser extension (IRC+SI; all sites) | [`fronts/extension/`](fronts/extension/) → [Chrome Web Store](https://chromewebstore.google.com/detail/clevertree-chat/pbhcpphmeikecencojgnblfkmejfmgol) · [clevertree.chat/extension](https://clevertree.chat/extension) — Networker via Options only |
 | Shared public IRC room UI | [`fronts/room/`](fronts/room/) — dock / page / sidepanel; SI panel; themes; context tags; channel policy |
 | `#web` front-door SI panel | [`fronts/room/si/web/panel.md`](fronts/room/si/web/panel.md) — routing desk (regions + new-channel requests) |
-| `#staff` SI panel | [`fronts/room/si/staff/panel.md`](fronts/room/si/staff/panel.md) — ops desk (approvals, `!mcp`; network channel + `repos.staff`) |
+| `#staff` SI panel | [`fronts/room/si/staff/panel.md`](fronts/room/si/staff/panel.md) — ops desk (`<ct-health>`, `<ct-mcp-auth>`, approvals, `!mcp`; network channel + `repos.staff`) |
 | Channel policy | [`fronts/room/channel-policy.json`](fronts/room/channel-policy.json) — `network_channels`, `listed:false` product repos |
 
 | `#web` demo seed | [`fixtures/web-demo-seed.json`](fixtures/web-demo-seed.json) + [`scripts/seed_web_channel.py`](scripts/seed_web_channel.py) |

@@ -13,9 +13,15 @@ let package = Package(
             targets: ["ClevertreeRoom"]
         ),
     ],
+    dependencies: [
+        .package(url: "https://github.com/amosavian/AMSMB2.git", from: "4.4.1"),
+    ],
     targets: [
         .target(
             name: "ClevertreeRoom",
+            dependencies: [
+                .product(name: "AMSMB2", package: "AMSMB2"),
+            ],
             path: "Sources/ClevertreeRoom",
             resources: [
                 .copy("Resources/clevertree-room"),

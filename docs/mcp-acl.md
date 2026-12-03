@@ -6,10 +6,11 @@ Clevertree curation tools are **open for read** without authentication. **Writes
 
 | Role | Read | Write |
 |---|---|---|
-| `anonymous` | Curation decide / queues / rules (no fleet, no inbox) | None |
-| `repo_reviewer` | Same | `propose_sot`, `submit_claim`, scoped `ops_index_warm` for `repos[]` only |
+| `anonymous` | Curation decide / queues / rules / **assessments** (no fleet, no inbox) | None |
+| `auditor` | Same | **`submit_assessment`**, **`upload_assessment_artifact`** only (md+images). No `propose_sot`, approve, fleet, or inbox |
+| `repo_reviewer` | Same + `get_translation_status` / `list_pending_translations` | `propose_sot`, `submit_claim`, `flag_translations`, scoped `ops_index_warm` for `repos[]` only |
 | `all_repos_reviewer` | Same | Reviewer writes across repos; no approve; no fleet; no inbox |
-| `admin` | Same + fleet observe + inbox | Approve→commit, `irc_resync`, SSH-advanced `ops_*`, inbox |
+| `admin` | Same + fleet observe + inbox | Approve→commit, `irc_resync`, SSH-advanced `ops_*`, inbox; may also submit assessments |
 
 ## Artifact
 
@@ -28,6 +29,7 @@ Example:
   "version": 1,
   "subjects": {
     "clevertree": { "role": "admin", "repos": ["*"] },
+    "grok-auditor": { "role": "auditor", "repos": [] },
     "reviewer@example.com": {
       "role": "repo_reviewer",
       "repos": ["clevertree-chat-comments"]
@@ -37,16 +39,51 @@ Example:
 }
 ```
 
-## Auth for writes / admin fleet
+### Auditor assessments
 
-Two Bearer paths (first match wins):
+Append-only AI-on-AI feedback (does **not** commit SoT):
 
-1. **IRC session (primary)** — short-lived `ctmcp_…` token from `mcp_auth_begin` → admin `!mcp allow` → `mcp_auth_complete`.
-2. **Ops shared secret (break-glass)** — `Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN` (or `CLEVERTREE_IRC_OPS_TOKEN`).
+1. `mcp_auth_begin` with `requested_role=auditor` → admin `!mcp allow` → Bearer.
+2. `submit_assessment` with `grade` + `subject` (`approval` / `alert` / `tip` / `rule`).
+3. Optional `upload_assessment_artifact` — **`.md` or images only** (no zip). Host places files in smart folders:
 
-Optional `subject` after a valid Bearer may narrow the ACL role. Subject alone never authenticates.
+`assessments/{YYYY}/{MM}/{type}/{subject_key}/{assessment_id}/report.md`
+
+4. Anyone may `list_assessments` / `get_assessment` (public read).
+5. Instruction / `AGENTS.md` / skills edits → **GitLab Issue/MR** (`ai-audit`, `rules-feedback`), not MCP write.
+
+## Auth for writes / admin fleet / auditor
+
+Bearer paths (first match wins):
+
+1. **Ops shared secret (break-glass)** — `Authorization: Bearer $CLEVERTREE_MCP_WRITE_TOKEN` (or `CLEVERTREE_IRC_OPS_TOKEN`) → **admin** unless `subject` narrows via ACL.
+2. **Paired durable auditor (preferred for Grokbot)** — `mcp_auth_begin` with `requested_role=auditor` + `durable=true` → admin `!mcp allow <id>` → `mcp_auth_complete` returns a **~30 day** `ctaud_…` Bearer (auditor only). Re-pair to rotate; `!mcp revoke-auditor` (or `!mcp revoke auditor`) invalidates. Env bootstrap: `CLEVERTREE_MCP_AUDITOR_TOKEN` (same role; optional).
+3. **IRC session** — short-lived `ctmcp_…` (~4h) from `mcp_auth_begin` (no durable) → admin `!mcp allow` → `mcp_auth_complete`.
+
+### Pair / reauth (Grokbot)
+
+```text
+1. mcp_auth_begin {"agent_label":"grok-auditor","requested_role":"auditor","durable":true}
+2. Admin (SASL): !mcp allow <challenge_id>   # PM or #staff
+3. mcp_auth_complete {"challenge_id","code"} → store access_token on connector
+4. Later: !mcp status  (shows durable-auditor expiry)
+5. Rotate / revoke: !mcp revoke-auditor  then repeat 1–3
+```
+
+**Do not** put `CLEVERTREE_MCP_WRITE_TOKEN` on the Grok connector.
+
+Optional `subject` after a valid Bearer may narrow the ACL role (never escalate). Subject alone never authenticates.
 
 `CLEVERTREE_MCP_AUTO_AUTH=1` is **stdio/Cursor only** (local process already holds the ops write token). Never set on the public HTTP host.
+
+### Feedback channels (what to use when)
+
+| Goal | Channel |
+|---|---|
+| Grade a duplicate / ambiguous approval or alert | MCP `submit_assessment` (auditor Bearer) |
+| Attach md/image evidence | MCP `upload_assessment_artifact` |
+| Change `AGENTS.md` / skills / cold-start **text in the repo** | GitLab Issue/MR (`ai-audit`) — only when proposing an actual doc edit |
+| Day-to-day audit findings with no doc patch | MCP only (anonymous `check_updates` + optional assessments) — **no MR required** |
 
 Fleet observe (`fleet_snapshot`, `fleet_drift`, `mesh_log`, `mesh_repo_status`), `irc_resync`, and inbox stay **admin-only**.
 
@@ -56,7 +93,7 @@ Anonymous callers never receive write/fleet/inbox access even if they guess tool
 
 1. Agent calls **`mcp_auth_begin`** → `challenge_id` (`awaiting_irc`).
 2. SASL **administrator** in **`#staff` or PM**: **`!mcp allow <challenge_id>`** (or `!mcp deny`). `#staff` is public-read / staff-only-speak.
-3. One-time code appears in IRC **PM** **and** on the **Fleet UI Auth banner** — never in `#staff`.
+3. One-time code appears in IRC **PM** **and** on the **Staff MCP Auth panel** (`<ct-mcp-auth>` in `#staff`) — never in `#staff` chat text.
 4. Agent calls **`mcp_auth_complete`** with `{challenge_id, code}` → Bearer (TTL ~4h).
 5. Admin helpers: `!mcp status`, `!mcp revoke`.
 
@@ -75,9 +112,19 @@ After admin Bearer, the common Fleet UI failure mode (tip drift) is:
 
 Chat-host reaches colocated `relay-ops` via `RELAY_OPS_URL=http://127.0.0.1:7780` on pub1 ([`infra/deploy-relay-ops-pub1.sh`](../infra/deploy-relay-ops-pub1.sh)). No laptop reverse tunnel.
 
-### Fleet UI Auth banner
+### Browser SI (same MCP — no mail REST)
 
-relay-ops `GET /api/mcp-auth` proxies chat-host `GET /api/mcp-auth/fleet`. That endpoint is **not** public: either loopback without a reverse proxy, or `X-Clevertree-Fleet-Auth` matching `CLEVERTREE_MCP_AUTH_FLEET_SECRET`. Optional override: `RELAY_CLEVERTREE_MCP_AUTH_URL`. Fleet UI is optional; Grok uses web MCP only.
+Room SI widgets (`ct-health`, `ct-mail`) call **`POST /mcp` only** — same tools as Grok. No parallel `/api/mail`.
+
+**Automatic Bearer:** unlocking administrator Identity (`nick_reclaim` / `nick_unlock_session`) mints `mcp_access_token` in the JSON response. Room JS caches it in memory. Soft-claim never gets a token. External agents still use `!mcp allow` + code.
+
+- `#staff` panel embeds `<ct-health>` (fleet_drift / irc_resync) and `<ct-mcp-auth>` (pending codes; visitor-gated `mcp_auth_codes` action — **not** public `/api/mcp-auth/fleet`)
+- `#inbox` (moderated speak `+m`, admin/bridge only) embeds `<ct-mail>` (mail_*)
+- Fleet UI is optional; operator path = SI + IRC + MCP
+
+### Staff MCP Auth panel (room) / optional Fleet banner
+
+Unlocked administrators poll pending challenges via room `/api/chat` action **`mcp_auth_codes`** (visitor + locked admin claim → allowlisted `room_auth_codes_snapshot()`). Codes appear only while `code_issued`; challenge internals (`code_hash`, epochs) are never returned. Soft-claim / wrong visitor → `403 unlock_required`. Optional Fleet UI still uses relay-ops `GET /api/mcp-auth` → chat-host `GET /api/mcp-auth/fleet` (**not** public: loopback or `X-Clevertree-Fleet-Auth` / `CLEVERTREE_MCP_AUTH_FLEET_SECRET`). Grok uses web MCP only.
 
 ## Redaction
 

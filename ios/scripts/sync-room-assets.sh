@@ -29,6 +29,8 @@ FILES=(
   clevertree-ces.js
   media-controller.js
   ct-builtins.js
+  watch-together.js
+  network-library.js
   ct-geo.js
   guest-nicks.js
   guest-nicks.json

@@ -82,16 +82,16 @@
 | `AKAMAI_INFERENCE_API_KEY` | Akamai Serverless Inference key (`sk_aka_…`); closed beta — request at [akamai.com/lp/serverless-inference-access](https://www.akamai.com/lp/serverless-inference-access); paste on pub1 (do not commit). `$100` Cloud credit does **not** cover Inference (beta usage is separately free with a monthly token quota → 429) |
 | `AKAMAI_INFERENCE_BASE_URL` | Default `https://api.akamai-inference.com/v1` |
 | `AKAMAI_INFERENCE_TEXT_MODEL` | Default `qwen3.5-9b` (pick from Cloud Manager Model Library after approval) |
-| `CLEVERTREE_GOVERNOR` | Default on — scheduled markdown-governed backends tick |
-| `CLEVERTREE_GOVERNOR_MIN_INTERVAL_S` | Hard min seconds between governor ticks (default `600`) |
-| `CLEVERTREE_GOVERNOR_MAX_TICKS_PER_HOUR` | Hard cap (default `6`) |
-| `CLEVERTREE_GOVERNOR_MAX_CALLS_PER_TICK` | Hard cap on peer completes per tick (default `4`) |
+| `CLEVERTREE_GOVERNOR` | **Default off** — host governor SI retired; MCP is governance |
+| `CLEVERTREE_GOVERNOR_MIN_INTERVAL_S` | Legacy hard min (unused while governor off) |
+| `CLEVERTREE_GOVERNOR_MAX_TICKS_PER_HOUR` | Legacy (unused while governor off) |
+| `CLEVERTREE_GOVERNOR_MAX_CALLS_PER_TICK` | Legacy (unused while governor off) |
 
 **Channel media AI:** audio priority → Groq Whisper; video (after delay) → ffmpeg frames → Groq VL + stripped audio → Whisper; VL miss → ASR-only reply. Whisper has no Bedrock/Akamai drop-in (optional AWS Transcribe). Soft/429 → `pending` + `not_before`.
 
 **Text SI (Q&A):** not per-message. Manual `!question` / `!investigate` (same path) → soft quota → **Groq** (`action=drain_question` / `drain_investigate`, `action=quota_status`). Brief IRC summary + Bunny markdown link; permanent FAQ only via staff propose. Probe: `action=provider_status`, `action=text_complete`. Groq HTTP from pub1 must include `User-Agent` (stdlib clients send `clevertree-chat/1.0`) or Cloudflare returns 403/1010. With `openai/gpt-oss-20b`, use generous `max_tokens` so reasoning does not starve `content`.
 
-**Markdown-governed backends:** posted protocol in [`ai-backends.md`](ai-backends.md); host override at `var/clevertree-live/ai-backends.md`. A single governor SI interprets that file on a schedule (drain worker + `action=drain_governor`), publishes `var/clevertree-live/governor/interpreted.json` (failover order, models, soft-rate intent, job enablement/reply shapes, drain cadence), and may run scheduled cross-check / `drain` / **`propose`** ops (propose queues `#staff` approval — never writes SoT directly). Investigate, translate, ASR, and vision runners **read the snapshot** when fresh (&lt;24h); env vars remain non-waivable ceilings (`CLEVERTREE_IGNORE_INTERPRETED=1` forces env-only). Live chat is still not multi-model voting. Notes under `var/clevertree-live/governor/`. Governor hard caps above cannot be waived by markdown.
+**Governance:** Cursor/Grok via Clevertree MCP ([`curation-mcp.md`](curation-mcp.md)) — queues, approvals, fleet, `flag_translations`. **No host governor SI.** [`ai-backends.md`](ai-backends.md) is a **provider/model reference** for metered workers (translate, optional ASR), not something a server AI interprets.
 
 **Staff approval:** comments `staff.md` (default [`default-staff.md`](default-staff.md)); public `#staff` + PM; authenticated administrator nick `clevertree` only. Queue on host disk `var/clevertree-live/approvals/`. Signed commits: `CLEVERTREE_GIT_SIGNING_KEY` / `CLEVERTREE_GIT_ALLOWED_SIGNERS` / `CLEVERTREE_GIT_HOST_LABEL`. Ops when pub1 is up: [`scripts/ops_register_clevertree_nick.md`](../scripts/ops_register_clevertree_nick.md).
 
@@ -105,7 +105,7 @@
 
 Public by default. Premium-private channels (`context-profiles/<topic>.json` → `"privacy":{"private":true}` or `CLEVERTREE_PRIVATE_TOPICS`) return empty/redacted lists; `channel_info` includes `privacy: { private: false }` today. Context knobs: [`channel-context-profiles.md`](channel-context-profiles.md).
 
-**On-demand universal translation:** the room UI language switcher (and `?lang=` / `defaultLang`) drives `action=translate_lines` for **visible** history only, working backwards from the bottom of the viewport and enqueueing older lines when the user scrolls up. Each `(message_id, target_lang)` pair is cached once in `history.sqlite` (`messages` + `message_translations`) for every visitor — never per browser and never appended back into IRC. Soft Free-tier budgets (`CLEVERTREE_TRANSLATE_SOFT_*`) sit in front of Groq’s published Free-tier caps for `openai/gpt-oss-20b` (**30 RPM / 1,000 RPD / 8K TPM / 200K TPD**, organization-wide; confirm live values in the [Groq Limits console](https://console.groq.com/settings/limits)). Batches of up to 8 lines share one Groq JSON call with channel/SI context; 429 uses Bedrock failover when configured, otherwise `pending` + `not_before`. Thumbs up/down are stored as a quality statistic (`translation_feedback`) with a soft **5 feedbacks per unique user** (`visitor:<uuid>` or salted IP). Negative votes do **not** auto-redo a translation yet.
+**On-demand translation:** per-line **Translate** (browser Translator API when available, else server). Optional **Auto-translate visible lines** (max **3** in flight). MCP `flag_translations` / `get_translation_status` share the same queue. Worker starts when `CLEVERTREE_TRANSLATE=1` **without** `CLEVERTREE_LIVE_AI`. Actions: `translate_lines`, `translate_status` (no enqueue), `drain_translations`, `translation_feedback`. Cache: `history.sqlite` `message_translations`. WS `chat.translation`. Soft caps `CLEVERTREE_TRANSLATE_SOFT_*`; Groq→Bedrock failover on 429.
 
 **IRC PRIVMSG soft max:** 400 characters. Full SI bodies stay in `irc_log_cache` / WS; the bridge sends a short teaser for long `SI batch:` / `SI investigate:` lines. Room UI clamps long replies with **Expand full reply** → fullscreen.
 

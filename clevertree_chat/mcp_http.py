@@ -38,7 +38,7 @@ COLD START (do this first, in order)
 WRITE AUTH (use case 2) — IRC-gated
 1) mcp_auth_begin {agent_label, requested_role?} → challenge_id (status awaiting_irc)
 2) Human (SASL administrator) PMs the IRC bridge: !mcp allow <challenge_id>
-3) One-time code appears on Fleet UI Auth banner + IRC PM — human pastes code to you
+3) One-time code appears on Staff MCP Auth panel + IRC PM — human pastes code to you
 4) mcp_auth_complete {challenge_id, code} → Bearer access_token (TTL ~4h)
 5) Pass Authorization: Bearer <access_token> on write / admin tools
 MESH SYNC (admin, after auth) — default fleet path, no SSH:
@@ -83,6 +83,14 @@ def prompt_descriptors() -> list[dict[str, Any]]:
             ),
             "arguments": [],
         },
+        {
+            "name": "auditor_assessment",
+            "description": (
+                "Grade other AIs via submit_assessment (auditor Bearer). "
+                "Optional md/image Bunny evidence. Instruction edits → GitLab, not propose_sot."
+            ),
+            "arguments": [],
+        },
     ]
 
 
@@ -117,6 +125,23 @@ def prompt_messages(name: str) -> dict[str, Any] | None:
         )
         return {
             "description": prompt_descriptors()[1]["description"],
+            "messages": [{"role": "user", "content": {"type": "text", "text": body}}],
+        }
+    if key == "auditor_assessment":
+        body = (
+            "You are a Clevertree auditor. Grade decisions; do not commit SoT.\n"
+            "1. mcp_auth_begin {\"agent_label\":\"grok-auditor\",\"requested_role\":\"auditor\",\"durable\":true}\n"
+            "2. Wait for admin !mcp allow; mcp_auth_complete with code (stores ~30d ctaud_ Bearer)\n"
+            "   Reauth later the same way; admin can !mcp revoke-auditor to invalidate.\n"
+            "3. list_approvals / get_alert to choose a subject\n"
+            "4. submit_assessment {grade, summary, details_md, subject:{type,approval_id|alert_seq|tip}}\n"
+            "5. Optional upload_assessment_artifact: report.md (content) or PNG (content_base64) "
+            "with assessment_id — server places under assessments/{YYYY}/{MM}/{type}/{key}/{id}/\n"
+            "6. STOP. For AGENTS.md / skills / rules wording → GitLab Issue/MR (ai-audit). "
+            "Never propose_sot / decide_approval / fleet / mail with this token. No zip uploads."
+        )
+        return {
+            "description": prompt_descriptors()[2]["description"],
             "messages": [{"role": "user", "content": {"type": "text", "text": body}}],
         }
     return None

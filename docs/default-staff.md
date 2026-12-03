@@ -36,7 +36,7 @@ Before the host commits as `clevertree-chat-ai`, list the batch in `#staff` (or 
 - `!approve <id>` or `!approve all` — apply pending item(s)
 - `!deny <id>` or `!deny all` — drop pending item(s)
 - Plain “approve …” / “deny …” with the id also works when the speaker is the administrator account
-- **MCP write sessions (`#staff` or PM):** `!mcp allow <challenge_id>` / `!mcp deny <id>` / `!mcp status` / `!mcp revoke` — SASL administrator required. The allow line may be public; the **one-time code is PM + Fleet UI Auth banner only** (never paste the code in `#staff`). Unauthorized `!mcp` attempts are rejected and flagged in `#alerts`.
+- **MCP write sessions (`#staff` or PM):** `!mcp allow <challenge_id>` / `!mcp deny <id>` / `!mcp status` / `!mcp revoke` — SASL administrator required. The allow line may be public; the **one-time code is PM + Staff MCP Auth panel (`<ct-mcp-auth>`) only** (never paste the code in `#staff`). Unauthorized `!mcp` attempts are rejected and flagged in `#alerts`.
 
 Unauthenticated nicks and non-administrators are ignored for decisions (their lines stay in history only).
 

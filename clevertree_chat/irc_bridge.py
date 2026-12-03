@@ -201,12 +201,14 @@ class IrcBridge:
                     "web",
                     "staff",
                     "alerts",
+                    "inbox",
                     "songwalker",
                     "snesology",
                 ):
                     self.ensure_channel(topic)
-                # Public-read / staff-only-speak for #staff
+                # Public-read / admin-only-speak for #staff and #inbox
                 self._ensure_staff_modes()
+                self._ensure_inbox_modes()
                 lobby = channel_for_topic(self.prefix, "")
                 client.join(lobby)
                 self._joined.add(lobby)
@@ -303,16 +305,28 @@ class IrcBridge:
                 return True
             out = mcp_auth.allow_challenge(arg, account=account)
             if out.get("ok"):
-                # Code is PMed by mcp_auth (+ Fleet banner). Never echo code in #staff.
-                say(
-                    f"allowed {arg} — one-time code sent in PM + Fleet UI Auth banner "
-                    f"(expires {out.get('expires_at')})"
+                # Code is PMed by mcp_auth (+ Staff panel). Never echo code in #staff.
+                code = str(out.get("code") or "").strip()
+                channel_ack = (
+                    f"allowed {arg} — one-time code in Staff MCP Auth panel "
+                    f"(and PM). Expires {out.get('expires_at')}."
                 )
+                if code and code in channel_ack:
+                    channel_ack = channel_ack.replace(code, "[redacted]")
+                say(channel_ack)
                 if not in_channel:
                     # PM path: also show code here for convenience (private).
                     client.privmsg(
                         nick,
-                        f"code={out.get('code')} (Fleet banner too). Do not paste in #staff.",
+                        f"code={code} (Staff MCP Auth panel too). "
+                        "Do not paste in #staff.",
+                    )
+                elif code:
+                    # Channel allow: still PM the code privately.
+                    client.privmsg(
+                        nick,
+                        f"code={code} (Staff MCP Auth panel too). "
+                        "Do not paste in #staff.",
                     )
             else:
                 say(f"allow failed: {out.get('error')} status={out.get('status')}")
@@ -325,18 +339,43 @@ class IrcBridge:
             say(f"deny: ok={out.get('ok')} error={out.get('error')}")
             return True
         if cmd in {"revoke", "r"}:
+            if arg in {"auditor", "durable", "pair"}:
+                out = mcp_auth.revoke_durable_auditor()
+                say(
+                    "revoked durable auditor pair"
+                    if out.get("revoked")
+                    else "no durable auditor paired"
+                )
+                return True
             out = mcp_auth.revoke_sessions(account=account)
             say(f"revoked {out.get('revoked')} session(s) for {account}")
+            return True
+        if cmd in {"revoke-auditor", "revoke_auditor"}:
+            out = mcp_auth.revoke_durable_auditor()
+            say(
+                "revoked durable auditor pair"
+                if out.get("revoked")
+                else "no durable auditor paired"
+            )
             return True
         # status (default) — no tokens
         out = mcp_auth.list_admin_status(account=account)
         pending = out.get("pending") or []
         sessions = out.get("sessions") or []
+        dur = mcp_auth.durable_auditor_status()
         lines = [f"mcp status: pending={len(pending)} sessions={len(sessions)}"]
+        if dur.get("paired"):
+            lines.append(
+                f"  durable-auditor agent={dur.get('agent_label')} "
+                f"exp={dur.get('expires_at')} by={dur.get('paired_by')}"
+            )
+        else:
+            lines.append(f"  durable-auditor status={dur.get('status')}")
         for p in pending[:5]:
             lines.append(
                 f"  challenge {p.get('challenge_id')} {p.get('status')} "
-                f"agent={p.get('agent_label')} exp={p.get('expires_at')}"
+                f"agent={p.get('agent_label')} durable={p.get('durable')} "
+                f"exp={p.get('expires_at')}"
             )
         for s_row in sessions[:5]:
             lines.append(
@@ -349,23 +388,34 @@ class IrcBridge:
             say(line)
         return True
 
-    def _ensure_staff_modes(self) -> None:
-        """Best-effort: keep #staff +ntm and voice/op staff + bots (when we have ops)."""
+    def _ensure_moderated_admin_speak(self, channel: str, *, label: str) -> None:
+        """Best-effort: +ntm and voice/op administrators + bridge (when we have ops)."""
         client = self._client
         if client is None or not client.ready:
             return
+        ch = (channel or "").strip()
+        if not ch.startswith("#"):
+            return
         try:
-            client.mode(STAFF_CHANNEL, "+ntm")
+            client.mode(ch, "+ntm")
             from clevertree_chat.staff_roles import load_staff_config
 
             cfg = load_staff_config()
             for admin in cfg.administrators:
-                client.mode(STAFF_CHANNEL, f"+v {admin}")
+                client.mode(ch, f"+v {admin}")
             # Ensure bridge can speak under +m
-            client.mode(STAFF_CHANNEL, f"+o {client.nick}")
-            client.mode(STAFF_CHANNEL, f"+v {client.nick}")
+            client.mode(ch, f"+o {client.nick}")
+            client.mode(ch, f"+v {client.nick}")
         except Exception as exc:
-            log.debug("staff mode ensure: %s", exc)
+            log.debug("%s mode ensure: %s", label, exc)
+
+    def _ensure_staff_modes(self) -> None:
+        """Keep #staff public-read / moderated speak for admins + bridge."""
+        self._ensure_moderated_admin_speak(STAFF_CHANNEL, label="staff")
+
+    def _ensure_inbox_modes(self) -> None:
+        """Keep #inbox joinable/readable but admin+bridge speak-only (+m)."""
+        self._ensure_moderated_admin_speak("#inbox", label="inbox")
 
     def _on_privmsg(self, msg: dict[str, Any]) -> None:
         nick = (msg.get("nick") or "").strip()

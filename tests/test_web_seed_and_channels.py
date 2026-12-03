@@ -17,7 +17,10 @@ SEED = ROOT / "fixtures" / "web-demo-seed.json"
 class NetworkCatalogTests(unittest.TestCase):
     def test_list_known_channels_network_only(self) -> None:
         names = [r["channel"] for r in live_runtime.list_known_channels()]
-        self.assertEqual(names, ["#web", "#ga-general", "#il-general"])
+        self.assertEqual(
+            names,
+            ["#web", "#ga-general", "#il-general", "#staff", "#alerts", "#inbox"],
+        )
 
     def test_seed_fixture_shape(self) -> None:
         data = json.loads(SEED.read_text(encoding="utf-8"))

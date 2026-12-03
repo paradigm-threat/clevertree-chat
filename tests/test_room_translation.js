@@ -1,6 +1,6 @@
 /**
- * Room translation UI: language switcher, needs-translation heuristics,
- * stacked bilingual markers. Run: node tests/test_room_translation.js
+ * Room translation UI: on-demand button, auto-visible pref, toggle original.
+ * Run: node tests/test_room_translation.js
  */
 "use strict";
 
@@ -18,23 +18,35 @@ const he = JSON.parse(fs.readFileSync(path.join(roomDir, "i18n/he.json"), "utf8"
 
 assert.ok(en["lang.label"], "en pack has lang.label");
 assert.ok(he["lang.label"], "he pack has lang.label");
-assert.ok(en["trans.good"], "en pack has thumbs-up label");
-assert.ok(he["trans.improve"], "he pack has thumbs-down label");
-assert.ok(/data-role="lang-select"/.test(roomJs), "menu language select present");
-assert.ok(/data-role="lang-pill"/.test(roomJs), "header language pill present");
+assert.ok(en["trans.translate"], "en pack has Translate");
+assert.ok(en["trans.showOriginal"], "en pack has show original");
+assert.ok(en["menu.autoTranslate"], "en pack has auto-translate");
+assert.ok(he["trans.translate"], "he pack has Translate");
+assert.ok(en["lang.default"], "en pack has Default language option");
+assert.ok(he["lang.default"], "he pack has Default language option");
+assert.ok(/data-role="lang-select"/.test(roomJs), "settings language select present");
+assert.ok(/data-role="lang-section"/.test(roomJs), "settings language section present");
+assert.ok(/value="default"/.test(roomJs), "Default language option present");
+assert.ok(!/data-role="lang-pill"/.test(roomJs), "header language pill removed");
+assert.ok(/retranslateStaticUi/.test(roomJs), "full UI retranslate on lang change");
+assert.ok(/data-role="trans-request"/.test(roomJs), "per-line Translate button");
+assert.ok(/data-role="trans-toggle"/.test(roomJs), "show original toggle");
+assert.ok(/data-role="auto-translate-switch"/.test(roomJs), "auto-translate setting");
+assert.ok(/readAutoTranslatePref/.test(roomJs), "auto-translate pref helpers");
+assert.ok(/TRANSLATE_SLOT_MAX/.test(roomJs), "concurrency cap present");
 assert.ok(/scheduleVisibleTranslations/.test(roomJs), "viewport scheduler present");
-assert.ok(/msg-line-orig-row/.test(roomJs), "stacked original row present");
-assert.ok(/msg-line-primary/.test(roomJs), "primary translated line present");
+assert.ok(/readAutoTranslatePref\(\)/.test(roomJs), "auto gate on scheduler");
 assert.ok(/action:\s*"translate_lines"/.test(roomJs), "translate_lines request present");
+assert.ok(/action:\s*"translate_status"/.test(roomJs), "translate_status backup present");
 assert.ok(
   /action:\s*"translation_feedback"/.test(roomJs),
   "translation_feedback request present"
 );
+assert.ok(/tryBrowserTranslate/.test(roomJs), "browser Translator path");
 assert.ok(/lineNeedsTranslation/.test(roomJs), "exports lineNeedsTranslation");
-assert.ok(/lang=/.test(roomJs), "WS URL carries lang");
+assert.ok(/\.msg-trans-request/.test(roomCss), "translate button CSS");
+assert.ok(/\.msg-trans-toggle/.test(roomCss), "toggle CSS");
 assert.ok(/\.msg-line\.is-translated/.test(roomCss), "translated line CSS present");
-assert.ok(/\.msg-line-orig-row/.test(roomCss), "original row CSS present");
-assert.ok(/\.lang-pill/.test(roomCss), "language pill CSS present");
 
 function hostPage() {
   const msgs = [
@@ -63,6 +75,26 @@ function hostPage() {
           thumbs_up: 0,
           thumbs_down: 0,
         },
+        fr: {
+          text: "Comment organiser une recherche de quartier pour un chat disparu?",
+          thumbs_up: 0,
+          thumbs_down: 0,
+        },
+      },
+    },
+  ];
+  const otherLangOnlyMsgs = [
+    {
+      id: "msg-he-2",
+      nick: "dana",
+      text: "איך מארגנים חיפוש שכונתי אחרי חתול שנעלם?",
+      time: "12:00",
+      translations: {
+        fr: {
+          text: "Comment organiser une recherche de quartier pour un chat disparu?",
+          thumbs_up: 0,
+          thumbs_down: 0,
+        },
       },
     },
   ];
@@ -86,6 +118,8 @@ function hostPage() {
     JSON.stringify(msgs) +
     ";window.__seedTranslated=" +
     JSON.stringify(translatedMsgs) +
+    ";window.__seedOtherLangOnly=" +
+    JSON.stringify(otherLangOnlyMsgs) +
     ";</script></body></html>";
   const f = path.join(os.tmpdir(), "ct-room-trans-" + process.pid + ".html");
   fs.writeFileSync(f, html);
@@ -118,31 +152,14 @@ function hostPage() {
   await ctx.route(/^https?:/, (route) => route.abort());
   await ctx.addInitScript(() => {
     localStorage.removeItem("clevertree.room.lang");
-    window.WebSocket = class FakeWS {
-      constructor(url) {
-        this.url = url;
-        this.readyState = 0;
-        setTimeout(() => {
-          this.readyState = 1;
-          if (this.onopen) this.onopen({});
-        }, 5);
-      }
-      send() {}
-      close() {
-        this.readyState = 3;
-        if (this.onclose) this.onclose({});
-      }
-    };
+    localStorage.removeItem("clevertree.room.autoTranslate.v1");
   });
   const page = await ctx.newPage();
   await page.goto("file://" + hostFile);
-  await page.waitForFunction(() => !!(window.ClevertreeI18n && window.CleverTreeRoom));
 
   const result = await page.evaluate(async () => {
-    localStorage.removeItem("clevertree.room.lang");
-    await window.ClevertreeI18n.ensure({ lang: "en", applyDocument: false });
-    const host = document.getElementById("root");
-    const api = window.CleverTreeRoom.mount(host, {
+    const root = document.getElementById("root");
+    const api = window.CleverTreeRoom.mount(root, {
       mode: "embed",
       channel: "#il-general",
       lang: "en",
@@ -151,51 +168,13 @@ function hostPage() {
       mirrors: [],
       seedMessages: window.__seed,
     });
+    await new Promise((r) => setTimeout(r, 80));
+    const host = api.el || root;
+    const translateBtn = !!host.querySelector('[data-role="trans-request"]');
+    const autoSwitch = !!host.querySelector('[data-role="auto-translate-switch"]');
+    api.destroy && api.destroy();
 
-    const hasLangSelect = !!host.querySelector('[data-role="lang-select"]');
-    const hasLangPill = !!host.querySelector('[data-role="lang-pill"]');
-    const initialLang = api.getLang();
-    const hadSeedLine = !!host.querySelector('.msg-line[data-msg-id="msg-he-1"]');
-
-    const needsHeToEn = window.CleverTreeRoom.lineNeedsTranslation(
-      {
-        id: "msg-he-1",
-        text: "איך מארגנים חיפוש שכונתי אחרי חתול שנעלם?",
-      },
-      "en",
-      "he"
-    );
-    const needsEnToHe = window.CleverTreeRoom.lineNeedsTranslation(
-      {
-        id: "msg-en-1",
-        text: "I can help print flyers tonight.",
-      },
-      "he",
-      "en"
-    );
-    const noNeedSame = window.CleverTreeRoom.lineNeedsTranslation(
-      {
-        id: "msg-en-2",
-        text: "Hello [[d:example.com]]",
-      },
-      "en",
-      "en"
-    );
-
-    api.setLang("he");
-    const afterHe = api.getLang();
-    const dirHe = host.getAttribute("dir");
-    const selectHe = host.querySelector('[data-role="lang-select"]').value;
-    const storedHe = localStorage.getItem("clevertree.room.lang");
-
-    api.setLang("en");
-    const afterEn = api.getLang();
-    const dirEn = host.getAttribute("dir");
-    const storedEn = localStorage.getItem("clevertree.room.lang");
-
-    api.destroy();
-    host.innerHTML = "";
-    const api2 = window.CleverTreeRoom.mount(host, {
+    const api2 = window.CleverTreeRoom.mount(root, {
       mode: "embed",
       channel: "#il-general",
       lang: "en",
@@ -204,67 +183,72 @@ function hostPage() {
       mirrors: [],
       seedMessages: window.__seedTranslated,
     });
-    const translated = !!host.querySelector(".msg-line.is-translated");
-    const primary = host.querySelector(".msg-line-primary");
-    const orig = host.querySelector(".msg-line-orig");
-    const up = host.querySelector('[data-role="trans-up"]');
-    const down = host.querySelector('[data-role="trans-down"]');
-    const primaryText = primary ? primary.textContent : "";
-    const origText = orig ? orig.textContent : "";
-    const origDir = orig ? orig.getAttribute("dir") : "";
-    api2.destroy();
+    await new Promise((r) => setTimeout(r, 80));
+    const host2 = api2.el || root;
+    const translated = !!host2.querySelector(".msg-line.is-translated");
+    const primary = (host2.querySelector(".msg-line-primary") || {}).textContent || "";
+    const toggle = !!host2.querySelector('[data-role="trans-toggle"]');
+    const langSelect = host2.querySelector('[data-role="lang-select"]');
+    const hasDefaultOpt = !!(
+      langSelect && langSelect.querySelector('option[value="default"]')
+    );
+    const advancedLbl =
+      (host2.querySelector('[data-role="advanced-toggle"] [data-i18n="menu.advanced"]') ||
+        {})
+        .textContent || "";
+    if (api2.setLang) api2.setLang("he");
+    await new Promise((r) => setTimeout(r, 40));
+    const advancedHe =
+      (host2.querySelector('[data-role="advanced-toggle"] [data-i18n="menu.advanced"]') ||
+        {})
+        .textContent || "";
+    const dirHe = host2.getAttribute("dir") || "";
+    api2.destroy && api2.destroy();
+
+    const api3 = window.CleverTreeRoom.mount(root, {
+      mode: "embed",
+      channel: "#il-general",
+      lang: "en",
+      defaultLang: "he",
+      apiBase: "http://127.0.0.1:1",
+      mirrors: [],
+      seedMessages: window.__seedOtherLangOnly,
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    const host3 = api3.el || root;
+    const ignoresOtherLang = !!host3.querySelector('[data-role="trans-request"]');
+    const noFrPaint = !/Comment organiser/i.test(host3.textContent || "");
+    api3.destroy && api3.destroy();
 
     return {
-      hasLangSelect,
-      hasLangPill,
-      initialLang,
-      needsHeToEn,
-      needsEnToHe,
-      noNeedSame,
-      afterHe,
-      dirHe,
-      selectHe,
-      storedHe,
-      afterEn,
-      dirEn,
-      storedEn,
-      hadSeedLine,
+      translateBtn,
+      autoSwitch,
       translated,
-      primaryText,
-      origText,
-      origDir,
-      hasVotes: !!(up && down),
+      primary,
+      toggle,
+      hasDefaultOpt,
+      advancedLbl,
+      advancedHe,
+      dirHe,
+      ignoresOtherLang,
+      noFrPaint,
     };
   });
 
-  assert.equal(result.hasLangSelect, true, "language select mounted");
-  assert.equal(result.hasLangPill, true, "language pill mounted");
-  assert.equal(result.initialLang, "en", "explicit lang wins over defaultLang");
-  assert.equal(result.needsHeToEn, true, "Hebrew line needs English translation");
-  assert.equal(result.needsEnToHe, true, "English line needs Hebrew translation");
-  assert.equal(result.noNeedSame, false, "same-language English skips");
-  assert.equal(result.afterHe, "he", "setLang switches to Hebrew");
-  assert.equal(result.dirHe, "rtl", "Hebrew sets RTL");
-  assert.equal(result.selectHe, "he", "select tracks Hebrew");
-  assert.equal(result.storedHe, "he", "persists Hebrew preference");
-  assert.equal(result.afterEn, "en", "setLang switches back to English");
-  assert.equal(result.dirEn, "ltr", "English sets LTR");
-  assert.equal(result.storedEn, "en", "persists English preference");
-  assert.equal(result.hadSeedLine, true, "seed message lines keep data-msg-id");
-  assert.equal(result.translated, true, "ready translation paints stacked UI");
-  assert.ok(
-    /neighborhood search|missing cat/i.test(result.primaryText),
-    "primary shows English translation"
-  );
-  assert.ok(/חתול/.test(result.origText), "original row keeps Hebrew");
-  assert.equal(result.origDir, "auto", "original uses dir=auto");
-  assert.equal(result.hasVotes, true, "thumbs up/down controls present");
+  assert.equal(result.translateBtn, true, "untranslated foreign line shows Translate");
+  assert.equal(result.autoSwitch, true, "auto-translate setting in menu");
+  assert.equal(result.translated, true, "ready translation paints translated UI");
+  assert.ok(/neighborhood search/i.test(result.primary), "primary shows translation");
+  assert.equal(result.toggle, true, "show original toggle present");
+  assert.equal(result.hasDefaultOpt, true, "Default option in language select");
+  assert.ok(/Advanced/i.test(result.advancedLbl), "menu starts in English");
+  assert.ok(/מתקדם/.test(result.advancedHe), "setLang retranslates Advanced label");
+  assert.equal(result.dirHe, "rtl", "Hebrew UI sets rtl");
+  assert.equal(result.ignoresOtherLang, true, "other-lang cache still shows Translate");
+  assert.equal(result.noFrPaint, true, "does not paint non-UI-lang translation");
 
   await browser.close();
-  try {
-    fs.unlinkSync(hostFile);
-  } catch (e) {}
-  console.log("test_room_translation.js: ok");
+  console.log("test_room_translation: ok");
 })().catch((err) => {
   console.error(err);
   process.exit(1);

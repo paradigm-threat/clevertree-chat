@@ -106,6 +106,8 @@ def _hydrate_ring_from_disk(topic: str) -> None:
                 body = str(row.get("body") or "").strip()
                 if not body:
                     continue
+                if is_service_noise_line(body, nick=str(row.get("nick") or ""), row=row):
+                    continue
                 # Approximate epoch from ts when missing
                 epoch = float(row.get("_epoch") or 0) or time.time()
                 ts = str(row.get("ts") or "")
@@ -141,6 +143,25 @@ def _msgid_key(row: dict[str, Any]) -> str:
     return str(row.get("msgid") or row.get("id") or "").strip()
 
 
+def is_service_noise_line(
+    body: str = "",
+    *,
+    nick: str = "",
+    row: dict[str, Any] | None = None,
+) -> bool:
+    """HistServ / bridge topic notices — not human chat; never show in room history."""
+    if isinstance(row, dict):
+        body = str(row.get("body") or row.get("text") or body or "")
+        nick = str(row.get("nick") or nick or "")
+    b = (body or "").strip().lower()
+    n = (nick or "").strip().lower()
+    if "set the channel topic" in b:
+        return True
+    if n.startswith("histserv"):
+        return True
+    return False
+
+
 def dedupe_log_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep one row per msgid and per nick+ts+body (first wins, oldest-first order)."""
     out: list[dict[str, Any]] = []
@@ -151,6 +172,8 @@ def dedupe_log_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         body = str(row.get("body") or row.get("text") or "").strip()
         if not body:
+            continue
+        if is_service_noise_line(body, nick=str(row.get("nick") or ""), row=row):
             continue
         mid = _msgid_key(row)
         ck = _content_key(row)
@@ -277,6 +300,8 @@ def append_line(
     """
     text = (body or "").strip()
     if not text:
+        return None
+    if is_service_noise_line(text, nick=nick):
         return None
     t = _safe_topic(topic)
     prefix = (os.environ.get("CLEVERTREE_IRC_PREFIX") or "pt").strip() or "pt"

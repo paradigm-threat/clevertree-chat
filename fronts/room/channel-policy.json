@@ -137,7 +137,7 @@
       "si_markdown_path": "fronts/room/si/staff/panel.md",
       "si_template": "ops",
       "seed_topic": "Staff",
-      "notes": "Public-read / moderated-speak ops desk: approvals, !mcp, live ct-health via MCP. Panel lives with chat fronts (same pattern as #web)."
+      "notes": "Public-read / moderated-speak ops desk: approvals, !mcp, live ct-health + ct-mcp-auth via MCP. Panel lives with chat fronts (same pattern as #web)."
     },
     "inbox": {
       "listed": false,

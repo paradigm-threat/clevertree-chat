@@ -100,6 +100,7 @@
     "ct-channel",
     "ct-health",
     "ct-mail",
+    "ct-mcp-auth",
     "ct-map",
     "ct-weather",
   ];
@@ -135,7 +136,7 @@
   };
   // One regex for open, self-closing and close tags (group 1 = "/" for close).
   var CT_TAG_RE =
-    /<(\/?)(ct-carousel|ct-video|ct-playlist|ct-affirm|ct-channel|ct-health|ct-mail|ct-map|ct-weather)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
+    /<(\/?)(ct-carousel|ct-video|ct-playlist|ct-affirm|ct-channel|ct-health|ct-mail|ct-mcp-auth|ct-map|ct-weather)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
   // ct-affirm is the only container tag: its children are normal (escaped)
   // markdown plus other allowlisted ct-* tags. Depth is capped.
   var AFFIRM_MAX_DEPTH = 3;
@@ -417,7 +418,7 @@
   /* Custom elements (browser only)                                     */
   /* ------------------------------------------------------------------ */
 
-  var STYLE_ID = "ct-builtins-style-v14";
+  var STYLE_ID = "ct-builtins-style-v15";
   var CSS =
     "ct-carousel,ct-video,ct-playlist{display:block;margin:14px 0}" +
     /* ct-affirm: cover card (children are unmounted until confirmed) */
@@ -723,7 +724,7 @@
     ".room ct-channel button.ct-channel-btn:focus-visible,ct-channel button.ct-channel-btn:focus-visible{" +
       "background:color-mix(in srgb,var(--green,#225744) 12%,transparent);outline:2px solid var(--green,#225744);outline-offset:2px" +
     "}" +
-    "ct-health,ct-mail{display:block;margin:10px 0;font:inherit;color:inherit}" +
+    "ct-health,ct-mail,ct-mcp-auth{display:block;margin:10px 0;font:inherit;color:inherit}" +
     ".room .ct-mcp-card,.ct-mcp-card{border:1px solid var(--line,var(--border,rgba(0,0,0,.12)));border-radius:12px;" +
       "padding:10px 12px;background:var(--paper,var(--surface-2,rgba(0,0,0,.03)));color:var(--ink,#202d29)}" +
     ".room .ct-mcp-card h3,.ct-mcp-card h3{margin:0 0 8px;font-size:1rem;color:var(--ink,#202d29)}" +
@@ -745,7 +746,14 @@
     ".room .ct-mcp-unread,.ct-mcp-unread{color:var(--green,#225744);font-weight:600}" +
     ".room .ct-mcp-body,.ct-mcp-body{white-space:pre-wrap;font-size:.9em;max-height:280px;overflow:auto;" +
       "margin-top:8px;padding:8px;border-radius:8px;color:var(--ink,#202d29);" +
-      "background:color-mix(in srgb,var(--ink,#202d29) 6%,transparent);border:1px solid var(--line,transparent)}";
+      "background:color-mix(in srgb,var(--ink,#202d29) 6%,transparent);border:1px solid var(--line,transparent)}" +
+    ".room .ct-mcp-auth-row,.ct-mcp-auth-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;" +
+      "padding:8px 0;border-top:1px solid var(--line,var(--border,rgba(0,0,0,.08)));color:var(--ink,#202d29)}" +
+    ".room .ct-mcp-auth-row:first-child,.ct-mcp-auth-row:first-child{border-top:0}" +
+    ".room .ct-mcp-auth-id,.ct-mcp-auth-id{font:12px/1.3 var(--mono,ui-monospace,monospace);font-weight:700}" +
+    ".room .ct-mcp-auth-code,.ct-mcp-auth-code{font:13px/1.3 var(--mono,ui-monospace,monospace);font-weight:700;" +
+      "color:var(--green,#225744);letter-spacing:.02em}" +
+    ".room .ct-mcp-auth-empty,.ct-mcp-auth-empty{font-size:.9em;color:var(--muted,#52645c);margin:4px 0 0}";
 
   function ensureStyle() {
     if (typeof document === "undefined" || document.getElementById(STYLE_ID)) return;
@@ -1772,6 +1780,15 @@
           var mc = MC();
           this._unsub = mc ? mc.subscribe(function () { self._sync(); }) : null;
           this._sync();
+          try {
+            if (root.ClevertreeWatchTogether && root.ClevertreeWatchTogether.bindVideoButton) {
+              root.ClevertreeWatchTogether.bindVideoButton(this);
+            } else if (typeof CustomEvent === "function") {
+              document.dispatchEvent(
+                new CustomEvent("ct-video-upgraded", { detail: this })
+              );
+            }
+          } catch (eWatch) {}
           // Default: never autoplay. Only an SI surface that opts in via
           // [data-si-autoplay-ok] ancestor + data-autoplay on the element may.
           if (
@@ -2777,6 +2794,200 @@
         }
       }
       customElements.define("ct-mail", CtMail);
+    }
+
+    /* ---------- ct-mcp-auth (admin pending MCP codes; Fleet Auth banner) ---------- */
+    if (!customElements.get("ct-mcp-auth")) {
+      class CtMcpAuth extends HTMLElement {
+        connectedCallback() {
+          if (this._built) return;
+          this._built = true;
+          ensureStyle();
+          this._timer = null;
+          this._onTok = this._onTok.bind(this);
+          this._onVis = this._onVis.bind(this);
+          this.innerHTML =
+            '<div class="ct-mcp-card">' +
+            "<h3>MCP Auth</h3>" +
+            '<p class="ct-mcp-meta" data-role="meta">Loading…</p>' +
+            '<div data-role="rows"></div>' +
+            '<p class="ct-mcp-err" data-role="err" hidden></p>' +
+            '<div class="ct-mcp-actions">' +
+            '<button type="button" data-role="refresh">Refresh</button>' +
+            "</div></div>";
+          this.querySelector('[data-role="refresh"]').onclick = function () {
+            void this._poll();
+          }.bind(this);
+          root.addEventListener("clevertree-mcp-token", this._onTok);
+          document.addEventListener("visibilitychange", this._onVis);
+          void this._poll();
+          this._arm();
+        }
+        disconnectedCallback() {
+          this._disarm();
+          root.removeEventListener("clevertree-mcp-token", this._onTok);
+          document.removeEventListener("visibilitychange", this._onVis);
+        }
+        _onTok() {
+          void this._poll();
+        }
+        _onVis() {
+          if (document.hidden) this._disarm();
+          else {
+            void this._poll();
+            this._arm();
+          }
+        }
+        _arm() {
+          this._disarm();
+          var self = this;
+          this._timer = root.setInterval(function () {
+            if (!document.hidden) void self._poll();
+          }, 2500);
+        }
+        _disarm() {
+          if (this._timer) {
+            root.clearInterval(this._timer);
+            this._timer = null;
+          }
+        }
+        _setErr(msg) {
+          var err = this.querySelector('[data-role="err"]');
+          if (!err) return;
+          if (!msg) {
+            err.hidden = true;
+            err.textContent = "";
+            return;
+          }
+          err.hidden = false;
+          err.textContent = msg;
+        }
+        async _copy(code, btn) {
+          var text = String(code || "");
+          if (!text) return;
+          var ok = false;
+          try {
+            if (
+              root.ClevertreeMcp &&
+              typeof root.ClevertreeMcp.copyText === "function"
+            ) {
+              ok = await root.ClevertreeMcp.copyText(text);
+            } else if (
+              navigator.clipboard &&
+              typeof navigator.clipboard.writeText === "function"
+            ) {
+              await navigator.clipboard.writeText(text);
+              ok = true;
+            }
+          } catch (eC) {
+            ok = false;
+          }
+          if (btn) {
+            var prev = btn.textContent;
+            btn.textContent = ok ? "Copied" : "Copy failed";
+            root.setTimeout(function () {
+              btn.textContent = prev;
+            }, 1600);
+          }
+        }
+        async _poll() {
+          var meta = this.querySelector('[data-role="meta"]');
+          var rowsEl = this.querySelector('[data-role="rows"]');
+          var api =
+            root.ClevertreeMcp &&
+            typeof root.ClevertreeMcp.authCodes === "function"
+              ? root.ClevertreeMcp.authCodes
+              : null;
+          if (!api) {
+            if (meta) meta.textContent = "Unavailable";
+            if (rowsEl) rowsEl.innerHTML = "";
+            this._setErr("MCP Auth API not ready — open room Identity first.");
+            return;
+          }
+          var data;
+          try {
+            data = await api();
+          } catch (eP) {
+            data = { ok: false, error: String(eP && eP.message ? eP.message : eP) };
+          }
+          if (!data || data.ok === false) {
+            var hint =
+              (data && (data.hint || data.error)) ||
+              "Unlock administrator Identity to view pending MCP codes.";
+            if (meta) meta.textContent = "Locked / unavailable";
+            if (rowsEl) rowsEl.innerHTML = "";
+            this._setErr(String(hint));
+            return;
+          }
+          this._setErr("");
+          var challenges = data.challenges || [];
+          if (!Array.isArray(challenges)) challenges = [];
+          if (meta) {
+            meta.textContent =
+              challenges.length +
+              " pending · " +
+              new Date().toLocaleTimeString() +
+              " — never paste codes in #staff chat";
+          }
+          if (!rowsEl) return;
+          rowsEl.innerHTML = "";
+          if (!challenges.length) {
+            var empty = document.createElement("p");
+            empty.className = "ct-mcp-auth-empty";
+            empty.textContent = "No awaiting or code-issued challenges.";
+            rowsEl.appendChild(empty);
+            return;
+          }
+          var self = this;
+          challenges.forEach(function (ch) {
+            var row = document.createElement("div");
+            row.className = "ct-mcp-auth-row";
+            var id = String(ch.challenge_id || "");
+            var status = String(ch.status || "");
+            var label = String(ch.agent_label || "");
+            var role = String(ch.requested_role || "");
+            var code = ch.code ? String(ch.code) : "";
+            var exp = ch.expires_at ? String(ch.expires_at) : "";
+            var left = document.createElement("div");
+            left.innerHTML =
+              '<div class="ct-mcp-auth-id">' +
+              esc(id) +
+              "</div>" +
+              '<div class="from">' +
+              esc(status) +
+              (label ? " · " + esc(label) : "") +
+              (role ? " · " + esc(role) : "") +
+              (exp ? " · exp " + esc(exp) : "") +
+              "</div>";
+            row.appendChild(left);
+            if (code) {
+              var codeEl = document.createElement("code");
+              codeEl.className = "ct-mcp-auth-code";
+              codeEl.textContent = code;
+              row.appendChild(codeEl);
+              var btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "primary";
+              btn.textContent = "Copy code";
+              btn.onclick = function (ev) {
+                if (ev) {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                }
+                void self._copy(code, btn);
+              };
+              row.appendChild(btn);
+            } else if (status === "awaiting_irc" || status.indexOf("await") === 0) {
+              var tip = document.createElement("span");
+              tip.className = "from";
+              tip.textContent = "PM/channel: !mcp allow " + id;
+              row.appendChild(tip);
+            }
+            rowsEl.appendChild(row);
+          });
+        }
+      }
+      customElements.define("ct-mcp-auth", CtMcpAuth);
     }
   }
 

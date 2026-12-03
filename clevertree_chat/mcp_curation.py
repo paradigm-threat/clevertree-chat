@@ -30,6 +30,10 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "set_agent_cursor": ("agent_id", "cursor"),
     "mcp_auth_status": ("challenge_id",),
     "mcp_auth_complete": ("challenge_id", "code"),
+    "flag_translations": ("target_lang", "message_ids"),
+    "get_translation_status": ("target_lang", "message_ids"),
+    "submit_assessment": ("grade",),
+    "upload_assessment_artifact": ("filename",),
 }
 
 
@@ -127,6 +131,10 @@ def list_curation_tasks() -> dict[str, Any]:
             "fleet": "Relay mesh nodes + tips managed via relay-ops (when RELAY_OPS_URL reachable).",
             "alert": "Ephemeral journal row from digests / backlog; also mirrored in #alerts.",
             "approval": "Staff queue item for propose_sot (host commits after admin approve).",
+            "assessment": (
+                "Append-only AI-on-AI grade of an approval/alert/tip (submit_assessment). "
+                "Does not commit SoT. Evidence: md+images via upload_assessment_artifact."
+            ),
             "bot_topic_spam": (
                 "HistServ/clevertree-si 'set the channel topic' claim noise — summarize, do not file."
             ),
@@ -172,6 +180,36 @@ def list_curation_tasks() -> dict[str, Any]:
                         "step": 8,
                         "tool": "STOP",
                         "why": "produce audit findings only — no propose/approve/mutate/mail/fleet",
+                    },
+                ],
+            },
+            "auditor": {
+                "auth": "Bearer role=auditor (mcp_auth_begin requested_role=auditor)",
+                "steps": [
+                    {
+                        "step": 0,
+                        "tool": "list_approvals",
+                        "why": "pick approval_id to grade (public)",
+                    },
+                    {
+                        "step": 1,
+                        "tool": "submit_assessment",
+                        "why": "append-only grade; no SoT write",
+                        "auth": "auditor",
+                    },
+                    {
+                        "step": 2,
+                        "tool": "upload_assessment_artifact",
+                        "why": "optional report.md / PNG into smart Bunny folder",
+                        "auth": "auditor",
+                    },
+                    {
+                        "step": 3,
+                        "tool": "STOP",
+                        "why": (
+                            "Instruction/AGENTS/rules text changes → GitLab Issue/MR "
+                            "(labels ai-audit); do not propose_sot unless a human asks"
+                        ),
                     },
                 ],
             },
@@ -229,6 +267,9 @@ def list_curation_tasks() -> dict[str, Any]:
             "email inbox is admin-only",
             "do not push from the agent; host commits after approve",
             "use case 1: never call write/admin tools",
+            "auditor: only submit_assessment / upload_assessment_artifact — never propose_sot/approve/fleet/inbox",
+            "instruction edits (AGENTS.md, skills, cold-start) → GitLab Issue/MR, not MCP write",
+            "assessment evidence: .md + images only (no zip)",
             "ignore host-inference / governor / ASR ops in old docs; curation is SoT+queues via these tools",
             "other connectors (Gmail, GitHub, …) are not this MCP — do not mix them into the audit",
         ],
@@ -734,6 +775,20 @@ def check_updates(
         except Exception:
             pass
 
+    # Always cheap to include — keeps the single poll complete for auditor feedback.
+    assessments_open = 0
+    assessment_ids_sample: list[str] = []
+    try:
+        from clevertree_chat import mcp_assessments
+
+        tallied = mcp_assessments.count_open_assessments(sample_limit=5)
+        assessments_open = int(tallied.get("open") or 0)
+        assessment_ids_sample = [str(x) for x in (tallied.get("sample_ids") or [])]
+    except Exception:
+        pass
+    if include_queues:
+        queue_counts["assessments_open"] = assessments_open
+
     alert_needs = any(
         a.get("handling") in {"unhandled", "needs_review"} for a in alerts
     ) or any(a.get("kind") in {"claim_backlog", "approval_backlog"} for a in alerts)
@@ -741,6 +796,7 @@ def check_updates(
         int(queue_counts.get("claims_actionable") or 0)
         + int(queue_counts.get("approvals") or 0)
         + int(queue_counts.get("questions") or 0)
+        + assessments_open
     )
     spam_only = int(queue_counts.get("bot_topic_spam") or 0) > 0 and actionable_backlog == 0
     # True when journal/actionable work exists; spam-only still flags attention but is labeled
@@ -756,12 +812,24 @@ def check_updates(
             pass
 
     rules = alerts_journal.load_rules()
-    audit_hint = (
-        "Prefer counts.claims_actionable. If claims_actionable=0 and bot_topic_spam>0, "
-        "summarize topic-spam once via list_queues — do not inspect every spam claim."
-        if spam_only or int(queue_counts.get("bot_topic_spam") or 0) > 0
-        else "Use get_decide_context(tip=…) for tips that need review; digests also in #alerts."
-    )
+    if assessments_open > 0:
+        audit_hint = (
+            f"{assessments_open} open assessment(s) — get_assessment on "
+            f"assessment_ids_sample, or list_assessments. "
+            "Prefer counts.claims_actionable for claim backlog."
+        )
+    elif spam_only or int(queue_counts.get("bot_topic_spam") or 0) > 0:
+        audit_hint = (
+            "Prefer counts.claims_actionable. If claims_actionable=0 and bot_topic_spam>0, "
+            "summarize topic-spam once via list_queues — do not inspect every spam claim."
+        )
+    else:
+        audit_hint = (
+            "Use get_decide_context(tip=…) for tips that need review; digests also in #alerts."
+        )
+    counts_out = {"alerts": len(alerts), **queue_counts}
+    if "assessments_open" not in counts_out:
+        counts_out["assessments_open"] = assessments_open
     return mcp_acl.redact_obj(
         {
             "ok": True,
@@ -780,17 +848,16 @@ def check_updates(
             "journal_retention_max_age_hours": rules.get("max_age_hours"),
             "journal_retention_max_lines": rules.get("max_lines"),
             "fallback": fallback_used,
-            "counts": {
-                "alerts": len(alerts),
-                **queue_counts,
-            },
+            "counts": counts_out,
+            "assessment_ids_sample": assessment_ids_sample,
             "alerts": alerts,
             "next_poll_hint_s": 30 if (alert_needs or actionable_backlog > 0) else 90,
             "audit_hint": audit_hint,
             "how": (
                 "cursor is last scanned seq (not last returned). Pass it back next poll; "
                 "0 = retained journal head. counts.claims_actionable excludes bot_topic_spam. "
-                "persist_cursor=true opt-in to store watermark for agent_id. "
+                "counts.assessments_open + assessment_ids_sample: auditor feedback to review "
+                "(get_assessment). persist_cursor=true opt-in to store watermark for agent_id. "
                 "Use list_queues / get_decide_context(tip=…). Digests also in #alerts."
             ),
         }
@@ -1311,12 +1378,18 @@ def write_drain_report(*, date: str = "", body: str = "") -> dict[str, Any]:
     return {"ok": True, "path": str(path.relative_to(Path(__file__).resolve().parents[1]))}
 
 
-def mcp_auth_begin(*, agent_label: str = "", requested_role: str = "admin") -> dict[str, Any]:
+def mcp_auth_begin(
+    *,
+    agent_label: str = "",
+    requested_role: str = "admin",
+    durable: bool = False,
+) -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
     return mcp_auth.begin_challenge(
         agent_label=agent_label or "agent",
         requested_role=requested_role or "admin",
+        durable=bool(durable),
     )
 
 
@@ -1344,6 +1417,101 @@ def get_drain_report(*, date: str = "") -> dict[str, Any]:
     if not path.is_file():
         return {"ok": False, "error": "not_found", "date": day}
     return {"ok": True, "date": day, "content": path.read_text(encoding="utf-8")[:100000]}
+
+
+def flag_translations(
+    *,
+    tip: str = "",
+    topic: str = "",
+    target_lang: str = "",
+    message_ids: list | str | None = None,
+) -> dict[str, Any]:
+    """Enqueue translations into the shared SQLite queue (host worker drains)."""
+    from clevertree_chat import translate
+
+    t = (tip or topic or "").strip().lstrip("#") or "web"
+    ids = message_ids
+    if isinstance(ids, str):
+        ids = [s.strip() for s in ids.split(",") if s.strip()]
+    if not isinstance(ids, list):
+        raise ToolValidationError("message_ids must be a list or comma-separated string")
+    try:
+        return translate.request_translations(
+            t,
+            message_ids=ids,
+            target_lang=target_lang,
+            client_ip="mcp",
+        )
+    except ValueError as exc:
+        raise ToolValidationError(str(exc)) from exc
+
+
+def get_translation_status(
+    *,
+    tip: str = "",
+    topic: str = "",
+    target_lang: str = "",
+    message_ids: list | str | None = None,
+) -> dict[str, Any]:
+    """Status-only — does not enqueue."""
+    from clevertree_chat import translate
+
+    ids = message_ids
+    if isinstance(ids, str):
+        ids = [s.strip() for s in ids.split(",") if s.strip()]
+    if not isinstance(ids, list):
+        raise ToolValidationError("message_ids must be a list or comma-separated string")
+    try:
+        out = translate.translation_status(message_ids=ids, target_lang=target_lang)
+    except ValueError as exc:
+        raise ToolValidationError(str(exc)) from exc
+    t = (tip or topic or "").strip().lstrip("#")
+    if t:
+        out["tip"] = t
+    return out
+
+
+def list_pending_translations(*, tip: str = "", topic: str = "", limit: int = 20) -> dict[str, Any]:
+    """Sample pending translation rows for a tip (ops/debug)."""
+    from clevertree_chat import history_db
+
+    t = (tip or topic or "").strip().lstrip("#")
+    lim = max(1, min(int(limit or 20), 50))
+    with history_db._lock:
+        conn = history_db._conn()
+        if t:
+            rows = conn.execute(
+                """
+                SELECT mt.message_id, mt.target_lang, mt.status, mt.updated_at, mt.last_error,
+                       m.topic, m.nick, substr(m.body, 1, 120) AS body_preview
+                FROM message_translations mt
+                JOIN messages m ON m.id = mt.message_id
+                WHERE mt.status = 'pending' AND m.topic = ?
+                ORDER BY mt.priority_seq DESC, mt.updated_epoch DESC
+                LIMIT ?
+                """,
+                (t, lim),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT mt.message_id, mt.target_lang, mt.status, mt.updated_at, mt.last_error,
+                       m.topic, m.nick, substr(m.body, 1, 120) AS body_preview
+                FROM message_translations mt
+                JOIN messages m ON m.id = mt.message_id
+                WHERE mt.status = 'pending'
+                ORDER BY mt.priority_seq DESC, mt.updated_epoch DESC
+                LIMIT ?
+                """,
+                (lim,),
+            ).fetchall()
+    return {
+        "ok": True,
+        "tip": t or None,
+        "pending": [dict(r) for r in rows],
+        "count": len(rows),
+        "enabled": __import__("clevertree_chat.translate", fromlist=["enabled"]).enabled(),
+    }
 
 
 TOOL_DISPATCH: dict[str, Any] = {
@@ -1385,16 +1553,50 @@ TOOL_DISPATCH: dict[str, Any] = {
     "mail_mark_all_read": mail_mark_all_read,
     "write_drain_report": write_drain_report,
     "get_drain_report": get_drain_report,
+    "flag_translations": flag_translations,
+    "get_translation_status": get_translation_status,
+    "list_pending_translations": list_pending_translations,
     "mcp_auth_begin": mcp_auth_begin,
     "mcp_auth_status": mcp_auth_status,
     "mcp_auth_complete": mcp_auth_complete,
 }
 
 
+def _submit_assessment(**kwargs: Any) -> dict[str, Any]:
+    from clevertree_chat import mcp_assessments
+
+    return mcp_assessments.submit_assessment(**kwargs)
+
+
+def _upload_assessment_artifact(**kwargs: Any) -> dict[str, Any]:
+    from clevertree_chat import mcp_assessments
+
+    return mcp_assessments.upload_assessment_artifact(**kwargs)
+
+
+def _list_assessments(**kwargs: Any) -> dict[str, Any]:
+    from clevertree_chat import mcp_assessments
+
+    return mcp_assessments.list_assessments(**kwargs)
+
+
+def _get_assessment(**kwargs: Any) -> dict[str, Any]:
+    from clevertree_chat import mcp_assessments
+
+    return mcp_assessments.get_assessment(**kwargs)
+
+
+TOOL_DISPATCH["submit_assessment"] = _submit_assessment
+TOOL_DISPATCH["upload_assessment_artifact"] = _upload_assessment_artifact
+TOOL_DISPATCH["list_assessments"] = _list_assessments
+TOOL_DISPATCH["get_assessment"] = _get_assessment
+
+
 def tool_schemas() -> list[dict[str, Any]]:
     """MCP tools/list style schemas (abbreviated inputSchema)."""
     write = mcp_acl.WRITE_TOOLS
     admin = mcp_acl.ADMIN_ONLY_TOOLS
+    assess_write = mcp_acl.ASSESSMENT_WRITE_TOOLS
     desc = {
         "list_curation_tasks": (
             "Cold-start runbook: product, starter_tools, cold_start calls, "
@@ -1440,6 +1642,14 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mail_mark_all_read": "[admin] Mark all mail read.",
         "write_drain_report": "[write] Write docs/ops batch drain report.",
         "get_drain_report": "Read drain report (public).",
+        "flag_translations": (
+            "[write] Enqueue message_ids for target_lang into shared translate queue "
+            "(host Groq→Bedrock worker; same cache/UI as room)."
+        ),
+        "get_translation_status": (
+            "Per-id translate status from SQLite (cached/queued/failed); no enqueue. Public."
+        ),
+        "list_pending_translations": "Sample pending translate rows for a tip (public).",
         "mcp_auth_begin": (
             "Start IRC-gated write auth. Returns challenge_id (awaiting_irc). Public."
         ),
@@ -1449,6 +1659,18 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mcp_auth_complete": (
             "Exchange challenge_id + Fleet/IRC code for short-lived Bearer. Public."
         ),
+        "submit_assessment": (
+            "[auditor] Append-only grade of an approval/alert/tip/rule. Never commits SoT. "
+            "Grades: agree|disagree|duplicate|low_quality|ambiguous_rule|needs_human."
+        ),
+        "upload_assessment_artifact": (
+            "[auditor] Upload .md or image (.jpg/.png/.gif/.webp) into server smart folder "
+            "assessments/{YYYY}/{MM}/{type}/{key}/{assessment_id}/. No zip."
+        ),
+        "list_assessments": (
+            "List recent assessments (public). Filter by approval_id, alert_seq, tip, grade, status."
+        ),
+        "get_assessment": "Fetch one assessment by assessment_id (public).",
     }
     props: dict[str, dict] = {
         "check_updates": {
@@ -1515,11 +1737,37 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mail_mark_read": {"id": {"type": "string"}},
         "write_drain_report": {"date": {"type": "string"}, "body": {"type": "string"}},
         "get_drain_report": {"date": {"type": "string"}},
+        "flag_translations": {
+            "tip": {"type": "string"},
+            "topic": {"type": "string", "description": "Alias for tip"},
+            "target_lang": {"type": "string"},
+            "message_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "History message ids (max 16)",
+            },
+        },
+        "get_translation_status": {
+            "tip": {"type": "string"},
+            "target_lang": {"type": "string"},
+            "message_ids": {"type": "array", "items": {"type": "string"}},
+        },
+        "list_pending_translations": {
+            "tip": {"type": "string"},
+            "limit": {"type": "integer"},
+        },
         "mcp_auth_begin": {
             "agent_label": {"type": "string", "description": "Label shown to admin (e.g. grok-soak)"},
             "requested_role": {
                 "type": "string",
-                "enum": ["admin", "repo_reviewer", "all_repos_reviewer"],
+                "enum": ["admin", "repo_reviewer", "all_repos_reviewer", "auditor"],
+            },
+            "durable": {
+                "type": "boolean",
+                "description": (
+                    "If true, forces auditor role and mints a ~30d paired Bearer "
+                    "(Grokbot connector). Admin !mcp allow → mcp_auth_complete."
+                ),
             },
         },
         "mcp_auth_status": {
@@ -1529,17 +1777,67 @@ def tool_schemas() -> list[dict[str, Any]]:
             "challenge_id": {"type": "string"},
             "code": {"type": "string", "description": "One-time code from Fleet UI / IRC PM"},
         },
+        "submit_assessment": {
+            "grade": {
+                "type": "string",
+                "enum": [
+                    "agree",
+                    "disagree",
+                    "duplicate",
+                    "low_quality",
+                    "ambiguous_rule",
+                    "needs_human",
+                ],
+            },
+            "summary": {"type": "string"},
+            "details_md": {"type": "string"},
+            "subject": {
+                "type": "object",
+                "description": "type + approval_id | alert_seq | tip",
+            },
+            "score": {"type": "number"},
+            "evidence_urls": {"type": "array", "items": {"type": "string"}},
+            "agent_label": {"type": "string"},
+        },
+        "upload_assessment_artifact": {
+            "filename": {"type": "string", "description": "report.md or image name (no path)"},
+            "content": {"type": "string", "description": "utf-8 markdown body"},
+            "content_base64": {"type": "string", "description": "image bytes as base64"},
+            "assessment_id": {
+                "type": "string",
+                "description": "Preferred: nest under existing assessment smart folder",
+            },
+            "subject_type": {"type": "string"},
+            "approval_id": {"type": "string"},
+            "alert_seq": {"type": "string"},
+            "tip": {"type": "string"},
+            "agent_label": {"type": "string"},
+        },
+        "list_assessments": {
+            "approval_id": {"type": "string"},
+            "alert_seq": {"type": "string"},
+            "tip": {"type": "string"},
+            "grade": {"type": "string"},
+            "status": {"type": "string"},
+            "limit": {"type": "integer"},
+            "include_details": {"type": "boolean"},
+        },
+        "get_assessment": {
+            "assessment_id": {"type": "string"},
+        },
     }
     required_map = {k: list(v) for k, v in TOOL_REQUIRED_ARGS.items()}
     tools = []
     for name, description in desc.items():
         schema_props = props.get(name) or {}
         annotations: dict[str, Any] = {
-            "readOnlyHint": name not in write and name not in admin,
+            "readOnlyHint": name not in write and name not in admin and name not in assess_write,
             "destructiveHint": name in write or name in admin,
         }
         if name in admin:
             annotations["scope"] = "admin"
+        elif name in assess_write:
+            annotations["scope"] = "auditor"
         elif name in write:
             annotations["scope"] = "write"
         else:
@@ -1571,11 +1869,21 @@ def call_tool(
     name = (name or "").strip()
     if name not in TOOL_DISPATCH:
         return {"ok": False, "error": "unknown_tool", "tool": name}
+    if name == "get_assessment" and not args.get("assessment_id") and args.get("id"):
+        args["assessment_id"] = args.get("id")
     for req in TOOL_REQUIRED_ARGS.get(name, ()):
         val = args.get(req)
         if val is None or (isinstance(val, str) and not str(val).strip()):
             raise ToolValidationError(f"missing required argument: {req}")
-    principal = mcp_acl.resolve_principal(authorization, subject or args.pop("subject", None))
+    if name == "get_assessment" and not str(args.get("assessment_id") or "").strip():
+        raise ToolValidationError("missing required argument: assessment_id")
+    # ACL subject claim is a string; assessment tools use subject={} for the graded target.
+    acl_subject = subject
+    if acl_subject is None:
+        raw_sub = args.get("subject")
+        if isinstance(raw_sub, str):
+            acl_subject = args.pop("subject")
+    principal = mcp_acl.resolve_principal(authorization, acl_subject)
     repo = str(args.get("repo") or DEFAULT_REPO)
     gate = mcp_acl.authorize_tool(name, principal, repo=repo)
     if not gate["ok"]:
@@ -1594,8 +1902,16 @@ def call_tool(
         args["include_payloads"] = principal.get("role") == "admin"
     if name == "decide_approval" and "actor" not in args:
         args["actor"] = principal.get("subject") or "mcp-admin"
+    if name in mcp_acl.ASSESSMENT_WRITE_TOOLS:
+        args["principal"] = principal
+        if not args.get("agent_label"):
+            args["agent_label"] = (
+                principal.get("agent_label")
+                or principal.get("subject")
+                or "auditor"
+            )
     try:
-        result = fn(**{k: v for k, v in args.items() if k != "subject"})
+        result = fn(**args)
     except ToolValidationError:
         raise
     except TypeError:

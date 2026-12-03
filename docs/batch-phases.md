@@ -1,6 +1,6 @@
 # Batch phases (Clevertree)
 
-Relay-wide product SoT: [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) — **same SI procedure** as MyProblem and QuizGate (drain → providers → commit queue → merge phase → remotes). Phase 1 Cursor / Phase 2 CPU + API providers only change the runner. AI: [`../../myproblem/docs/providers-ai.md`](../../myproblem/docs/providers-ai.md) · Clevertree peers + posted protocol: [`ai-backends.md`](ai-backends.md) (governor publishes `interpreted.json` for models/rates/cadence/reply shapes; scheduled cross-check — not live multi-model voting).
+Relay-wide product SoT: [`../../myproblem/docs/batch-phases.md`](../../myproblem/docs/batch-phases.md) — **same SI procedure** as MyProblem and QuizGate (drain → providers → commit queue → merge phase → remotes). Phase 1 = Cursor/Grok via Clevertree MCP ([`curation-mcp.md`](curation-mcp.md) / [`offline-curation.md`](offline-curation.md)). No host governor SI. Provider reference: [`ai-backends.md`](ai-backends.md) · sibling [`../../myproblem/docs/providers-ai.md`](../../myproblem/docs/providers-ai.md).
 
 **Tip lens:** a Clevertree tip is a **topic** / forum room on the comments SoT. It may bind to a MyProblem or QuizGate tip UUID (or an external-id translation) without minting another UUID.
 

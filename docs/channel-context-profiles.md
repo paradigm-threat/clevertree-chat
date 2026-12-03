@@ -4,7 +4,7 @@ Per-channel knobs for how SI builds provider context (investigate, translate, me
 
 **Resolution:** built-in defaults → host `var/clevertree-live/context-profiles/defaults.json` → per-topic `var/clevertree-live/context-profiles/<topic>.json`.
 
-SI never auto-mints overrides. Ops edit host files; room Advanced → **SI context** can **preview** the assembled messages without calling Groq/Bedrock.
+SI never auto-mints overrides. Ops edit host files; room Advanced → **SI context** can **preview** the assembled request (with real `message_ids` for translate) and open live traces that include **response** after the host worker runs.
 
 ## Defaults
 

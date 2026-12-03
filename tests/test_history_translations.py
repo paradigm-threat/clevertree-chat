@@ -231,6 +231,26 @@ class TranslateDrainTests(unittest.TestCase):
         self.assertEqual(st["status"], "pending")
         self.assertGreater(float(st["not_before"] or 0), 0)
 
+    def test_translation_status_no_enqueue(self):
+        row = history_db.upsert_message(
+            {
+                "topic": "il-general",
+                "ts": "2026-11-29T14:00:00Z",
+                "nick": "ari",
+                "body": "שלום עולם לבדיקת סטטוס",
+                "source": "web",
+            }
+        )
+        history_db.enqueue_or_get_translations("il-general", [row["id"]], "en")
+        st = translate.translation_status(
+            message_ids=[row["id"], "missing-id"],
+            target_lang="en",
+        )
+        self.assertTrue(st["ok"])
+        self.assertIn(row["id"], st["queued"])
+        self.assertIn("missing-id", st["missing"])
+        self.assertEqual(st["cached"], {})
+
     def test_line_needs_translation_helpers(self):
         self.assertTrue(
             history_db.needs_translation(

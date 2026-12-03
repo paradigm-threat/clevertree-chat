@@ -36,7 +36,12 @@ class RequestQueueTests(unittest.TestCase):
         root = Path(self.tmp.name)
         self.env = mock.patch.dict(
             os.environ,
-            {"CLEVERTREE_LIVE_ROOT": str(root), "CLEVERTREE_QUESTION": "1"},
+            {
+                "CLEVERTREE_LIVE_ROOT": str(root),
+                "CLEVERTREE_QUESTION": "1",
+                # Question path requires host live AI (MCP-only default is off).
+                "CLEVERTREE_LIVE_AI": "1",
+            },
             clear=False,
         )
         self.env.start()

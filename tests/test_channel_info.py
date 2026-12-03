@@ -65,7 +65,10 @@ class ChannelInfoTests(unittest.TestCase):
     def test_network_channels_are_front_door_plus_regions(self) -> None:
         policy = live_runtime._load_channel_policy()
         network = policy["network_channels"]
-        self.assertEqual(network, ["#web", "#ga-general", "#il-general"])
+        self.assertEqual(
+            network,
+            ["#web", "#ga-general", "#il-general", "#staff", "#alerts", "#inbox"],
+        )
         # Collections and site-only products stay off the shipped network list.
         for ch in ("#ga-savannah-cat-rescue", "#flashback", "#pt", "#songwalker", "#snesology"):
             self.assertNotIn(ch, network)
@@ -142,7 +145,10 @@ class ChannelInfoTests(unittest.TestCase):
 
     def test_catalog_lists_network_only(self) -> None:
         chans = [row["channel"] for row in live_runtime.list_known_channels()]
-        self.assertEqual(chans, ["#web", "#ga-general", "#il-general"])
+        self.assertEqual(
+            chans,
+            ["#web", "#ga-general", "#il-general", "#staff", "#alerts", "#inbox"],
+        )
         for ch in ("#flashback", "#pt", "#songwalker", "#snesology", "#ga-savannah-cat-rescue", "#mp-general"):
             self.assertNotIn(ch, chans)
 

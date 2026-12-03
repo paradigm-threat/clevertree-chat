@@ -194,35 +194,110 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   flex-wrap:wrap;
 }
 .room .log-tools{
-  flex:1 1 100%;
+  flex:0 1 auto;
   display:flex;
-  flex-wrap:wrap;
-  gap:8px;
   align-items:center;
-  margin-top:2px;
+  margin-top:0;
+  min-width:0;
+}
+.room .log-filter-wrap{
+  position:relative;
+  min-width:0;
+  max-width:100%;
+}
+.room .log-filter{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  max-width:100%;
+  min-height:32px;
+  padding:4px 10px;
+  border:1px solid var(--ct-control-border,#9eafa3);
+  border-radius:8px;
+  background:var(--white);
+  color:var(--ink);
+  font:12px/1.3 var(--sans,system-ui,sans-serif);
+  font-weight:700;
+  box-sizing:border-box;
+}
+.room .log-filter .icon{
+  width:14px;
+  height:14px;
+  flex:none;
+  opacity:.7;
+}
+.room .log-filter-label{
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.room .log-filter.open,
+.room .log-filter:focus-visible,
+.room .log-filter.has-search,
+.room .log-filter.has-filter{
+  border-color:var(--green);
+  box-shadow:0 0 0 2px #dce9de;
+}
+.room .log-filter-menu{
+  position:absolute;
+  left:0;
+  top:calc(100% + 6px);
+  z-index:60;
+  width:min(280px,78vw);
+  max-height:min(calc(var(--room-viewport-height) * 0.45),340px);
+  overflow:auto;
+  padding:8px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--white);
+  box-shadow:0 12px 32px #142c2340;
+  box-sizing:border-box;
+}
+.room .log-filter-menu[hidden]{display:none!important}
+.room .log-filter-search{
+  padding:0 0 6px;
 }
 .room .log-search{
-  flex:1 1 140px;
-  min-width:120px;
-  min-height:32px;
+  width:100%;
+  min-height:36px;
   border:1px solid var(--ct-control-border,#9eafa3);
   border-radius:8px;
-  padding:4px 10px;
-  font:12px/1.3 var(--sans,system-ui,sans-serif);
-  background:var(--white);
+  padding:6px 10px;
+  font:13px/1.3 var(--sans,system-ui,sans-serif);
+  background:var(--paper);
   color:var(--ink);
   box-sizing:border-box;
 }
-.room .log-attr{
-  flex:0 1 160px;
-  min-height:32px;
-  border:1px solid var(--ct-control-border,#9eafa3);
-  border-radius:8px;
-  padding:4px 8px;
-  font:12px/1.3 var(--sans,system-ui,sans-serif);
-  background:var(--white);
+.room .log-search:focus{
+  outline:none;
+  border-color:var(--green);
+  box-shadow:0 0 0 2px #dce9de;
+}
+.room .log-filter-sep{
+  height:1px;
+  margin:4px 0 6px;
+  background:var(--line);
+}
+.room .log-filter-options{
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+}
+.room .log-filter-option{
+  width:100%;
+  text-align:left;
+  padding:10px;
+  border-radius:6px;
+  min-height:40px;
+  font-size:13px;
+  font-weight:700;
   color:var(--ink);
-  box-sizing:border-box;
+}
+.room .log-filter-option:hover,
+.room .log-filter-option:focus-visible,
+.room .log-filter-option.active{
+  background:var(--green2);
 }
 /* Menu button sits in the SI rail header (not floating). */
 .room .menu-fab{
@@ -591,7 +666,8 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room[data-theme="dark"] .channel-switch,
 .room[data-theme="dark"] .layout-switch,
 .room[data-theme="dark"] .channel-menu,
-.room[data-theme="dark"] .layout-menu{
+.room[data-theme="dark"] .layout-menu,
+.room[data-theme="dark"] .log-filter-menu{
   background:var(--white);
   border-color:color-mix(in srgb,var(--green) 40%,var(--line));
 }
@@ -1985,6 +2061,12 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .menu-notify-label code{font-size:13px}
 .room .menu-notify-title{font-size:12px;color:var(--muted,#52645c)}
 .room .menu-switch-row{display:flex;align-items:center;gap:10px;margin:4px 0 0}
+.room .menu-cycle{
+  min-width:7.5rem;padding:6px 10px;border-radius:8px;border:1px solid var(--ct-border,rgba(0,0,0,.18));
+  background:var(--ct-surface-2,rgba(0,0,0,.04));color:inherit;font:inherit;cursor:pointer;text-align:center
+}
+.room .menu-cycle:hover{border-color:var(--ct-accent,#3d7)}
+.room .menu-cycle:focus-visible{outline:2px solid var(--ct-accent,#3d7);outline-offset:2px}
 .room .menu-switch{
   position:relative;flex:none;width:44px;height:26px;min-height:26px;padding:0;
   border:1px solid var(--ct-control-border,#9eafa3);border-radius:13px;

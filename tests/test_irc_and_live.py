@@ -85,7 +85,10 @@ class LiveDispatchTests(unittest.TestCase):
         self.assertEqual(code, 200)
         channels = body.get("channels") or []
         names = [str(row.get("channel") or "") for row in channels]
-        self.assertEqual(names, ["#web", "#ga-general", "#il-general"])
+        self.assertEqual(
+            names,
+            ["#web", "#ga-general", "#il-general", "#staff", "#alerts", "#inbox"],
+        )
         for ch in ("#pt", "#flashback", "#mp-general", "#songwalker"):
             self.assertNotIn(ch, names)
 
