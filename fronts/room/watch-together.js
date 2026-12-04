@@ -1,16 +1,16 @@
 /**
- * Clevertree Watch Together (LAN group-watch) — URL + playhead sync, not screen cast.
+ * Clevertree Watch Together (LAN group-watch).
+ *
+ * Delivery by source (host auto-picks; peers follow):
+ *   smb/dlna/lan → rtp channel (libVLC remux multicast)
+ *   https/bunny/cdn → url sync (each peer fetches origin)
+ *   youtube → not cast (local playlist/preview only)
  *
  * Prefs clevertree.cast.v1:
- *   { lanBroadcast: true, notify: true, autoConnect: false,
- *     remoteFullscreen: "enter"|"mirror"|"off" }
+ *   { lanBroadcast, notify, autoConnect, remoteFullscreen,
+ *     youtubePlayer: "external"|"webview" }
  *
- * Transport: AndroidRoom.lan* bridge (UDP multicast) when present; else
- * BroadcastChannel fallback for same-origin multi-tab testing only.
- *
- *   ClevertreeWatchTogether.startFromMedia() / stopHost()
- *   ClevertreeWatchTogether.join(session)
- *   ClevertreeWatchTogether.mountUi(roomRoot)
+ * Transport: AndroidRoom.lan* UDP multicast; BroadcastChannel for tab tests.
  */
 (function (root, factory) {
   var api = factory(root);
@@ -20,29 +20,37 @@
   "use strict";
 
   var PREFS_KEY = "clevertree.cast.v1";
-  var HEARTBEAT_MS = 15000;
-  var STALE_MS = 45000;
-  var SOFT_SYNC_SKEW_MS = 1500; /* heartbeat / soft drift */
-  var CONTROL_SYNC_SKEW_MS = 400; /* immediate master control */
+  var STALE_MS = 45000; /* prune remotes with no start/control */
+  var CONTROL_SYNC_SKEW_MS = 400; /* immediate master control / start */
   var LAG_CLAMP_MS = 2000;
   var SEEK_DEBOUNCE_MS = 150;
   var LAG_EWMA_ALPHA = 0.3;
+  var SYNC_RTT_CLAMP_MS = 2000;
+  var SYNC_READY_WAIT_MS = 3000;
+  var SYNC_REQ_TIMEOUT_MS = 3000;
   var BC_NAME = "clevertree.watch.lan.v1";
+  /** Media RTP group — distinct from control multicast 239.255.77.88:38472 */
+  var RTP_GROUP = "239.255.77.89";
+  var RTP_PORT = 5010;
+  var RTP_URL = "rtp://" + RTP_GROUP + ":" + RTP_PORT;
 
   var FS_MODES = { enter: "enter", mirror: "mirror", off: "off" };
   var FS_MODE_ORDER = ["enter", "mirror", "off"];
+  var YT_MODES = { external: "external", webview: "webview" };
+  var YT_MODE_ORDER = ["external", "webview"];
+  var DELIVERY = { url: "url", rtp: "rtp" };
 
   var defaults = {
     lanBroadcast: true,
     notify: true,
     autoConnect: false,
     remoteFullscreen: "enter",
+    youtubePlayer: "external",
   };
 
   var hostSession = null;
   var remoteSessions = {}; // id → session
   var lagEwma = {}; // cast_id → ms
-  var heartbeatTimer = null;
   var pruneTimer = null;
   var mediaUnsub = null;
   var followingId = null;
@@ -57,11 +65,20 @@
   var onRateChangeBound = null;
   var onFsChangeBound = null;
   var lastHostFsSent = null;
+  /** Pending peer Sync: { req_id, cast_id, sent_at_ms, timer } */
+  var pendingSync = null;
+  var syncStatus = ""; /* Syncing… | Synced | Sync failed | "" */
 
   function normalizeFsMode(v) {
     var s = String(v || "").toLowerCase();
     if (s === FS_MODES.mirror || s === FS_MODES.off) return s;
     return FS_MODES.enter;
+  }
+
+  function normalizeYoutubePlayer(v) {
+    var s = String(v || "").toLowerCase();
+    if (s === YT_MODES.webview) return YT_MODES.webview;
+    return YT_MODES.external;
   }
 
   function esc(s) {
@@ -70,6 +87,59 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function isYoutubeUrl(url) {
+    var s = String(url || "");
+    if (!s) return false;
+    if (/^vnd\.youtube:/i.test(s)) return true;
+    try {
+      var u = new URL(s, "https://example.invalid");
+      var h = (u.hostname || "").replace(/^www\./i, "").toLowerCase();
+      if (h === "youtu.be" || h === "youtube.com" || h === "m.youtube.com") {
+        return true;
+      }
+      if (h === "youtube-nocookie.com") return true;
+    } catch (e) {
+      return /youtube\.com|youtu\.be/i.test(s);
+    }
+    return false;
+  }
+
+  function youtubeVideoId(url) {
+    var s = String(url || "").trim();
+    var m = /^vnd\.youtube:([A-Za-z0-9_-]{6,})/i.exec(s);
+    if (m) return m[1];
+    try {
+      var u = new URL(s, "https://youtube.com");
+      if (/youtu\.be$/i.test(u.hostname.replace(/^www\./i, ""))) {
+        return (u.pathname || "").replace(/^\//, "").split("/")[0] || "";
+      }
+      var v = u.searchParams.get("v");
+      if (v) return v;
+      var parts = (u.pathname || "").split("/").filter(Boolean);
+      var ix = parts.indexOf("embed");
+      if (ix >= 0 && parts[ix + 1]) return parts[ix + 1];
+      ix = parts.indexOf("shorts");
+      if (ix >= 0 && parts[ix + 1]) return parts[ix + 1];
+    } catch (e) {}
+    return "";
+  }
+
+  /** Auto delivery from source kind. YouTube must not cast. */
+  function detectDelivery(network, src) {
+    if (isYoutubeUrl(src) || (network && network.kind === "youtube")) {
+      return null; /* not castable */
+    }
+    var kind = network && network.kind ? String(network.kind).toLowerCase() : "";
+    if (kind === "smb" || kind === "dlna") return DELIVERY.rtp;
+    var s = String(src || "");
+    if (/^smb:\/\//i.test(s)) return DELIVERY.rtp;
+    if (network && (network.locator || network.dlna_http)) {
+      if (/^smb:\/\//i.test(String(network.locator || ""))) return DELIVERY.rtp;
+      if (kind === "dlna" || network.dlna_http) return DELIVERY.rtp;
+    }
+    return DELIVERY.url;
   }
 
   function readPrefs() {
@@ -82,6 +152,7 @@
         notify: o.notify !== false,
         autoConnect: !!o.autoConnect,
         remoteFullscreen: normalizeFsMode(o.remoteFullscreen),
+        youtubePlayer: normalizeYoutubePlayer(o.youtubePlayer),
       };
     } catch (e) {
       return Object.assign({}, defaults);
@@ -96,6 +167,9 @@
       if ("autoConnect" in patch) cur.autoConnect = !!patch.autoConnect;
       if ("remoteFullscreen" in patch) {
         cur.remoteFullscreen = normalizeFsMode(patch.remoteFullscreen);
+      }
+      if ("youtubePlayer" in patch) {
+        cur.youtubePlayer = normalizeYoutubePlayer(patch.youtubePlayer);
       }
     }
     try {
@@ -243,24 +317,63 @@
     } catch (e) {}
   }
 
+  function hardStopFollow(castId) {
+    var wasFollowing = followingId && (!castId || followingId === castId);
+    if (wasFollowing) {
+      followingId = null;
+      try {
+        var mc = root.ClevertreeMediaController;
+        if (mc) {
+          if (typeof mc.stop === "function") mc.stop();
+          if (typeof mc.exitFullscreen === "function") mc.exitFullscreen();
+        }
+      } catch (e) {}
+    }
+    if (castId && remoteSessions[castId]) {
+      delete remoteSessions[castId];
+      delete lagEwma[castId];
+    }
+    if (pendingSync && (!castId || pendingSync.cast_id === castId)) {
+      clearPendingSync("stopped");
+    }
+    renderStrip();
+  }
+
+  function clearPendingSync(status) {
+    if (pendingSync && pendingSync.timer) {
+      try {
+        clearTimeout(pendingSync.timer);
+      } catch (e) {}
+    }
+    pendingSync = null;
+    if (status != null) syncStatus = String(status || "");
+    renderStrip();
+  }
+
   function onLanPayload(obj) {
     if (!obj || obj.v !== 1 || obj.type !== "watch") return;
     if (obj.device_id && obj.device_id === getDeviceId()) return;
     if (!readPrefs().lanBroadcast) return;
 
+    /* Drop legacy heartbeat — event-only sync. */
+    if (obj.op === "heartbeat") return;
+
+    if (obj.op === "sync_req") {
+      handleSyncReq(obj);
+      return;
+    }
+    if (obj.op === "sync_res") {
+      handleSyncRes(obj);
+      return;
+    }
+
     if (obj.op === "stop") {
-      if (obj.cast_id && remoteSessions[obj.cast_id]) {
-        delete remoteSessions[obj.cast_id];
-        delete lagEwma[obj.cast_id];
-        if (followingId === obj.cast_id) followingId = null;
-        renderStrip();
-      }
+      hardStopFollow(obj.cast_id ? String(obj.cast_id) : "");
       return;
     }
 
     if (
       obj.op !== "start" &&
-      obj.op !== "heartbeat" &&
       obj.op !== "control" &&
       obj.op !== "state" /* legacy pause/play */
     ) {
@@ -289,6 +402,16 @@
             : prev && typeof prev.fullscreen === "boolean"
               ? prev.fullscreen
               : false;
+    var deliveryIn =
+      obj.delivery === DELIVERY.rtp || obj.delivery === DELIVERY.url
+        ? String(obj.delivery)
+        : detectDelivery(netIn, srcIn) || DELIVERY.url;
+    var streamIn =
+      obj.stream && typeof obj.stream === "object" ? obj.stream : null;
+    if (netIn && netIn.kind === "youtube") {
+      /* YouTube is never a watch-together cast. */
+      return;
+    }
     var sess = {
       cast_id: String(obj.cast_id),
       device_id: String(obj.device_id || ""),
@@ -306,6 +429,8 @@
       last_op: String(obj.op),
       localSrc: localSrc,
       fullscreen: !!fsFlag,
+      delivery: deliveryIn,
+      stream: streamIn,
     };
     remoteSessions[obj.cast_id] = sess;
     updateLagEwma(sess);
@@ -322,11 +447,159 @@
     ) {
       join(sess);
     } else if (followingId === sess.cast_id) {
+      /* Event-only: follow on start/control/state (not heartbeat). */
       applyFollow(sess);
       reconcileFullscreen(sess);
     }
 
     renderStrip();
+  }
+
+  function handleSyncReq(obj) {
+    if (!hostSession || !obj || !obj.cast_id) return;
+    if (String(obj.cast_id) !== String(hostSession.cast_id)) return;
+    var mc = root.ClevertreeMediaController;
+    var st = mc && mc.getState && mc.getState();
+    var hostReady = !!(st && (st.playing || st.active));
+    sendRaw({
+      v: 1,
+      type: "watch",
+      op: "sync_res",
+      cast_id: hostSession.cast_id,
+      device_id: getDeviceId(),
+      req_id: String(obj.req_id || ""),
+      position_ms: mediaPositionMs(),
+      paused: mediaPaused(),
+      rate: mediaRate(),
+      sent_at_ms: Date.now(),
+      host_ready: hostReady,
+    });
+  }
+
+  function handleSyncRes(obj) {
+    if (!pendingSync || !obj) return;
+    if (String(obj.req_id || "") !== String(pendingSync.req_id)) return;
+    if (followingId && String(obj.cast_id || "") !== String(followingId)) {
+      clearPendingSync("Sync failed");
+      return;
+    }
+    var reqSent = pendingSync.sent_at_ms;
+    clearPendingSync("");
+    syncStatus = "Syncing…";
+    renderStrip();
+    applySyncRes(obj, reqSent);
+  }
+
+  function markSynced() {
+    syncStatus = "Synced";
+    renderStrip();
+    setTimeout(function () {
+      if (syncStatus === "Synced") {
+        syncStatus = "";
+        renderStrip();
+      }
+    }, 2500);
+  }
+
+  /** RTP Sync = retune live edge (re-open rtp URL). URL Sync = compensated seek. */
+  function applySyncRes(obj, reqSentAt) {
+    var mc = root.ClevertreeMediaController;
+    if (!mc) {
+      syncStatus = "Sync failed";
+      renderStrip();
+      return;
+    }
+    var fol = followingId && remoteSessions[followingId];
+    var rtpUrl =
+      (fol && fol.stream && fol.stream.rtp) ||
+      (fol && fol.delivery === DELIVERY.rtp && fol.src) ||
+      (obj && obj.stream && obj.stream.rtp) ||
+      "";
+    if (fol && fol.delivery === DELIVERY.rtp && rtpUrl) {
+      mc.play(String(rtpUrl), {
+        kind: "video",
+        presentation: "cinema",
+        fullscreen: true,
+        nativeSrc: String(rtpUrl),
+      }).then(function () {
+        if (obj && obj.paused) mc.pause();
+        else if (mc.resume) mc.resume();
+        markSynced();
+      });
+      return;
+    }
+
+    var rtt = Math.max(0, Date.now() - (Number(reqSentAt) || Date.now()));
+    if (rtt > SYNC_RTT_CLAMP_MS) rtt = SYNC_RTT_CLAMP_MS;
+    var rate = Number(obj.rate) > 0 ? Number(obj.rate) : 1;
+    var pos = Number(obj.position_ms) || 0;
+    var paused = !!obj.paused;
+    var oneWay = rtt / 2;
+
+    function finishSeek(loadLagMs) {
+      var lead = paused ? 0 : (oneWay + (Number(loadLagMs) || 0)) * rate;
+      var targetMs = Math.max(0, Math.floor(pos + lead));
+      try {
+        if (mc.seek) mc.seek(targetMs);
+      } catch (e) {}
+      try {
+        var st = mc.getState && mc.getState();
+        if (paused && st && st.playing) mc.pause();
+        else if (!paused && st && !st.playing && mc.resume) mc.resume();
+      } catch (e2) {}
+      markSynced();
+    }
+
+    var el = mc.getElement && mc.getElement();
+    var st0 = mc.getState && mc.getState();
+    var nativeReady =
+      st0 && st0.backend === "native" && (st0.playing || st0.active);
+    var readyNow = nativeReady || (el && el.readyState >= 2);
+    if (readyNow) {
+      finishSeek(0);
+      return;
+    }
+    var t0 = Date.now();
+    waitForMediaReady(mc, st0 && st0.url, SYNC_READY_WAIT_MS).then(function (ready) {
+      var loadLag = Math.max(0, Date.now() - t0);
+      if (!(ready && ready.ok)) loadLag = Math.min(loadLag, SYNC_READY_WAIT_MS);
+      finishSeek(loadLag);
+    });
+  }
+
+  function requestSync() {
+    if (!followingId || hostSession) return { ok: false, error: "not_following" };
+    if (pendingSync) return { ok: false, error: "in_flight" };
+    var sess = remoteSessions[followingId];
+    if (!sess) return { ok: false, error: "no_session" };
+    var reqId =
+      "s-" +
+      getDeviceId().slice(-6) +
+      "-" +
+      Date.now().toString(36);
+    var sentAt = Date.now();
+    pendingSync = {
+      req_id: reqId,
+      cast_id: followingId,
+      sent_at_ms: sentAt,
+      timer: setTimeout(function () {
+        if (pendingSync && pendingSync.req_id === reqId) {
+          clearPendingSync("Sync failed");
+        }
+      }, SYNC_REQ_TIMEOUT_MS),
+    };
+    syncStatus = "Syncing…";
+    sendRaw({
+      v: 1,
+      type: "watch",
+      op: "sync_req",
+      cast_id: followingId,
+      device_id: getDeviceId(),
+      req_id: reqId,
+      sent_at_ms: sentAt,
+    });
+    renderStrip();
+    return { ok: true, req_id: reqId };
   }
 
   function updateLagEwma(sess) {
@@ -460,16 +733,22 @@
 
   function buildHostPayload(op, reason) {
     if (!hostSession) return null;
-    var advertise = peerSafeSrc(
-      hostSession.localSrc || hostSession.src,
-      hostSession.network
-    );
+    var delivery = hostSession.delivery || DELIVERY.url;
+    var advertise =
+      delivery === DELIVERY.rtp
+        ? hostSession.stream && hostSession.stream.rtp
+          ? hostSession.stream.rtp
+          : RTP_URL
+        : peerSafeSrc(
+            hostSession.localSrc || hostSession.src,
+            hostSession.network
+          );
     var fs = mediaFullscreen();
     lastHostFsSent = fs;
     var payload = {
       v: 1,
       type: "watch",
-      op: op || "heartbeat",
+      op: op || "control",
       cast_id: hostSession.cast_id,
       device_id: getDeviceId(),
       nick: hostSession.nick,
@@ -479,11 +758,13 @@
       paused: mediaPaused(),
       sent_at_ms: Date.now(),
       rate: mediaRate(),
-      reason: reason || (op === "heartbeat" ? "tick" : ""),
+      reason: reason || "",
       started_at: hostSession.started_at,
       fullscreen: fs,
+      delivery: delivery,
     };
     if (hostSession.network) payload.network = hostSession.network;
+    if (hostSession.stream) payload.stream = hostSession.stream;
     return payload;
   }
 
@@ -525,7 +806,7 @@
   }
 
   /**
-   * Reconcile local FS to host flag (control + heartbeat safety net).
+   * Reconcile local FS to host flag (start/control).
    * enter/mirror: enter when host fullscreen true.
    * mirror only: exit when host fullscreen false.
    * off: no-op. Idempotent.
@@ -543,11 +824,6 @@
   function sendControl(reason) {
     if (!hostSession) return;
     var p = buildHostPayload("control", reason || "seek");
-    if (p) sendRaw(p);
-  }
-
-  function tickHost() {
-    var p = buildHostPayload("heartbeat", "tick");
     if (p) sendRaw(p);
   }
 
@@ -636,6 +912,9 @@
         if (ev && ev.type === "fullscreen_exit") {
           sendControl("fullscreen_exit");
         }
+        if (ev && ev.type === "seek") {
+          sendControl("seek");
+        }
         if (ev && ev.type === "stop") stopHost();
       });
     }
@@ -650,30 +929,63 @@
     if (!localUrl && !(network && (network.locator || network.dlna_http))) {
       return { ok: false, error: "no_media" };
     }
+    if (
+      isYoutubeUrl(localUrl) ||
+      (network && network.kind === "youtube")
+    ) {
+      return { ok: false, error: "youtube_no_cast" };
+    }
     if (!readPrefs().lanBroadcast) return { ok: false, error: "lan_off" };
 
+    var delivery = detectDelivery(network, localUrl) || DELIVERY.url;
+    var stream = null;
     var advertise = peerSafeSrc(localUrl, network) || localUrl;
+
     stopHost(true);
+
+    if (delivery === DELIVERY.rtp) {
+      var rtpOk = false;
+      try {
+        var ar = root.AndroidRoom;
+        if (ar && typeof ar.playerStartRtpBroadcast === "function") {
+          var raw = ar.playerStartRtpBroadcast();
+          var parsed = typeof raw === "string" ? JSON.parse(raw || "{}") : raw || {};
+          rtpOk = !!(parsed && parsed.ok);
+          if (parsed && parsed.rtp) {
+            stream = { rtp: String(parsed.rtp) };
+          }
+        }
+      } catch (eRtp) {}
+      if (!rtpOk) {
+        /* Fall back to URL sync if RTP sout unavailable. */
+        delivery = DELIVERY.url;
+        stream = null;
+      } else {
+        if (!stream) stream = { rtp: RTP_URL };
+        advertise = stream.rtp;
+        /* Host stays on file/proxy; sidecar alone feeds one multicast copy (no self-join). */
+      }
+    }
+
     hostSession = {
       cast_id: "c-" + getDeviceId() + "-" + Date.now().toString(36),
       nick: opts.nick || nickHint(),
       title: opts.title || "",
-      /* src = what peers see on the wire; localSrc = what this device plays */
       src: advertise,
       localSrc: localUrl || advertise,
       network: network,
+      delivery: delivery,
+      stream: stream,
       started_at: new Date().toISOString(),
     };
     followingId = null;
     ensureBc();
     applyListenState();
     sendRaw(buildHostPayload("start", "start"));
-    if (heartbeatTimer) clearInterval(heartbeatTimer);
-    heartbeatTimer = setInterval(tickHost, HEARTBEAT_MS);
     wireHostMedia();
     renderStrip();
     syncWatchButtons();
-    return { ok: true, session: hostSession };
+    return { ok: true, session: hostSession, delivery: delivery };
   }
 
   function stopHost(silent) {
@@ -686,16 +998,18 @@
         device_id: getDeviceId(),
       });
     }
+    try {
+      var ar = root.AndroidRoom;
+      if (ar && typeof ar.playerStopRtpBroadcast === "function") {
+        ar.playerStopRtpBroadcast();
+      }
+    } catch (e) {}
     hostSession = null;
     unbindMediaElement();
-    if (heartbeatTimer) {
-      clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
-    }
     if (mediaUnsub) {
       try {
         mediaUnsub();
-      } catch (e) {}
+      } catch (e2) {}
       mediaUnsub = null;
     }
     renderStrip();
@@ -709,17 +1023,27 @@
     var st = mc.getState && mc.getState();
     var expected = playUrl || sess.localSrc || sess.src;
     if (!st || st.url !== expected) return;
-    /* Don't seek into an unbuffered element — causes long stalls on SMB/proxy. */
-    if (el && el.readyState < 2) {
+
+    /* RTP channel: live edge only — pause/resume, no file seek. */
+    if (sess.delivery === DELIVERY.rtp) {
       if (sess.paused && st.playing) mc.pause();
       else if (!sess.paused && !st.playing) mc.resume();
       return;
     }
 
-    var threshold =
-      sess.last_op === "control" || sess.last_op === "state"
-        ? CONTROL_SYNC_SKEW_MS
-        : SOFT_SYNC_SKEW_MS;
+    /* Don't seek into an unbuffered element — causes long stalls on SMB/proxy. */
+    if (el && el.readyState < 2) {
+      var nativeOk =
+        st.backend === "native" && (st.playing || st.active);
+      if (!nativeOk) {
+        if (sess.paused && st.playing) mc.pause();
+        else if (!sess.paused && !st.playing) mc.resume();
+        return;
+      }
+    }
+
+    /* Event-only path: always control-class skew (start/control/state). */
+    var threshold = CONTROL_SYNC_SKEW_MS;
     var targetMs = computeFollowTargetMs(sess);
     if (isFinite(targetMs)) {
       var curMs = mediaPositionMs();
@@ -800,39 +1124,59 @@
       sess &&
       sess.network &&
       (sess.network.locator || sess.network.dlna_http);
-    if (!sess || (!sess.src && !hasNet)) {
+    if (!sess || (!sess.src && !hasNet && !(sess.stream && sess.stream.rtp))) {
       return Promise.resolve({ ok: false });
+    }
+    if (sess.network && sess.network.kind === "youtube") {
+      return Promise.resolve({ ok: false, error: "youtube_no_cast" });
     }
     followingId = sess.cast_id;
     var mc = root.ClevertreeMediaController;
     if (!mc) return Promise.resolve({ ok: false, error: "no_mc" });
 
-    var resolveP = Promise.resolve({ ok: true, src: sess.src, network: sess.network });
-    try {
-      var NL = root.ClevertreeNetworkLibrary;
-      var srcStr = sess.src ? String(sess.src) : "";
-      var directHttp =
-        srcStr &&
-        !/^smb:\/\//i.test(srcStr) &&
-        !(NL && NL.isLoopbackSrc && NL.isLoopbackSrc(srcStr));
-      /* CDN / direct HTTP: skip native resolve (fast path). */
-      if (directHttp && !hasNet) {
-        resolveP = Promise.resolve({ ok: true, src: srcStr, network: sess.network || null });
-      } else if (NL && typeof NL.resolvePlayUrl === "function") {
-        resolveP = withTimeout(NL.resolvePlayUrl(sess), RESOLVE_TIMEOUT_MS, "resolve_timeout");
-      } else if (
-        NL &&
-        NL.isLoopbackSrc &&
-        NL.isLoopbackSrc(sess.src) &&
-        !hasNet
-      ) {
-        resolveP = Promise.resolve({ ok: false, error: "foreign_loopback" });
-      } else if (NL && NL.isLoopbackSrc && NL.isLoopbackSrc(sess.src) && hasNet) {
-        resolveP = Promise.resolve({ ok: false, error: "need_native_network" });
-      } else if (sess.src && /^smb:\/\//i.test(String(sess.src)) && !hasNet) {
-        resolveP = Promise.resolve({ ok: false, error: "need_native_network" });
-      }
-    } catch (e) {}
+    var rtpUrl =
+      (sess.stream && sess.stream.rtp) ||
+      (sess.delivery === DELIVERY.rtp && sess.src && /^rtp:\/\//i.test(String(sess.src))
+        ? String(sess.src)
+        : "");
+
+    var resolveP;
+    if (sess.delivery === DELIVERY.rtp && rtpUrl) {
+      /* Tune into host RTP channel — skip per-peer SMB. */
+      resolveP = Promise.resolve({
+        ok: true,
+        src: rtpUrl,
+        nativeSrc: rtpUrl,
+        network: sess.network || null,
+      });
+    } else {
+      resolveP = Promise.resolve({ ok: true, src: sess.src, network: sess.network });
+      try {
+        var NL = root.ClevertreeNetworkLibrary;
+        var srcStr = sess.src ? String(sess.src) : "";
+        var directHttp =
+          srcStr &&
+          !/^smb:\/\//i.test(srcStr) &&
+          !(NL && NL.isLoopbackSrc && NL.isLoopbackSrc(srcStr));
+        /* CDN / direct HTTP: skip native resolve (fast path). */
+        if (directHttp && !hasNet) {
+          resolveP = Promise.resolve({ ok: true, src: srcStr, network: sess.network || null });
+        } else if (NL && typeof NL.resolvePlayUrl === "function") {
+          resolveP = withTimeout(NL.resolvePlayUrl(sess), RESOLVE_TIMEOUT_MS, "resolve_timeout");
+        } else if (
+          NL &&
+          NL.isLoopbackSrc &&
+          NL.isLoopbackSrc(sess.src) &&
+          !hasNet
+        ) {
+          resolveP = Promise.resolve({ ok: false, error: "foreign_loopback" });
+        } else if (NL && NL.isLoopbackSrc && NL.isLoopbackSrc(sess.src) && hasNet) {
+          resolveP = Promise.resolve({ ok: false, error: "need_native_network" });
+        } else if (sess.src && /^smb:\/\//i.test(String(sess.src)) && !hasNet) {
+          resolveP = Promise.resolve({ ok: false, error: "need_native_network" });
+        }
+      } catch (e) {}
+    }
 
     return resolveP
       .then(function (resolved) {
@@ -847,9 +1191,9 @@
             container: null,
             presentation: "cinema",
             fullscreen: true,
-            nativeSrc: resolved.nativeSrc || resolved.locator || "",
+            nativeSrc: resolved.nativeSrc || resolved.locator || resolved.src || "",
             locator: resolved.locator || (sess.network && sess.network.locator) || "",
-            httpUrl: resolved.src,
+            httpUrl: /^rtp:\/\//i.test(String(resolved.src)) ? "" : resolved.src,
             srtSrc: resolved.srtSrc || "",
             srtNativeSrc: resolved.srtNativeSrc || "",
             srtSrcs: Array.isArray(resolved.srtSrcs) ? resolved.srtSrcs : [],
@@ -987,16 +1331,35 @@
     var parts = [];
     if (hostSession) {
       var hostPath = notifyPath(hostSession);
+      var deliv =
+        hostSession.delivery === DELIVERY.rtp
+          ? "RTP"
+          : "URL";
       parts.push(
         '<span class="ct-watch-host">Broadcasting' +
+          " [" +
+          deliv +
+          "]" +
           (hostSession.title ? ": <strong>" + esc(hostSession.title) + "</strong>" : "") +
           (hostPath ? " <code>" + esc(hostPath) + "</code>" : "") +
           '</span><button type="button" data-role="ct-watch-stop">Stop</button>'
       );
     }
+    if (followingId && !hostSession) {
+      var fol = remoteSessions[followingId];
+      parts.push(
+        '<span class="ct-watch-following">Following' +
+          (fol && fol.nick ? " <strong>" + esc(fol.nick) + "</strong>" : "") +
+          (syncStatus ? " · " + esc(syncStatus) : "") +
+          '</span><button type="button" data-role="ct-watch-sync"' +
+          (pendingSync ? " disabled" : "") +
+          ">Sync</button>"
+      );
+    }
     /* Notifications off → suppress remote noise; Join still available when notify on. */
     if (prefs.notify) {
       remotes.forEach(function (s) {
+        if (followingId === s.cast_id) return;
         var path = notifyPath(s);
         parts.push(
           '<span><strong>' +
@@ -1019,6 +1382,12 @@
     if (stop) stop.onclick = function () {
       stopHost();
     };
+    var syncBtn = stripEl.querySelector('[data-role="ct-watch-sync"]');
+    if (syncBtn) {
+      syncBtn.onclick = function () {
+        requestSync();
+      };
+    }
     stripEl.querySelectorAll('[data-role="ct-watch-join"]').forEach(function (btn) {
       btn.onclick = function () {
         var id = btn.getAttribute("data-id");
@@ -1109,12 +1478,26 @@
     return "Auto enter";
   }
 
+  function youtubePlayerLabel(mode) {
+    mode = normalizeYoutubePlayer(mode);
+    return mode === YT_MODES.webview ? "In-app WebView" : "External app";
+  }
+
   function cycleRemoteFullscreen() {
     var cur = readPrefs().remoteFullscreen;
     var i = FS_MODE_ORDER.indexOf(cur);
     if (i < 0) i = 0;
     var next = FS_MODE_ORDER[(i + 1) % FS_MODE_ORDER.length];
     writePrefs({ remoteFullscreen: next });
+    return next;
+  }
+
+  function cycleYoutubePlayer() {
+    var cur = readPrefs().youtubePlayer;
+    var i = YT_MODE_ORDER.indexOf(cur);
+    if (i < 0) i = 0;
+    var next = YT_MODE_ORDER[(i + 1) % YT_MODE_ORDER.length];
+    writePrefs({ youtubePlayer: next });
     return next;
   }
 
@@ -1149,8 +1532,16 @@
       "</button>" +
       '<span class="menu-switch-text">Remote fullscreen</span></div>' +
       '<p class="menu-hint">Auto enter (default): remotes go fullscreen when joining / host does. Enter &amp; exit also follows host exit. Off keeps your view.</p>' +
+      '<div class="menu-switch-row menu-gap">' +
+      '<button type="button" class="menu-cycle" data-role="watch-yt-cycle" data-mode="' +
+      esc(p.youtubePlayer) +
+      '">' +
+      esc(youtubePlayerLabel(p.youtubePlayer)) +
+      "</button>" +
+      '<span class="menu-switch-text">YouTube player</span></div>' +
+      '<p class="menu-hint">External app (default): open the YouTube app for trailers/playlist items (no watch-together sync). In-app WebView embeds via IFrame.</p>' +
       (lanAvailable()
-        ? '<p class="menu-hint">LAN bridge: ready</p>'
+        ? '<p class="menu-hint">LAN bridge: ready · SMB/DLNA casts use RTP channel; CDN uses URL sync.</p>'
         : '<p class="menu-hint">LAN bridge: app required for cross-device (tabs can still test locally).</p>') +
       "</div>"
     );
@@ -1179,6 +1570,14 @@
         var next = cycleRemoteFullscreen();
         fsBtn.setAttribute("data-mode", next);
         fsBtn.textContent = fsModeLabel(next);
+      };
+    }
+    var ytBtn = rootEl.querySelector('[data-role="watch-yt-cycle"]');
+    if (ytBtn) {
+      ytBtn.onclick = function () {
+        var next = cycleYoutubePlayer();
+        ytBtn.setAttribute("data-mode", next);
+        ytBtn.textContent = youtubePlayerLabel(next);
       };
     }
   }
@@ -1213,6 +1612,8 @@
     reconcileFullscreen: reconcileFullscreen,
     cycleRemoteFullscreen: cycleRemoteFullscreen,
     fsModeLabel: fsModeLabel,
+    cycleYoutubePlayer: cycleYoutubePlayer,
+    youtubePlayerLabel: youtubePlayerLabel,
     isHosting: isHosting,
     isFollowing: isFollowing,
     onLanMessage: onLanMessage,
@@ -1224,11 +1625,18 @@
     computeFollowTargetMs: computeFollowTargetMs,
     sendControl: sendControl,
     bindMediaElement: bindMediaElement,
-    HEARTBEAT_MS: HEARTBEAT_MS,
+    requestSync: requestSync,
+    detectDelivery: detectDelivery,
+    isYoutubeUrl: isYoutubeUrl,
+    youtubeVideoId: youtubeVideoId,
     STALE_MS: STALE_MS,
-    SOFT_SYNC_SKEW_MS: SOFT_SYNC_SKEW_MS,
     CONTROL_SYNC_SKEW_MS: CONTROL_SYNC_SKEW_MS,
     LAG_CLAMP_MS: LAG_CLAMP_MS,
     SEEK_DEBOUNCE_MS: SEEK_DEBOUNCE_MS,
+    SYNC_RTT_CLAMP_MS: SYNC_RTT_CLAMP_MS,
+    SYNC_READY_WAIT_MS: SYNC_READY_WAIT_MS,
+    SYNC_REQ_TIMEOUT_MS: SYNC_REQ_TIMEOUT_MS,
+    RTP_URL: RTP_URL,
+    DELIVERY: DELIVERY,
   };
 });

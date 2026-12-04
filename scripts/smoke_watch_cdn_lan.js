@@ -30,7 +30,7 @@ const PEER_CANDIDATES = [
   { serial: "10.0.0.160:5555", port: 9301, role: "peer" },
   { serial: "10.0.0.104:5555", port: 9302, role: "peer" },
 ];
-const SKIP = new Set(["10.0.0.50:5555"]); // Alena's Room — APK update only, never play
+const SKIP = new Set(["10.0.0.50:5555"]); // Alena/Donalyn bedroom — never play or target
 
 const args = process.argv.slice(2);
 const wantInstall = args.includes("--install");

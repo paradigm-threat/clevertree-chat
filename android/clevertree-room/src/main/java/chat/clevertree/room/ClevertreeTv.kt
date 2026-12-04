@@ -20,10 +20,29 @@ object ClevertreeTv {
 
     /**
      * Map hardware keys to room JS [CleverTreeRoom.tvMediaCommand] names.
+     * When [cinemaActive], D-pad drives native cinema: L/R seek (or chrome nav when
+     * the bar is open), Up/Down open the transport UI, Center play/pause or activate,
+     * Back dismisses chrome then stops.
      * Returns null when the key should fall through to the WebView.
      */
-    fun mediaCommandForKey(keyCode: Int, action: Int): String? {
+    fun mediaCommandForKey(
+        keyCode: Int,
+        action: Int,
+        cinemaActive: Boolean = false,
+    ): String? {
         if (action != KeyEvent.ACTION_DOWN) return null
+        if (cinemaActive) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> return "prev"
+                KeyEvent.KEYCODE_DPAD_RIGHT -> return "next"
+                KeyEvent.KEYCODE_DPAD_UP -> return "chrome_up"
+                KeyEvent.KEYCODE_DPAD_DOWN -> return "chrome_down"
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                -> return "playpause"
+                KeyEvent.KEYCODE_BACK -> return "stop"
+            }
+        }
         return when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY,

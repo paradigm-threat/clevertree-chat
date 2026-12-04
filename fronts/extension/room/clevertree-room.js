@@ -137,6 +137,10 @@
     if (!cur) return -1;
     var cx = cur.left + cur.width / 2;
     var cy = cur.top + cur.height / 2;
+    /* Vertical moves must stay in-column so Up/Down exit to chrome/body
+     * instead of zigzagging across a SI grid (left-then-up detour). */
+    var colSlack =
+      dy !== 0 ? Math.max(56, (cur.width || 0) * 0.9 + 12) : Infinity;
     var best = -1;
     var bestScore = Infinity;
     var i;
@@ -152,6 +156,7 @@
       if (dx < 0 && ox >= -4) continue;
       if (dy > 0 && oy <= 4) continue;
       if (dy < 0 && oy >= -4) continue;
+      if (dy !== 0 && Math.abs(ox) > colSlack) continue;
       var primary = dx !== 0 ? Math.abs(ox) : Math.abs(oy);
       var secondary = dx !== 0 ? Math.abs(oy) : Math.abs(ox);
       /* Prefer same row/column: heavy cross-axis penalty. */
@@ -1878,6 +1883,20 @@
       esc(
         tr("menu.watchFsHint") ||
           "Auto enter (default): remotes go fullscreen when joining or when the host does. Enter & exit also follows host exit. Off keeps your view."
+      ) +
+      "</p>" +
+      '<div class="menu-switch-row menu-gap">' +
+      '<button type="button" class="menu-cycle" data-role="watch-yt-cycle" data-mode="external" aria-labelledby="ct-room-watch-yt-text">' +
+      esc(tr("menu.watchYtExternal") || "External app") +
+      "</button>" +
+      '<span class="menu-switch-text" id="ct-room-watch-yt-text" data-i18n="menu.watchYt">' +
+      esc(tr("menu.watchYt") || "YouTube player") +
+      "</span>" +
+      "</div>" +
+      '<p class="menu-hint" data-i18n="menu.watchYtHint">' +
+      esc(
+        tr("menu.watchYtHint") ||
+          "External app (default): open YouTube for trailers/playlist items (no watch-together sync). In-app WebView embeds via IFrame."
       ) +
       "</p>" +
       "</div>" +
@@ -4347,7 +4366,13 @@
       }
     }
 
+    /** Last SI/chat cluster before entering room-chrome (for Down restore). */
+    var tvBodyCluster = "chat";
+
     function tvClusterRoot(which) {
+      if (which === "chrome") {
+        return $(el, '[data-role="room-chrome"]');
+      }
       if (which === "si") {
         return aiPanel || $(el, '[data-role="si"]');
       }
@@ -4385,9 +4410,20 @@
 
     function tvActiveCluster() {
       var ae = document.activeElement;
+      var chromeRoot = tvClusterRoot("chrome");
+      if (ae && chromeRoot && chromeRoot.contains(ae)) return "chrome";
       if (ae && aiPanel && aiPanel.contains(ae)) return "si";
-      if (ae && el.contains(ae)) return "chat";
+      if (ae && el.contains(ae)) {
+        var chatRoot = tvClusterRoot("chat");
+        if (chatRoot && chatRoot.contains(ae)) return "chat";
+        /* Focus elsewhere in room (e.g. drawer) — prefer last body cluster. */
+        return tvBodyCluster === "si" ? "si" : "chat";
+      }
       return state.siExpanded || opts.aiOpen ? "si" : "chat";
+    }
+
+    function tvRememberBodyCluster(which) {
+      if (which === "si" || which === "chat") tvBodyCluster = which;
     }
 
     function tvFocusNode(node) {
@@ -4450,12 +4486,63 @@
       return tvMoveSpatial(which, dir < 0 ? -1 : 1, 0, true);
     }
 
+    /** Focus chrome control nearest to current focus (prefer channel switch). */
+    function tvFocusChromeFromBody() {
+      var list = tvCollectFocusables("chrome");
+      if (!list.length) return false;
+      var prefer = null;
+      var i;
+      for (i = 0; i < list.length; i++) {
+        var role = list[i].getAttribute && list[i].getAttribute("data-role");
+        if (role === "channel-switch") {
+          prefer = list[i];
+          break;
+        }
+      }
+      var ae = document.activeElement;
+      var ax = 0;
+      try {
+        if (ae && ae.getBoundingClientRect) {
+          var ar = ae.getBoundingClientRect();
+          ax = ar.left + ar.width / 2;
+        } else if (prefer) {
+          return tvFocusNode(prefer);
+        }
+      } catch (eAx) {
+        return tvFocusNode(prefer || list[0]);
+      }
+      var best = prefer || list[0];
+      var bestScore = Infinity;
+      for (i = 0; i < list.length; i++) {
+        try {
+          var r = list[i].getBoundingClientRect();
+          var cx = r.left + r.width / 2;
+          var score = Math.abs(cx - ax);
+          /* Slight preference for the channel dropdown when scores are close. */
+          if (list[i] === prefer) score -= 40;
+          if (score < bestScore) {
+            bestScore = score;
+            best = list[i];
+          }
+        } catch (eR) {}
+      }
+      return tvFocusNode(best);
+    }
+
     function tvSwitchCluster(to) {
+      if (to === "chrome") {
+        var cur = tvActiveCluster();
+        if (cur === "si" || cur === "chat") tvRememberBodyCluster(cur);
+        releaseComposerHold();
+        return tvFocusChromeFromBody();
+      }
       if (to === "si") {
+        tvRememberBodyCluster("si");
         releaseComposerHold();
         focusSi();
         return focusFirstInCluster("si");
       }
+      tvRememberBodyCluster("chat");
       focusComposer();
       return focusFirstInCluster("chat");
     }
@@ -4682,12 +4769,16 @@
     }
 
     function desiredChromeAxis() {
-      if (isNonDockableShell()) return "stack";
       var dock = String(state.dock || opts.dock || "").toLowerCase();
       if (dock === "left" || dock === "right") return "stack";
       if (dock === "top" || dock === "bottom") return "row";
-      /* fullscreen / unset: width MQ */
-      return isLandscapeChrome() ? "row" : "stack";
+      /*
+       * Landscape / wide MQ → row even on android/ios/nodock/TV so SI gets
+       * full height + --ct-si-w (~60%). Portrait phone / sidepanel stay stack.
+       */
+      if (isLandscapeChrome()) return "row";
+      if (isNonDockableShell()) return "stack";
+      return "stack";
     }
 
     function syncChromeMode() {
@@ -5501,11 +5592,18 @@
       var wt = window.ClevertreeWatchTogether;
       var prefs = wt && wt.readPrefs
         ? wt.readPrefs()
-        : { lanBroadcast: true, notify: true, autoConnect: false, remoteFullscreen: "enter" };
+        : {
+            lanBroadcast: true,
+            notify: true,
+            autoConnect: false,
+            remoteFullscreen: "enter",
+            youtubePlayer: "external",
+          };
       var lanSw = $(el, '[data-role="watch-lan-switch"]');
       var notifySw = $(el, '[data-role="watch-notify-switch"]');
       var autoSw = $(el, '[data-role="watch-auto-switch"]');
       var fsBtn = $(el, '[data-role="watch-fs-cycle"]');
+      var ytBtn = $(el, '[data-role="watch-yt-cycle"]');
       if (lanSw) lanSw.setAttribute("aria-checked", prefs.lanBroadcast ? "true" : "false");
       if (notifySw) notifySw.setAttribute("aria-checked", prefs.notify ? "true" : "false");
       if (autoSw) autoSw.setAttribute("aria-checked", prefs.autoConnect ? "true" : "false");
@@ -5521,6 +5619,16 @@
                 ? tr("menu.watchFsOff") || "Off"
                 : tr("menu.watchFsEnter") || "Auto enter";
         fsBtn.textContent = label;
+      }
+      if (ytBtn) {
+        var ytMode = prefs.youtubePlayer || "external";
+        ytBtn.setAttribute("data-mode", ytMode);
+        ytBtn.textContent =
+          wt && wt.youtubePlayerLabel
+            ? wt.youtubePlayerLabel(ytMode)
+            : ytMode === "webview"
+              ? tr("menu.watchYtWebview") || "In-app WebView"
+              : tr("menu.watchYtExternal") || "External app";
       }
     }
 
@@ -5675,6 +5783,16 @@
           var wt = window.ClevertreeWatchTogether;
           if (!wt || !wt.cycleRemoteFullscreen) return;
           wt.cycleRemoteFullscreen();
+          refreshWatchUi();
+        });
+      }
+      var ytBtn = $(el, '[data-role="watch-yt-cycle"]');
+      if (ytBtn) {
+        ytBtn.addEventListener("click", function (ev) {
+          ev.preventDefault();
+          var wt = window.ClevertreeWatchTogether;
+          if (!wt || !wt.cycleYoutubePlayer) return;
+          wt.cycleYoutubePlayer();
           refreshWatchUi();
         });
       }
@@ -6361,7 +6479,20 @@
       if (open) {
         setLogFilterMenuOpen(false);
         positionChannelMenu();
-        requestAnimationFrame(positionChannelMenu);
+        requestAnimationFrame(function () {
+          positionChannelMenu();
+          /* TV: land on first option so stored/custom rows are reachable. */
+          if (tvMode) {
+            var firstOpt = channelMenu.querySelector(
+              'button.channel-option[data-channel], button[data-role="channel-menu-search"]'
+            );
+            if (firstOpt) {
+              try {
+                firstOpt.focus();
+              } catch (eFocus) {}
+            }
+          }
+        });
       } else {
         channelMenu.style.transform = "";
       }
@@ -7001,10 +7132,13 @@
       var btns = channelMenu.querySelectorAll("[data-channel]");
       for (var i = 0; i < btns.length; i++) {
         btns[i].onclick = function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
           var btn = ev.currentTarget;
           var next = btn.getAttribute("data-channel");
           setChannelMenuOpen(false);
-          switchChannel(next);
+          /* force: custom/stored channels must switch even when catalog races. */
+          switchChannel(next, { force: true });
         };
       }
       var removers = channelMenu.querySelectorAll("[data-remove-channel]");
@@ -10854,7 +10988,10 @@
             return;
           }
           if (key === "ArrowLeft") {
-            if (tvActiveCluster() === "chat") {
+            var leftCluster = tvActiveCluster();
+            if (leftCluster === "chrome") {
+              tvMoveSpatial("chrome", -1, 0, false);
+            } else if (leftCluster === "chat") {
               /* Edge of chat → SI; otherwise step left in chat chrome. */
               if (!tvMoveSpatial("chat", -1, 0, false)) {
                 tvSwitchCluster("si");
@@ -10867,7 +11004,10 @@
             return;
           }
           if (key === "ArrowRight") {
-            if (tvActiveCluster() === "si") {
+            var rightCluster = tvActiveCluster();
+            if (rightCluster === "chrome") {
+              tvMoveSpatial("chrome", 1, 0, false);
+            } else if (rightCluster === "si") {
               /* Spatial right through grid/playlist; leave SI only at the edge. */
               if (!tvMoveSpatial("si", 1, 0, false)) {
                 tvSwitchCluster("chat");
@@ -10879,13 +11019,28 @@
             return;
           }
           if (key === "ArrowUp") {
-            /* Vertical: geometry only — never treat as left/right DOM wrap. */
-            tvMoveSpatial(tvActiveCluster(), 0, -1, false);
+            var upCluster = tvActiveCluster();
+            if (upCluster === "chrome") {
+              tvMoveSpatial("chrome", 0, -1, false);
+            } else {
+              tvRememberBodyCluster(upCluster);
+              /* Top of SI/chat → room header (channel / menu). */
+              if (!tvMoveSpatial(upCluster, 0, -1, false)) {
+                tvSwitchCluster("chrome");
+              }
+            }
             ev.preventDefault();
             return;
           }
           if (key === "ArrowDown") {
-            tvMoveSpatial(tvActiveCluster(), 0, 1, false);
+            var downCluster = tvActiveCluster();
+            if (downCluster === "chrome") {
+              if (!tvMoveSpatial("chrome", 0, 1, false)) {
+                tvSwitchCluster(tvBodyCluster === "si" ? "si" : "chat");
+              }
+            } else {
+              tvMoveSpatial(downCluster, 0, 1, false);
+            }
             ev.preventDefault();
             return;
           }

@@ -30,12 +30,14 @@ Debug APKs with both ABIs are ~95MB (libvlc.so alone is ~43MB arm64 / ~39MB v7a)
 
 ## Architecture
 
-- [`ClevertreePlayer.kt`](../android/clevertree-room/src/main/java/chat/clevertree/room/ClevertreePlayer.kt) — LibVLC + SurfaceView overlay, cinema WebView sleep, watch-together clock events.
-- Bridge: `AndroidRoom.playerPlay` / `playerPause` / `playerSeek` / `playerStop` / `playerGetState` / `openExternal`.
+- [`ClevertreePlayer.kt`](../android/clevertree-room/src/main/java/chat/clevertree/room/ClevertreePlayer.kt) — LibVLC + SurfaceView overlay, cinema WebView sleep, tap/remote transport chrome (−30 / play-pause / +30 / Fit|Fill / Subs / Stop). D-pad **Up/Down** opens the bar; while open, **Left/Right** move focus, **Center** activates, **Back** dismisses (then stops).
+- Bridge: `AndroidRoom.playerPlay` / `playerPause` / `playerSeek` / `playerStop` / `playerGetState` / `playerStartRtpBroadcast` / `playerStopRtpBroadcast` / `openExternal`.
 - Facade: [`fronts/room/media-controller.js`](../fronts/room/media-controller.js) `playerBackend` = `native` \| `webview` \| `external`.
 - SMB: prefer `smb://` locator into libVLC; on failure fall back to the existing loopback HTTP proxy URL (still decoded by libVLC, not `<video>`).
+- **LAN RTP cast** (Watch together for SMB/DLNA): a **sidecar** LibVLC instance remuxes TS → `rtp://239.255.77.89:5010` (`:sout=#rtp{…}`) — **one multicast copy** ≈ source bitrate (no re-encode, not N× peers). Android `libvlc-all` has `stream_out_rtp` but **not** `stream_out_duplicate`, so display and remux cannot share one pipeline. The **host cinema stays on the file/proxy path** (joining our own multicast often fails hairpin → black screen). On cast start **and** seek the host pauses display ~2s while the sidecar keeps remuxing (rough peer remux + network-caching match) without a second webcast. Seek/pause/rate drive primary + sidecar. If primary ever lands on `rtp://`, it auto-restores the file/proxy. Peers tune `rtp://…`. YouTube uses external Intent or IFrame — never libVLC cast. See [`watch-together.md`](./watch-together.md).
 
 ## Not in scope
 
 - Shipping ExoPlayer as a second native menu item
 - iOS libVLC (AVPlayer follow-up)
+- YouTube extraction / Watch-together sync via libVLC

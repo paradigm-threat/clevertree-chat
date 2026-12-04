@@ -344,6 +344,10 @@
       item.nativeSrc ||
       "";
     var nativeSrc = item.nativeSrc || locator || "";
+    var wt = root.ClevertreeWatchTogether;
+    var isYt =
+      (network && network.kind === "youtube") ||
+      (wt && wt.isYoutubeUrl && wt.isYoutubeUrl(item.src));
     return mc
       .play(item.src, {
         kind: "video",
@@ -359,20 +363,72 @@
         srtSrcs: Array.isArray(item.srtSrcs) ? item.srtSrcs : [],
         srtNativeSrcs: Array.isArray(item.srtNativeSrcs) ? item.srtNativeSrcs : [],
         tracks: Array.isArray(item.tracks) ? item.tracks : undefined,
+        network: network,
       })
       .then(function (res) {
-        var wt = root.ClevertreeWatchTogether;
-        if (wt && typeof wt.startFromMedia === "function") {
+        try {
+          if (!isYt && mc.enterFullscreen) mc.enterFullscreen();
+        } catch (eFs) {}
+        /* YouTube is local playlist/preview only — never LAN cast.
+           Wait until native is actually playing before RTP sidecar starts. */
+        if (isYt || !wt || typeof wt.startFromMedia !== "function") {
+          return res || { ok: true };
+        }
+        function castNow() {
           wt.startFromMedia({
             src: item.src,
             title: title,
             network: network,
           });
         }
-        try {
-          if (mc.enterFullscreen) mc.enterFullscreen();
-        } catch (eFs) {}
-        return res || { ok: true };
+        var st0 = mc.getState && mc.getState();
+        if (st0 && (st0.playing || (st0.backend === "native" && st0.active && st0.positionMs > 500))) {
+          castNow();
+          return res || { ok: true };
+        }
+        return new Promise(function (resolve) {
+          var done = false;
+          var unsub = null;
+          var timer = null;
+          var poll = null;
+          function finish(doCast) {
+            if (done) return;
+            done = true;
+            try {
+              if (unsub) unsub();
+            } catch (eU) {}
+            try {
+              if (timer) clearTimeout(timer);
+            } catch (eT) {}
+            try {
+              if (poll) clearInterval(poll);
+            } catch (eP) {}
+            if (doCast) castNow();
+            resolve(res || { ok: true });
+          }
+          function readyEnough() {
+            var st = mc.getState && mc.getState();
+            return !!(
+              st &&
+              (st.playing || (Number(st.positionMs) || 0) > 500)
+            );
+          }
+          /* Do not start RTP while cinema is still opening — second SMB stalls the first. */
+          timer = setTimeout(function () {
+            finish(readyEnough());
+          }, 45000);
+          poll = setInterval(function () {
+            if (readyEnough()) finish(true);
+          }, 400);
+          if (mc.subscribe) {
+            unsub = mc.subscribe(function (ev) {
+              if (!ev) return;
+              if (ev.type === "play" || ev.type === "resume" || ev.type === "time") {
+                if (readyEnough()) finish(true);
+              }
+            });
+          }
+        });
       });
   }
 

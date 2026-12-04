@@ -741,7 +741,10 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   min-width:0;
   width:100%;
   box-sizing:border-box;
-  z-index:5;
+  /* Above .body (will-change:transform stacking) so channel/layout menus
+   * that drop over SI/chat stay clickable — custom channels live lower. */
+  position:relative;
+  z-index:40;
 }
 .room[data-orient="right"] .room-chrome{flex-direction:row-reverse}
 .room .room-toolbar{
@@ -883,9 +886,15 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
 .room .room-chrome-title{
   flex:0 1 auto;
   min-width:0;
-  max-width:42%;
+  max-width:min(42%, 22rem);
   text-align:end;
   margin-inline-start:auto;
+  /* Keep dropdown/add popovers from being clipped by title shrink-wrap. */
+  overflow:visible;
+}
+.room[data-tv="1"] .room-chrome-title{
+  max-width:min(52%, 28rem);
+  flex:1 1 auto;
 }
 .room[data-orient="right"] .room-chrome-title{
   text-align:start;
@@ -1507,6 +1516,28 @@ body.ct-room-page .room{height:var(--room-viewport-height);min-height:460px}
   }
   .room[data-layout="split"] .chat{display:flex;flex:1 1 auto;min-width:0}
   .room[data-layout="split"] .chat-stack{display:flex;flex:1 1 auto;min-width:0}
+
+  /*
+   * Belt-and-suspenders: landscape body is already a row. Clear portrait
+   * max-height caps even before JS sets data-chrome=row (TV/android race).
+   * Prefer --ct-si-w 60% when present; otherwise ~60% flex basis.
+   */
+  .room[data-layout="split"] .si-panel.si-expanded{
+    height:100%;
+    min-height:0;
+    max-height:none;
+    align-self:stretch;
+    flex:0 0 var(--ct-si-w,60%);
+    width:var(--ct-si-w,60%);
+    min-width:0;
+    max-width:72%;
+  }
+  .room[data-layout="split"] .chat-stack{
+    height:100%;
+    min-height:0;
+    max-height:none;
+    align-self:stretch;
+  }
 
   /* Left = SI | chat-stack; Right = chat-stack | SI */
   .room[data-orient="left"] .si-panel{order:1}

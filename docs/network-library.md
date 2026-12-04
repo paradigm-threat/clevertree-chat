@@ -10,20 +10,40 @@ Room menu → Advanced → **Network library** (hidden unless native bridge repo
 - **Browse DLNA…** — SSDP discover MediaServers → ContentDirectory folders → video items
 - Saved SMB shares (metadata in `clevertree.network.v1`; passwords never in `localStorage`)
 
-Pick a file → play via WebView `ClevertreeMediaController` → optionally advertise watch-together.
+Pick a file → play via `ClevertreeMediaController` → optionally advertise watch-together (**not** for YouTube items).
 
 ## Playback model
 
-SMB (and DLNA on native) bytes are **not** re-encoded for rebroadcast. Native code streams through a **loopback HTTP proxy** (`http://127.0.0.1:<port>/…`) with `Range` support so `<video>` can seek on *this* device only.
+SMB (and DLNA on native) bytes are **not** re-encoded for local play. Native code may stream through a **loopback HTTP proxy** (`http://127.0.0.1:<port>/…`) with `Range` support so this device can seek.
 
-## Watch-together handoff (correct paths)
+## Watch-together handoff
 
-Cast packets must advertise a **shareable** `src` + `network` locator — never the host’s `127.0.0.1` proxy:
+**Default delivery for SMB/DLNA is RTP** (host remux → multicast; peers tune in). CDN / Bunny / plain `https` stays **URL sync**. YouTube is local playlist/preview only — `playAndMaybeCast` never calls `startFromMedia` for YouTube.
+
+RTP cast packets:
 
 ```json
 {
   "v": 1,
   "type": "watch",
+  "delivery": "rtp",
+  "src": "rtp://239.255.77.89:5010",
+  "stream": { "rtp": "rtp://239.255.77.89:5010" },
+  "network": {
+    "kind": "smb",
+    "locator": "smb://nas/Movies/Film.mkv",
+    "dlna_http": null
+  }
+}
+```
+
+If RTP sout is unavailable, the host falls back to **URL** delivery and must still advertise a **shareable** `src` + `network` locator — never the host’s `127.0.0.1` proxy:
+
+```json
+{
+  "v": 1,
+  "type": "watch",
+  "delivery": "url",
   "src": "smb://nas/Movies/Film.mkv",
   "network": {
     "kind": "smb",
@@ -33,15 +53,12 @@ Cast packets must advertise a **shareable** `src` + `network` locator — never 
 }
 ```
 
-DLNA example: `src` / `network.dlna_http` = the NAS HTTP URL; `network.locator` = object id.
+Join:
 
-Join uses `ClevertreeNetworkLibrary.resolvePlayUrl()`:
-
-- `kind=smb` → peer opens `locator` on its own SMB client → its own loopback proxy
-- `kind=dlna` → native peer opens via its own proxy (fallback: direct `dlna_http` on web)
+- `delivery=rtp` → peer opens `stream.rtp` / `src` (`rtp://…`) — skip per-peer SMB
+- URL + `kind=smb` → peer opens `locator` on its own SMB client → its own loopback proxy
+- URL + `kind=dlna` → native peer opens via its own proxy (fallback: direct `dlna_http` on web)
 - Notifications / strip show the shareable path (`smb://…` or NAS host path), not loopback
-
-Rule of thumb: **whatever one app can play, peers open by the same locator** — not by copying the host’s local URL.
 
 See also [`watch-together.md`](./watch-together.md).
 

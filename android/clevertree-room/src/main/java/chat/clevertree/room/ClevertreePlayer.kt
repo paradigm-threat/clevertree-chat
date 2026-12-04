@@ -2,16 +2,22 @@ package chat.clevertree.room
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.content.SharedPreferences
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import org.videolan.libvlc.LibVLC
@@ -24,13 +30,25 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * In-process libVLC cinema player. Full-bleed [VLCVideoLayout] above the room WebView;
  * hides the WebView while active. Scale: Fit (letterbox, default) or Fill (crop/zoom).
+ * Tap the surface for a short-lived transport bar (HTML room chrome is asleep).
  */
 object ClevertreePlayer {
     private const val TAG = "ClevertreePlayer"
     private const val VLC_UA = "VLC/3.0.21 LibVLC/3.0.21"
     private const val TICK_MS = 500L
+    private const val CHROME_HIDE_MS = 4500L
     private const val PREFS = "clevertree_player"
     private const val PREF_SCALE = "video_scale"
+    /** Media RTP multicast — distinct from ClevertreeLan control 239.255.77.88:38472 */
+    const val RTP_GROUP = "239.255.77.89"
+    const val RTP_PORT = 5010
+    /**
+     * Host display pause on RTP cast start **and** seek — approximates peer
+     * remux + `:network-caching≈1000` without joining our own multicast.
+     */
+    const val HOST_PEER_SYNC_DELAY_MS = 2000L
+
+    fun rtpUrl(): String = "rtp://$RTP_GROUP:$RTP_PORT"
 
     /** Fit = entire frame in bounds (letterbox). Fill = crop to fill screen. */
     enum class VideoScale(val wire: String) {
@@ -61,10 +79,22 @@ object ClevertreePlayer {
     private var host: FrameLayout? = null
     private var webView: WebView? = null
     private var videoLayout: VLCVideoLayout? = null
+    private var chromeRoot: FrameLayout? = null
+    private var chromeBar: LinearLayout? = null
+    private var chromeButtons: List<Button> = emptyList()
+    private var chromeFocusIndex = 0
+    private var playPauseBtn: Button? = null
+    private var scaleBtn: Button? = null
+    private var spuBtn: Button? = null
+    private var timeLabel: TextView? = null
     private var libVLC: LibVLC? = null
     private var mediaPlayer: MediaPlayer? = null
+    /** Sidecar LibVLC — RTP remux only (Android libvlc has no stream_out_duplicate). */
+    private var rtpLibVLC: LibVLC? = null
+    private var rtpMediaPlayer: MediaPlayer? = null
 
     private var cinemaSleeping = false
+    private var chromeVisible = false
     private var active = false
     private var playing = false
     private var ready = false
@@ -78,6 +108,7 @@ object ClevertreePlayer {
     private var startMs = 0L
     private var videoScale: VideoScale = VideoScale.FIT
     private var tickRunnable: Runnable? = null
+    private var chromeHideRunnable: Runnable? = null
     private val opening = AtomicBoolean(false)
     /** Pending subtitle URLs from play opts (scheme-matched at attach time). */
     private var pendingSrtUrls: List<String> = emptyList()
@@ -86,6 +117,16 @@ object ClevertreePlayer {
     private var lastSmbPassword = ""
     private var spuTrackId = -1
     private var spuAutoSelected = false
+    /** When true, sidecar RTP remux is live for LAN peers. */
+    private var rtpBroadcast = false
+    /**
+     * File/proxy URL used by the sidecar remux (and failsafe restore if primary
+     * ever lands on rtp://). Cleared when broadcast stops.
+     */
+    private var rtpSourceUrl = ""
+    /** Primary cinema URL at cast start (file/proxy) — prefer for display restore. */
+    private var hostDisplayUrl = ""
+    private var hostDelayRunnable: Runnable? = null
 
     private fun prefs(): SharedPreferences? =
         appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -150,6 +191,7 @@ object ClevertreePlayer {
         val trackUrls = collectTrackUrls(opts)
         startMs = opts.optLong("startMs", 0L).coerceAtLeast(0L)
         rate = opts.optDouble("rate", 1.0).toFloat().coerceIn(0.25f, 4f)
+        rtpBroadcast = opts.optBoolean("rtpBroadcast", false)
         if (primary.isBlank()) {
             return JSONObject().put("ok", false).put("error", "no-url").toString()
         }
@@ -164,6 +206,320 @@ object ClevertreePlayer {
             )
         }
         return JSONObject().put("ok", true).put("pending", true).toString()
+    }
+
+    /**
+     * Start remux-only RTP multicast via a **sidecar** MediaPlayer.
+     * Android libvlc-all ships `stream_out_rtp` but not `stream_out_duplicate`,
+     * so local cinema stays on the primary file/proxy; peers tune [rtpUrl].
+     * Host does **not** join its own multicast (hairpin often fails → black screen).
+     */
+    fun startRtpBroadcast(): String {
+        if (!active || url.isBlank()) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "no_active_media")
+                .toString()
+        }
+        if (rtpBroadcast && rtpMediaPlayer != null) {
+            scheduleHostDisplayDelay()
+            restoreHostFromRtpIfNeeded()
+            return JSONObject()
+                .put("ok", true)
+                .put("rtp", rtpUrl())
+                .put("already", true)
+                .put("hostLiveEdge", false)
+                .put("hostDisplayDelayMs", HOST_PEER_SYNC_DELAY_MS)
+                .toString()
+        }
+        val primary = url
+        val fb = fallbackUrl
+        val user = lastSmbUser
+        val pass = lastSmbPassword
+        val pos = positionMs
+        if (!primary.startsWith("rtp://", true)) {
+            hostDisplayUrl = primary
+        }
+        fun run(): Boolean {
+            /* Prefer loopback proxy for sidecar so we don't open a second SMB reader. */
+            val sidecarSrc =
+                if (
+                    fb.startsWith("http://127.0.0.1", true) ||
+                        fb.startsWith("http://localhost", true)
+                ) {
+                    fb
+                } else {
+                    primary
+                }
+            startRtpSidecar(sidecarSrc, user, pass, pos)
+            return rtpBroadcast && rtpMediaPlayer != null
+        }
+        val ok =
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                run()
+            } else {
+                val box = booleanArrayOf(false)
+                val latch = java.util.concurrent.CountDownLatch(1)
+                mainHandler.post {
+                    try {
+                        box[0] = run()
+                    } finally {
+                        latch.countDown()
+                    }
+                }
+                try {
+                    latch.await(12, java.util.concurrent.TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                }
+                box[0]
+            }
+        if (ok) {
+            scheduleHostDisplayDelay()
+            return JSONObject()
+                .put("ok", true)
+                .put("rtp", rtpUrl())
+                .put("hostLiveEdge", false)
+                .put("hostDisplayDelayMs", HOST_PEER_SYNC_DELAY_MS)
+                .toString()
+        }
+        return JSONObject().put("ok", false).put("error", "rtp_sidecar_failed").toString()
+    }
+
+    /**
+     * Pause host cinema briefly while sidecar keeps remuxing — no extra RTP,
+     * no second webcast. Do not emit pause (would pause peers via watch-together).
+     * Re-applied on cast start and on seek while broadcasting.
+     */
+    private fun scheduleHostDisplayDelay() {
+        cancelHostDisplayDelay()
+        if (!rtpBroadcast) return
+        if (url.startsWith("rtp://", true)) {
+            restoreHostFromRtpIfNeeded()
+            return
+        }
+        fun pausePrimarySilent() {
+            if (!rtpBroadcast || url.startsWith("rtp://", true)) return
+            try {
+                mediaPlayer?.pause()
+            } catch (_: Exception) {
+            }
+            Log.i(TAG, "host display delay ${HOST_PEER_SYNC_DELAY_MS}ms (peers stay on RTP)")
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            pausePrimarySilent()
+        } else {
+            mainHandler.post { pausePrimarySilent() }
+        }
+        val r =
+            Runnable {
+                hostDelayRunnable = null
+                if (!active || !rtpBroadcast) return@Runnable
+                if (url.startsWith("rtp://", true)) {
+                    restoreHostFromRtpIfNeeded()
+                    return@Runnable
+                }
+                try {
+                    mediaPlayer?.play()
+                    playing = true
+                    /* Do not emit play — peers were never paused. */
+                } catch (e: Exception) {
+                    Log.w(TAG, "host display delay resume: ${e.message}")
+                }
+                /* If still stuck paused, one more kick. */
+                mainHandler.postDelayed(
+                    {
+                        if (!rtpBroadcast || !active) return@postDelayed
+                        if (url.startsWith("rtp://", true)) {
+                            restoreHostFromRtpIfNeeded()
+                            return@postDelayed
+                        }
+                        try {
+                            if (mediaPlayer?.isPlaying != true) {
+                                mediaPlayer?.play()
+                                playing = true
+                                Log.w(TAG, "host display delay: forced second resume")
+                            }
+                        } catch (_: Exception) {
+                        }
+                    },
+                    400L,
+                )
+            }
+        hostDelayRunnable = r
+        mainHandler.postDelayed(r, HOST_PEER_SYNC_DELAY_MS)
+    }
+
+    private fun cancelHostDisplayDelay() {
+        hostDelayRunnable?.let { mainHandler.removeCallbacks(it) }
+        hostDelayRunnable = null
+    }
+
+    fun stopRtpBroadcast(): String {
+        val was = rtpBroadcast
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            stopRtpBroadcastInternal()
+        } else {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    stopRtpBroadcastInternal()
+                } finally {
+                    latch.countDown()
+                }
+            }
+            try {
+                latch.await(8, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+            }
+        }
+        return JSONObject().put("ok", true).put("was", was).toString()
+    }
+
+    /** Tear down sidecar; restore primary if it was stuck on rtp://. */
+    private fun stopRtpBroadcastInternal() {
+        cancelHostDisplayDelay()
+        val restore = hostRestoreUrl()
+        stopRtpSidecar()
+        if (active && restore.isNotBlank() && url.startsWith("rtp://", true)) {
+            retunePrimaryToSource(restore)
+        }
+    }
+
+    private fun hostRestoreUrl(): String {
+        val display = hostDisplayUrl
+        if (display.isNotBlank() && !display.startsWith("rtp://", true)) return display
+        val src = rtpSourceUrl
+        if (src.isNotBlank() && !src.startsWith("rtp://", true)) return src
+        val fb = fallbackUrl
+        if (fb.isNotBlank() && !fb.startsWith("rtp://", true)) return fb
+        return ""
+    }
+
+    /** Failsafe: never leave host cinema on an empty multicast hairpin. */
+    private fun restoreHostFromRtpIfNeeded() {
+        if (!url.startsWith("rtp://", true)) return
+        val restore = hostRestoreUrl()
+        if (restore.isBlank()) return
+        mainHandler.post {
+            if (url.startsWith("rtp://", true)) {
+                retunePrimaryToSource(restore)
+            }
+        }
+    }
+
+    fun isRtpBroadcasting(): Boolean = rtpBroadcast && rtpMediaPlayer != null
+
+    /**
+     * Second LibVLC instance: same source URL, `:sout=#rtp{…}` only (no local vout).
+     * Remux TS — no transcode. Requires `stream_out_rtp` (present in libvlc-all).
+     */
+    private fun startRtpSidecar(
+        mediaUrl: String,
+        smbUser: String,
+        smbPassword: String,
+        startAtMs: Long,
+    ) {
+        stopRtpSidecar()
+        val ctx = appContext ?: return
+        if (mediaUrl.isBlank() || mediaUrl.startsWith("rtp://", true)) return
+        try {
+            val opts =
+                arrayListOf(
+                    "--aout=none",
+                    "--vout=none",
+                    "--no-video-title-show",
+                    "-vv",
+                )
+            val lib = LibVLC(ctx, opts)
+            val mp = MediaPlayer(lib)
+            val media = Media(lib, Uri.parse(mediaUrl))
+            media.setHWDecoderEnabled(true, false)
+            if (mediaUrl.startsWith("http://", true) || mediaUrl.startsWith("https://", true)) {
+                media.addOption(":http-user-agent=$VLC_UA")
+                media.addOption(":network-caching=1500")
+            }
+            if (mediaUrl.startsWith("smb://", true)) {
+                media.addOption(":network-caching=2000")
+                val (user, pass) = resolveSmbAuth(mediaUrl, smbUser, smbPassword)
+                if (user.isNotBlank()) media.addOption(":smb-user=$user")
+                if (pass.isNotEmpty() || user.isNotBlank()) media.addOption(":smb-pwd=$pass")
+            }
+            /* Remux only — no duplicate/display (those modules are not in Android libvlc). */
+            val sout = "#rtp{mux=ts,dst=$RTP_GROUP,port=$RTP_PORT}"
+            media.addOption(":sout=$sout")
+            media.addOption(":sout-all")
+            media.addOption(":sout-keep")
+            mp.media = media
+            media.release()
+            mp.play()
+            if (startAtMs > 1500L) {
+                mainHandler.postDelayed(
+                    {
+                        try {
+                            mp.time = startAtMs
+                        } catch (_: Exception) {
+                        }
+                    },
+                    1200,
+                )
+            }
+            rtpLibVLC = lib
+            rtpMediaPlayer = mp
+            rtpBroadcast = true
+            rtpSourceUrl = mediaUrl
+            Log.i(TAG, "RTP sidecar sout → $RTP_GROUP:$RTP_PORT from $mediaUrl")
+        } catch (t: Throwable) {
+            Log.e(TAG, "RTP sidecar failed", t)
+            stopRtpSidecar()
+        }
+    }
+
+    /** Restore primary to file/proxy (failsafe if stuck on rtp:// hairpin). */
+    private fun retunePrimaryToSource(source: String) {
+        val mp = mediaPlayer ?: return
+        if (source.isBlank() || source.startsWith("rtp://", true)) return
+        Log.i(TAG, "host cinema ← restore source $source")
+        startMs = positionMs.coerceAtLeast(0L)
+        triedFallback = false
+        opening.set(true)
+        ready = false
+        error = ""
+        url = source
+        val (user, pass) = resolveSmbAuth(source, lastSmbUser, lastSmbPassword)
+        if (!setMediaUri(source, user, pass)) {
+            Log.w(TAG, "retunePrimaryToSource: setMediaUri failed")
+            error = "restore_source"
+            emit("error")
+            return
+        }
+        try {
+            mp.rate = rate
+            mp.play()
+        } catch (e: Exception) {
+            Log.w(TAG, "retunePrimaryToSource play: ${e.message}")
+        }
+        emit("load")
+    }
+
+    private fun stopRtpSidecar() {
+        cancelHostDisplayDelay()
+        rtpBroadcast = false
+        rtpSourceUrl = ""
+        hostDisplayUrl = ""
+        try {
+            rtpMediaPlayer?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            rtpMediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        try {
+            rtpLibVLC?.release()
+        } catch (_: Exception) {
+        }
+        rtpMediaPlayer = null
+        rtpLibVLC = null
     }
 
     private fun collectSrtUrls(opts: JSONObject): List<String> {
@@ -206,7 +562,12 @@ object ClevertreePlayer {
     fun pause() {
         mainHandler.post {
             mediaPlayer?.pause()
+            try {
+                rtpMediaPlayer?.pause()
+            } catch (_: Exception) {
+            }
             playing = false
+            refreshChromeLabels()
             emit("pause")
         }
     }
@@ -214,19 +575,35 @@ object ClevertreePlayer {
     fun resume() {
         mainHandler.post {
             mediaPlayer?.play()
+            try {
+                rtpMediaPlayer?.play()
+            } catch (_: Exception) {
+            }
             playing = true
+            refreshChromeLabels()
             emit("play")
         }
     }
 
     fun seek(ms: Long) {
         mainHandler.post {
-            val mp = mediaPlayer ?: return@post
             val t = ms.coerceAtLeast(0L)
             try {
-                mp.time = t
+                /* Host cinema stays on file/proxy — seek both primary and sidecar. */
+                if (!url.startsWith("rtp://", true)) {
+                    mediaPlayer?.time = t
+                }
+                if (rtpBroadcast && rtpMediaPlayer != null) {
+                    rtpMediaPlayer?.time = t
+                } else if (url.startsWith("rtp://", true)) {
+                    mediaPlayer?.time = t
+                }
                 positionMs = t
-                emit("time")
+                emit("seek")
+                /* Re-hold host display so peers' remux buffer can catch the new edge. */
+                if (rtpBroadcast && rtpMediaPlayer != null) {
+                    scheduleHostDisplayDelay()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "seek: ${e.message}")
             }
@@ -238,6 +615,10 @@ object ClevertreePlayer {
             rate = value.coerceIn(0.25f, 4f)
             try {
                 mediaPlayer?.rate = rate
+            } catch (_: Exception) {
+            }
+            try {
+                rtpMediaPlayer?.rate = rate
             } catch (_: Exception) {
             }
             emit("rate")
@@ -280,6 +661,8 @@ object ClevertreePlayer {
             .put("scale", videoScale.wire)
             .put("spuTrack", currentSpuId())
             .put("spuCount", spuTrackCount())
+            .put("rtpBroadcast", rtpBroadcast)
+            .put("rtpSourceUrl", rtpSourceUrl)
             .toString()
 
     fun getSpuTracksJson(): String {
@@ -332,6 +715,7 @@ object ClevertreePlayer {
                     tracks.firstOrNull { it.id == next }?.name ?: "Track $next"
                 }
             Log.i(TAG, "cycleSpu → $next ($name) ids=$ids")
+            refreshChromeLabels()
             emit("spu")
             JSONObject()
                 .put("ok", true)
@@ -365,36 +749,64 @@ object ClevertreePlayer {
     fun handleMediaCommand(cmd: String): Boolean {
         if (!active) return false
         when (cmd) {
+            "chrome_up", "chrome_down", "chrome", "menu" -> {
+                openChromeUi(cmd == "chrome_up")
+                return true
+            }
             "playpause" -> {
-                if (playing) pause() else resume()
+                if (chromeVisible) {
+                    activateChromeFocus()
+                } else {
+                    if (playing) pause() else resume()
+                    pulseChrome()
+                }
                 return true
             }
             "play" -> {
                 resume()
+                pulseChrome()
                 return true
             }
             "pause" -> {
                 pause()
+                pulseChrome()
                 return true
             }
             "stop" -> {
+                /* First Back dismisses the transport UI; second Back stops. */
+                if (chromeVisible) {
+                    hideChrome()
+                    return true
+                }
                 stop()
                 return true
             }
             "next" -> {
-                seek(positionMs + 30_000L)
+                if (chromeVisible) {
+                    moveChromeFocus(1)
+                } else {
+                    seek(positionMs + 30_000L)
+                    pulseChrome()
+                }
                 return true
             }
             "prev" -> {
-                seek((positionMs - 30_000L).coerceAtLeast(0L))
+                if (chromeVisible) {
+                    moveChromeFocus(-1)
+                } else {
+                    seek((positionMs - 30_000L).coerceAtLeast(0L))
+                    pulseChrome()
+                }
                 return true
             }
             "scale", "zoom", "aspect" -> {
                 cycleScale()
+                pulseChrome()
                 return true
             }
             "spu", "subtitle", "captions" -> {
                 cycleSpu()
+                pulseChrome()
                 return true
             }
         }
@@ -412,6 +824,7 @@ object ClevertreePlayer {
             mp.videoScale = scale.toVlc()
             mp.updateVideoSurfaces()
             Log.i(TAG, "videoScale=${scale.wire}")
+            refreshChromeLabels()
             emit("scale")
         } catch (e: Exception) {
             Log.w(TAG, "applyScale: ${e.message}")
@@ -423,11 +836,17 @@ object ClevertreePlayer {
         val u = url.trim()
         if (u.isEmpty()) return JSONObject().put("ok", false).put("error", "no-url").toString()
         return try {
+            val uri = Uri.parse(u)
             val intent =
                 Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(Uri.parse(u), "video/*")
+                    /* Prefer YouTube app for watch / vnd.youtube / youtu.be links. */
+                    if (isYoutubeUri(uri)) {
+                        data = uri
+                    } else {
+                        setDataAndType(uri, "video/*")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             ctx.startActivity(intent)
             JSONObject().put("ok", true).toString()
@@ -435,6 +854,16 @@ object ClevertreePlayer {
             Log.w(TAG, "openExternal: ${e.message}")
             JSONObject().put("ok", false).put("error", e.message ?: "external_failed").toString()
         }
+    }
+
+    private fun isYoutubeUri(uri: Uri): Boolean {
+        val s = uri.toString()
+        if (s.startsWith("vnd.youtube:", true)) return true
+        val host = (uri.host ?: "").lowercase().removePrefix("www.")
+        return host == "youtube.com" ||
+            host == "m.youtube.com" ||
+            host == "youtu.be" ||
+            host == "youtube-nocookie.com"
     }
 
     private fun ensureLib(): Boolean {
@@ -520,39 +949,357 @@ object ClevertreePlayer {
         spuAutoSelected = false
         videoScale = loadScalePref()
         sleepWebView()
+        val hostView = host
+        if (hostView != null) {
+            hostView.keepScreenOn = true
+            /* Explicit pixel size when parent already measured — avoids 0×0 VLCVideoLayout. */
+            val hw = hostView.width
+            val hh = hostView.height
+            if (hw > 1 && hh > 1) {
+                layout.layoutParams =
+                    FrameLayout.LayoutParams(hw, hh, Gravity.CENTER)
+            } else {
+                layout.layoutParams =
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        Gravity.CENTER,
+                    )
+            }
+        }
         layout.visibility = View.VISIBLE
         layout.bringToFront()
+        layout.keepScreenOn = true
+        ensureChrome()
+        chromeRoot?.bringToFront()
+        showChrome(autoHide = true)
+        /* Attach only after a real size — early attach logs Invalid surface size and stalls. */
+        attachAndPlayWhenSized(
+            layout = layout,
+            primary = primary,
+            smbUser = smbUser,
+            smbPassword = smbPassword,
+            attempt = 0,
+        )
+    }
 
-        val mp = mediaPlayer ?: return
-        try {
-            mp.detachViews()
-        } catch (_: Exception) {
+    private fun attachAndPlayWhenSized(
+        layout: VLCVideoLayout,
+        primary: String,
+        smbUser: String,
+        smbPassword: String,
+        attempt: Int,
+    ) {
+        layout.post {
+            if (!active || url != primary) return@post
+            val hostView = host
+            var w = layout.width
+            var h = layout.height
+            if ((w <= 1 || h <= 1) && hostView != null && hostView.width > 1 && hostView.height > 1) {
+                layout.layoutParams =
+                    FrameLayout.LayoutParams(hostView.width, hostView.height, Gravity.CENTER)
+                layout.measure(
+                    View.MeasureSpec.makeMeasureSpec(hostView.width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(hostView.height, View.MeasureSpec.EXACTLY),
+                )
+                layout.layout(0, 0, hostView.width, hostView.height)
+                w = layout.width
+                h = layout.height
+            }
+            if ((w <= 1 || h <= 1) && attempt < 40) {
+                layout.requestLayout()
+                hostView?.requestLayout()
+                mainHandler.postDelayed(
+                    {
+                        attachAndPlayWhenSized(layout, primary, smbUser, smbPassword, attempt + 1)
+                    },
+                    50,
+                )
+                return@post
+            }
+            if (w <= 1 || h <= 1) {
+                Log.w(
+                    TAG,
+                    "surface still 0x0 after wait (host=${hostView?.width}x${hostView?.height}) — attaching anyway",
+                )
+            } else {
+                Log.i(TAG, "surface ready ${w}x${h} (attempt=$attempt)")
+            }
+            val mp = mediaPlayer ?: return@post
+            try {
+                mp.detachViews()
+            } catch (_: Exception) {
+            }
+            try {
+                mp.attachViews(layout, null, true, false)
+                mp.videoScale = videoScale.toVlc()
+                mp.updateVideoSurfaces()
+                chromeRoot?.bringToFront()
+            } catch (e: Exception) {
+                Log.w(TAG, "attachViews: ${e.message}")
+                error = "vout_attach"
+                emit("error")
+                return@post
+            }
+
+            val (user, pass) = resolveSmbAuth(primary, smbUser, smbPassword)
+            if (!setMediaUri(primary, user, pass)) {
+                maybeFallbackOrFail()
+                return@post
+            }
+            try {
+                mp.rate = rate
+                mp.videoScale = videoScale.toVlc()
+            } catch (_: Exception) {
+            }
+            mp.play()
+            startTicks()
+            emit("load")
         }
-        try {
-            /* VLCVideoLayout + attachViews applies ScaleType (fit vs fill/crop). */
-            mp.attachViews(layout, null, true, false)
-            mp.videoScale = videoScale.toVlc()
-            mp.updateVideoSurfaces()
-        } catch (e: Exception) {
-            Log.w(TAG, "attachViews: ${e.message}")
-            error = "vout_attach"
-            emit("error")
+    }
+
+    private fun dp(ctx: Context, value: Float): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value,
+            ctx.resources.displayMetrics,
+        ).toInt()
+
+    private fun ensureChrome() {
+        val h = host ?: return
+        val ctx = h.context
+        chromeRoot?.let {
+            it.visibility = View.VISIBLE
+            refreshChromeLabels()
             return
         }
+        val root =
+            FrameLayout(ctx).apply {
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                isClickable = true
+                isFocusable = false
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener { toggleChrome() }
+            }
+        val bar =
+            LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(ctx, 12f), dp(ctx, 10f), dp(ctx, 12f), dp(ctx, 10f))
+                setBackgroundColor(Color.argb(200, 12, 12, 14))
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM,
+                    )
+                visibility = View.GONE
+                /* Consume taps so they don't toggle-hide via root. */
+                isClickable = true
+            }
+        fun mkBtn(label: String, onClick: () -> Unit): Button =
+            Button(ctx).apply {
+                text = label
+                isAllCaps = false
+                textSize = 14f
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.argb(60, 255, 255, 255))
+                isFocusable = true
+                isFocusableInTouchMode = true
+                minWidth = dp(ctx, 52f)
+                minimumHeight = dp(ctx, 44f)
+                setPadding(dp(ctx, 10f), dp(ctx, 6f), dp(ctx, 10f), dp(ctx, 6f))
+                val lp =
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    )
+                lp.marginEnd = dp(ctx, 8f)
+                layoutParams = lp
+                setOnClickListener {
+                    onClick()
+                    /* Stop closes cinema — don't pulse. */
+                    if (active) pulseChrome()
+                }
+                setOnFocusChangeListener { v, hasFocus ->
+                    v.setBackgroundColor(
+                        if (hasFocus) Color.argb(220, 70, 130, 220)
+                        else Color.argb(60, 255, 255, 255),
+                    )
+                }
+            }
+        val time =
+            TextView(ctx).apply {
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                typeface = Typeface.MONOSPACE
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = false
+                layoutParams =
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                text = "0:00 / 0:00"
+            }
+        val prev = mkBtn("−30") { seek((positionMs - 30_000L).coerceAtLeast(0L)) }
+        val play = mkBtn("Pause") {
+            if (playing) pause() else resume()
+        }
+        val next = mkBtn("+30") { seek(positionMs + 30_000L) }
+        val scale = mkBtn(if (videoScale == VideoScale.FIT) "Fit" else "Fill") {
+            cycleScale()
+            refreshChromeLabels()
+        }
+        val spu = mkBtn("Subs") {
+            cycleSpu()
+            refreshChromeLabels()
+        }
+        val stop = mkBtn("Stop") { stop() }
+        bar.addView(prev)
+        bar.addView(play)
+        bar.addView(next)
+        bar.addView(scale)
+        bar.addView(spu)
+        bar.addView(stop)
+        bar.addView(time)
+        root.addView(bar)
+        h.addView(root)
+        chromeRoot = root
+        chromeBar = bar
+        chromeButtons = listOf(prev, play, next, scale, spu, stop)
+        playPauseBtn = play
+        scaleBtn = scale
+        spuBtn = spu
+        timeLabel = time
+        refreshChromeLabels()
+    }
 
-        val (user, pass) = resolveSmbAuth(primary, smbUser, smbPassword)
-        if (!setMediaUri(primary, user, pass)) {
-            maybeFallbackOrFail()
+    private fun formatClock(ms: Long): String {
+        val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
+        val h = totalSec / 3600
+        val m = (totalSec % 3600) / 60
+        val s = totalSec % 60
+        return if (h > 0) {
+            String.format("%d:%02d:%02d", h, m, s)
+        } else {
+            String.format("%d:%02d", m, s)
+        }
+    }
+
+    private fun refreshChromeLabels() {
+        playPauseBtn?.text = if (playing) "Pause" else "Play"
+        scaleBtn?.text = if (videoScale == VideoScale.FIT) "Fit" else "Fill"
+        val spuId = currentSpuId()
+        spuBtn?.text =
+            when {
+                spuTrackCount() <= 0 -> "Subs"
+                spuId < 0 -> "Subs off"
+                else -> "Subs"
+            }
+        timeLabel?.text = formatClock(positionMs) + " / " + formatClock(durationMs)
+    }
+
+    private fun cancelChromeHide() {
+        chromeHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        chromeHideRunnable = null
+    }
+
+    private fun scheduleChromeHide() {
+        cancelChromeHide()
+        val r =
+            Runnable {
+                hideChrome()
+            }
+        chromeHideRunnable = r
+        mainHandler.postDelayed(r, CHROME_HIDE_MS)
+    }
+
+    private fun showChrome(autoHide: Boolean) {
+        ensureChrome()
+        chromeBar?.visibility = View.VISIBLE
+        chromeVisible = true
+        refreshChromeLabels()
+        chromeRoot?.bringToFront()
+        if (autoHide) scheduleChromeHide() else cancelChromeHide()
+    }
+
+    private fun hideChrome() {
+        cancelChromeHide()
+        chromeBar?.visibility = View.GONE
+        chromeVisible = false
+        chromeFocusIndex = chromeButtons.indexOf(playPauseBtn).coerceAtLeast(0)
+    }
+
+    private fun toggleChrome() {
+        if (chromeVisible) hideChrome() else showChrome(autoHide = true)
+    }
+
+    /** Show bar briefly (remote keys / button taps). */
+    private fun pulseChrome() {
+        mainHandler.post {
+            if (!active) return@post
+            showChrome(autoHide = true)
+        }
+    }
+
+    /** Up/Down on the remote: open transport UI and park focus on a control. */
+    private fun openChromeUi(fromUp: Boolean) {
+        mainHandler.post {
+            if (!active) return@post
+            val wasOpen = chromeVisible
+            showChrome(autoHide = false)
+            if (!wasOpen) {
+                chromeFocusIndex =
+                    chromeButtons.indexOf(playPauseBtn).let { if (it >= 0) it else 0 }
+            } else {
+                moveChromeFocus(if (fromUp) -1 else 1)
+                return@post
+            }
+            applyChromeFocus()
+            scheduleChromeHide()
+        }
+    }
+
+    private fun moveChromeFocus(delta: Int) {
+        val buttons = chromeButtons
+        if (buttons.isEmpty()) return
+        showChrome(autoHide = false)
+        val n = buttons.size
+        chromeFocusIndex = ((chromeFocusIndex + delta) % n + n) % n
+        applyChromeFocus()
+        scheduleChromeHide()
+    }
+
+    private fun applyChromeFocus() {
+        val buttons = chromeButtons
+        if (buttons.isEmpty()) return
+        val idx = chromeFocusIndex.coerceIn(0, buttons.lastIndex)
+        chromeFocusIndex = idx
+        val btn = buttons[idx]
+        btn.isFocusable = true
+        btn.isFocusableInTouchMode = true
+        btn.requestFocus()
+        /* Force highlight even if focus stayed on the same view. */
+        buttons.forEachIndexed { i, b ->
+            b.setBackgroundColor(
+                if (i == idx) Color.argb(220, 70, 130, 220)
+                else Color.argb(60, 255, 255, 255),
+            )
+        }
+    }
+
+    private fun activateChromeFocus() {
+        val buttons = chromeButtons
+        if (buttons.isEmpty()) {
+            if (playing) pause() else resume()
+            pulseChrome()
             return
         }
-        try {
-            mp.rate = rate
-            mp.videoScale = videoScale.toVlc()
-        } catch (_: Exception) {
-        }
-        mp.play()
-        startTicks()
-        emit("load")
+        scheduleChromeHide()
+        val idx = chromeFocusIndex.coerceIn(0, buttons.lastIndex)
+        buttons[idx].performClick()
     }
 
     /** Prefer slaves whose scheme matches the media URL; include others as fallback. */
@@ -594,6 +1341,10 @@ object ClevertreePlayer {
                 media.addOption(":network-caching=2000")
                 if (user.isNotBlank()) media.addOption(":smb-user=$user")
                 if (pass.isNotEmpty() || user.isNotBlank()) media.addOption(":smb-pwd=$pass")
+            }
+            if (mediaUrl.startsWith("rtp://", true)) {
+                media.addOption(":network-caching=1000")
+                media.addOption(":rtsp-tcp")
             }
             val slaves = schemeMatchedSlaves(mediaUrl)
             for ((i, srtUrl) in slaves.withIndex()) {
@@ -667,13 +1418,15 @@ object ClevertreePlayer {
                 playing = true
                 ready = true
                 error = ""
-                if (startMs > 0L) {
+                if (startMs > 0L && !url.startsWith("rtp://", true)) {
                     try {
                         mp.time = startMs
                         positionMs = startMs
                         startMs = 0L
                     } catch (_: Exception) {
                     }
+                } else {
+                    startMs = 0L
                 }
                 try {
                     durationMs = mp.length.coerceAtLeast(0L)
@@ -706,6 +1459,10 @@ object ClevertreePlayer {
             MediaPlayer.Event.EncounteredError -> {
                 opening.set(false)
                 Log.w(TAG, "VLC error on $url")
+                if (url.startsWith("rtp://", true) && hostRestoreUrl().isNotBlank()) {
+                    restoreHostFromRtpIfNeeded()
+                    return
+                }
                 maybeFallbackOrFail()
             }
             MediaPlayer.Event.TimeChanged -> {
@@ -776,6 +1533,7 @@ object ClevertreePlayer {
                         }
                         maybeAutoSelectSpu()
                     }
+                    if (chromeVisible) refreshChromeLabels()
                     emit("time")
                     tickRunnable = this
                     mainHandler.postDelayed(this, TICK_MS)
@@ -792,7 +1550,9 @@ object ClevertreePlayer {
 
     private fun stopInternal(emit: Boolean) {
         stopTicks()
+        cancelHostDisplayDelay()
         opening.set(false)
+        stopRtpSidecar()
         try {
             mediaPlayer?.stop()
         } catch (_: Exception) {
@@ -801,6 +1561,8 @@ object ClevertreePlayer {
             mediaPlayer?.detachViews()
         } catch (_: Exception) {
         }
+        hideChrome()
+        chromeRoot?.visibility = View.GONE
         videoLayout?.visibility = View.GONE
         wakeWebView()
         val wasActive = active
@@ -820,6 +1582,8 @@ object ClevertreePlayer {
 
     private fun releasePlayer() {
         stopTicks()
+        cancelChromeHide()
+        stopRtpSidecar()
         try {
             mediaPlayer?.setEventListener(null)
             mediaPlayer?.detachViews()
@@ -832,6 +1596,21 @@ object ClevertreePlayer {
         }
         mediaPlayer = null
         libVLC = null
+        chromeRoot?.let { root ->
+            try {
+                (root.parent as? ViewGroup)?.removeView(root)
+            } catch (_: Exception) {
+            }
+        }
+        chromeRoot = null
+        chromeBar = null
+        chromeButtons = emptyList()
+        chromeFocusIndex = 0
+        playPauseBtn = null
+        scaleBtn = null
+        spuBtn = null
+        timeLabel = null
+        chromeVisible = false
         videoLayout?.let { vl ->
             try {
                 (vl.parent as? ViewGroup)?.removeView(vl)
@@ -847,8 +1626,14 @@ object ClevertreePlayer {
         cinemaSleeping = true
         try {
             /* Hide only — do NOT onPause()/pauseTimers(). Watch-together
-             * heartbeats, MC state, and onNativePlayerEvent need the JS loop. */
+             * control events, MC state, and onNativePlayerEvent need the JS loop. */
             wv.visibility = View.INVISIBLE
+            /* Root owns D-pad while cinema covers the WebView. */
+            (wv.parent as? View)?.let { root ->
+                root.isFocusable = true
+                root.isFocusableInTouchMode = true
+                root.requestFocus()
+            }
         } catch (e: Exception) {
             Log.w(TAG, "sleepWebView: ${e.message}")
         }
@@ -860,6 +1645,7 @@ object ClevertreePlayer {
         val wv = webView ?: return
         try {
             wv.visibility = View.VISIBLE
+            wv.requestFocus()
         } catch (e: Exception) {
             Log.w(TAG, "wakeWebView: ${e.message}")
         }

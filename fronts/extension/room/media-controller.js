@@ -951,7 +951,12 @@
     nativeClock.rate = Number(ev.rate) > 0 ? Number(ev.rate) : 1;
     nativeClock.ready = !!ev.ready;
     nativeClock.fullscreen = ev.fullscreen !== false;
-    if (ev.url) nativeClock.url = String(ev.url);
+    if (ev.url) {
+      nativeClock.url = String(ev.url);
+      /* Host RTP live-edge retune updates primary url without a new play(). */
+      setState({ url: String(ev.url) });
+      if (active) active.url = String(ev.url);
+    }
     var type = String(ev.type || "");
     if (type === "play" || type === "ready") {
       setState({
@@ -1004,6 +1009,11 @@
         backend: "native",
       });
       emit("error", { message: ev.error || "media-error" });
+    } else if (type === "seek") {
+      emit("seek", {
+        positionMs: nativeClock.positionMs,
+        durationMs: nativeClock.durationMs,
+      });
     } else if (type === "time") {
       emit("time", {
         positionMs: nativeClock.positionMs,
@@ -1077,6 +1087,10 @@
       }
       return Promise.resolve();
     }
+    try {
+      var ytHost = document.getElementById("ct-youtube-iframe");
+      if (ytHost && ytHost.parentNode) ytHost.parentNode.removeChild(ytHost);
+    } catch (eYt) {}
     try {
       exitCssFullscreen();
     } catch (eFs) {}
@@ -1217,6 +1231,121 @@
     });
   }
 
+  function isYoutubeUrl(url) {
+    try {
+      var wt = root.ClevertreeWatchTogether;
+      if (wt && typeof wt.isYoutubeUrl === "function") return !!wt.isYoutubeUrl(url);
+    } catch (e) {}
+    var s = String(url || "");
+    return /youtube\.com|youtu\.be|vnd\.youtube:/i.test(s);
+  }
+
+  function youtubeVideoId(url) {
+    try {
+      var wt = root.ClevertreeWatchTogether;
+      if (wt && typeof wt.youtubeVideoId === "function") {
+        return String(wt.youtubeVideoId(url) || "");
+      }
+    } catch (e) {}
+    return "";
+  }
+
+  function readYoutubePlayerMode() {
+    try {
+      var wt = root.ClevertreeWatchTogether;
+      if (wt && wt.readPrefs) {
+        return String(wt.readPrefs().youtubePlayer || "external");
+      }
+    } catch (e) {}
+    return "external";
+  }
+
+  /** Local YouTube only — never watch-together cast. */
+  function playYoutube(url, opts) {
+    opts = opts || {};
+    var mode = String(opts.youtubePlayer || readYoutubePlayerMode() || "external");
+    var id = youtubeVideoId(url);
+    var watchUrl =
+      id
+        ? "https://www.youtube.com/watch?v=" + encodeURIComponent(id)
+        : String(url || "");
+    if (mode !== "webview") {
+      /* Nova-style: hand off to YouTube app / system handler. */
+      return playExternal(watchUrl, Object.assign({}, opts, { kind: "video" }));
+    }
+    /* In-app IFrame embed (Referer via base URL). */
+    return playYoutubeIframe(watchUrl, id, opts);
+  }
+
+  function playYoutubeIframe(watchUrl, videoId, opts) {
+    opts = opts || {};
+    if (typeof document === "undefined") {
+      return Promise.resolve({ ok: false, error: "no-dom" });
+    }
+    var host = document.getElementById("ct-youtube-iframe");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "ct-youtube-iframe";
+      host.setAttribute("data-ct-media-stage", "youtube");
+      host.style.cssText =
+        "position:fixed;inset:0;z-index:2147483645;background:#000;display:flex;" +
+        "align-items:center;justify-content:center";
+      document.body.appendChild(host);
+    }
+    host.innerHTML = "";
+    var close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "Close";
+    close.style.cssText =
+      "position:absolute;top:12px;right:12px;z-index:2;padding:8px 12px;cursor:pointer";
+    close.onclick = function () {
+      try {
+        if (host.parentNode) host.parentNode.removeChild(host);
+      } catch (e) {}
+      stop();
+    };
+    var frame = document.createElement("iframe");
+    frame.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture";
+    frame.allowFullscreen = true;
+    frame.style.cssText = "width:min(100vw,960px);height:min(56.25vw,540px);max-width:100%;border:0";
+    var vid = videoId || youtubeVideoId(watchUrl);
+    frame.src =
+      "https://www.youtube.com/embed/" +
+      encodeURIComponent(vid || "") +
+      "?enablejsapi=1&playsinline=1&rel=0";
+    /* loadDataWithBaseURL equivalent for referrer: use youtube embed with origin param */
+    try {
+      frame.referrerPolicy = "strict-origin-when-cross-origin";
+    } catch (e0) {}
+    host.appendChild(frame);
+    host.appendChild(close);
+    host.style.display = "flex";
+
+    var cur = {
+      el: null,
+      kind: "video",
+      url: watchUrl,
+      owner: opts.owner || null,
+      ownsEl: false,
+      opts: opts,
+      backend: "youtube_iframe",
+    };
+    active = cur;
+    setState({
+      active: true,
+      playing: true,
+      needsPlay: false,
+      kind: "video",
+      url: watchUrl,
+      owner: cur.owner,
+      error: "",
+      backend: "youtube_iframe",
+    });
+    emit("load");
+    emit("play");
+    return Promise.resolve({ ok: true, backend: "youtube_iframe", videoId: vid });
+  }
+
   /**
    * Start playback. Prior media is faded out; lobby audio under video is
    * soft-suspended and restored when video ends/stops.
@@ -1227,6 +1356,11 @@
     if (!url) return Promise.resolve({ ok: false, error: "no-url" });
     if (typeof document === "undefined") {
       return Promise.resolve({ ok: false, error: "no-dom" });
+    }
+
+    /* YouTube: local playlist/preview only — never native cinema / WT cast. */
+    if (isYoutubeUrl(url) || (opts.network && opts.network.kind === "youtube")) {
+      return playYoutube(url, opts);
     }
 
     var kind = detectKind(url, opts.kind);
@@ -1268,6 +1402,8 @@
       /* Audio / lobby always stays in-page HTMLMediaElement. */
       if (kind !== "video") backend = "webview";
       if (backend === "native" && !nativePlayerReady()) backend = "webview";
+      /* RTP tune-in always uses native when available. */
+      if (/^rtp:\/\//i.test(url) && nativePlayerReady()) backend = "native";
       if (backend === "native") return playNative(url, opts);
       if (backend === "external") return playExternal(url, opts);
       return playWebView(url, opts);
@@ -1319,6 +1455,7 @@
         var ar = nativeBridge();
         if (ar && typeof ar.playerSeek === "function") ar.playerSeek(ms);
         nativeClock.positionMs = ms;
+        emit("seek", { positionMs: ms });
         return true;
       } catch (e) {
         return false;

@@ -35,6 +35,44 @@ assert.ok(/focusFirstInCluster/.test(roomJs), "TV spatial nav focuses SI/chat cl
 assert.ok(/ArrowLeft/.test(roomJs) && /ArrowRight/.test(roomJs), "TV arrow key handler");
 assert.ok(/tvMoveSpatial/.test(roomJs), "TV uses spatial focus move");
 assert.ok(/pickSpatialFocusTarget/.test(roomJs), "spatial picker exported");
+assert.ok(
+  /tvClusterRoot\("chrome"\)|which === "chrome"/.test(roomJs) &&
+    /data-role="room-chrome"/.test(roomJs),
+  "TV chrome cluster roots at room-chrome"
+);
+assert.ok(/tvBodyCluster|tvRememberBodyCluster/.test(roomJs), "TV remembers body cluster");
+assert.ok(
+  /tvSwitchCluster\("chrome"\)/.test(roomJs),
+  "ArrowUp at top of SI/chat switches into chrome"
+);
+assert.ok(
+  /tvFocusChromeFromBody/.test(roomJs) &&
+    /channel-switch/.test(roomJs.slice(roomJs.indexOf("function tvFocusChromeFromBody"))),
+  "Up into chrome prefers nearest control / channel-switch"
+);
+assert.ok(
+  /colSlack|dy !== 0 && Math\.abs\(ox\)/.test(roomJs),
+  "vertical spatial nav stays in-column (no left-then-up zigzag)"
+);
+assert.ok(
+  /z-index:\s*40/.test(css) && /room-chrome\{[^}]*z-index:\s*40/s.test(css),
+  "room-chrome stacks above body so channel menu stays clickable"
+);
+assert.ok(
+  /tvBodyCluster === "si" \? "si" : "chat"/.test(roomJs) ||
+    /tvSwitchCluster\(tvBodyCluster/.test(roomJs),
+  "ArrowDown from chrome restores last body cluster"
+);
+assert.ok(
+  /isLandscapeChrome\(\)\s*return "row"/.test(roomJs.replace(/\s+/g, " ")) ||
+    /if \(isLandscapeChrome\(\)\) return "row"/.test(roomJs),
+  "landscape chrome axis is row (incl. android/TV)"
+);
+assert.ok(
+  /flex:0 0 var\(--ct-si-w,60%\)/.test(css) &&
+    /data-layout="split"\] \.si-panel\.si-expanded/.test(css),
+  "landscape split SI uses ~60% width / full height"
+);
 {
   const focusSi = roomJs.slice(roomJs.indexOf("function focusSi()"), roomJs.indexOf("function releaseComposerHold()"));
   assert.ok(
@@ -120,6 +158,16 @@ assert.strictEqual(
   Room.pickHorizontalWrapTarget(grid, 1, 1),
   0,
   "Right wrap on top row → leftmost"
+);
+/* Far diagonal must not steal Up — forces cluster exit to chrome. */
+const wide = [
+  { left: 0, top: 0, width: 80, height: 80 },
+  { left: 400, top: 200, width: 80, height: 80 },
+];
+assert.strictEqual(
+  Room.pickSpatialFocusTarget(wide, 1, 0, -1),
+  -1,
+  "Up from right column ignores far-left diagonal"
 );
 
 console.log("test_room_tv_nav.js: ok");

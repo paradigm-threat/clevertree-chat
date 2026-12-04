@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Fleet gate: native libVLC + Fit + sidecar Spu on Philips host + HD/Fire peers.
- * Alena devices are never played (install-only outside this script).
+ * Fleet gate: native libVLC + Fit + sidecar Spu on Philips host + LivingRoom HD / Fire.
+ * SMB Dark Knight cast must use true RTP delivery (not URL fallback).
+ * Never use Alena/Donalyn bedroom TV (10.0.0.50) — play or install.
  *
  *   node scripts/smoke_native_subs_fleet.js
  *   node scripts/smoke_native_subs_fleet.js --install
@@ -21,15 +22,60 @@ const SMB =
 const TITLE = "The Dark Knight 1080p";
 
 const HOST = { serial: "10.0.0.228:5555", name: "Philips", port: 9360 };
-const PEERS = [
+/** Never touch Alena's bedroom TV. */
+const SKIP_SERIALS = new Set(["10.0.0.50:5555"]);
+const PEER_CANDIDATES = [
   { serial: "10.0.0.160:5555", name: "LivingRoom HD", port: 9361 },
   { serial: "10.0.0.104:5555", name: "Fire", port: 9362 },
+  /* Last resort when Fire offline — tablet only, never bedroom */
+  { serial: "10.0.0.144:5555", name: "Tablet", port: 9363 },
 ];
 const SKEW_MS = 12000;
 const PLAY_WAIT_MS = 90000;
 
 const args = process.argv.slice(2);
 const wantInstall = args.includes("--install");
+
+function onlineSerials() {
+  try {
+    const out = execFileSync("adb", ["devices"], { encoding: "utf8" });
+    const set = new Set();
+    for (const line of out.split(/\n/)) {
+      const m = /^(\S+)\s+device\b/.exec(line);
+      if (m) set.add(m[1]);
+    }
+    return set;
+  } catch (e) {
+    return new Set();
+  }
+}
+
+function assertNotBedroom(serial, label) {
+  if (SKIP_SERIALS.has(String(serial || ""))) {
+    throw new Error(
+      "refusing " + label + " on Alena bedroom TV (" + serial + ") — use Fire / LivingRoom HD"
+    );
+  }
+}
+
+function selectPeers() {
+  const online = onlineSerials();
+  /* Full fleet gate: LivingRoom HD + Fire required. Never bedroom / no tablet substitute. */
+  const lr = PEER_CANDIDATES.find((p) => p.name === "LivingRoom HD");
+  const fire = PEER_CANDIDATES.find((p) => p.name === "Fire");
+  const missing = [];
+  if (!lr || !online.has(lr.serial)) missing.push("LivingRoom HD");
+  if (!fire || !online.has(fire.serial)) missing.push("Fire");
+  if (missing.length) {
+    throw new Error(
+      "full fleet required (Philips + LivingRoom HD + Fire); missing " +
+        missing.join(", ") +
+        ". adb devices: " +
+        [...online].join(", ")
+    );
+  }
+  return [lr, fire];
+}
 
 function sh(cmd) {
   return execFileSync("bash", ["-lc", cmd], {
@@ -187,7 +233,30 @@ async function reattach(dev) {
   return attachWebView(dev.serial, dev.port);
 }
 
+function wake(serial) {
+  try {
+    adb(serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP");
+  } catch (e) {}
+  /* Defeat screensaver / dream so VLCVideoLayout can measure.
+     Do NOT press HOME — that backgrounds Clevertree (Projectivy steals focus). */
+  try {
+    adb(
+      serial,
+      "shell",
+      "settings",
+      "put",
+      "secure",
+      "screensaver_enabled",
+      "0"
+    );
+  } catch (e3) {}
+  try {
+    adb(serial, "shell", "svc", "power", "stayon", "true");
+  } catch (e4) {}
+}
+
 function launch(serial) {
+  wake(serial);
   try {
     adb(serial, "shell", "am", "force-stop", PKG);
   } catch (e) {}
@@ -199,7 +268,9 @@ function launch(serial) {
     "-n",
     ACTIVITY,
     "-a",
-    "android.intent.action.MAIN"
+    "android.intent.action.MAIN",
+    "-f",
+    "0x20000000"
   );
 }
 
@@ -212,19 +283,26 @@ function nativeStateExpr() {
     var mc=window.ClevertreeMediaController;
     var m=mc&&mc.getState?mc.getState():{};
     var scale=ar&&ar.playerGetScale?String(ar.playerGetScale()||''): (st.scale||'');
+    var rtpOn=false;
+    try{ if(ar&&ar.playerRtpBroadcasting) rtpOn=!!ar.playerRtpBroadcasting(); }catch(e2){}
     return {
       active:!!st.active, playing:!!st.playing, ready:!!st.ready,
+      url:st.url||m.url||'',
       positionMs:Number(st.positionMs)||0, durationMs:Number(st.durationMs)||0,
       scale:scale||st.scale||'', spuTrack:st.spuTrack, spuCount:Number(st.spuCount)||0,
-      error:st.error||'', backend:m.backend||'', mcPlaying:!!m.playing, mcActive:!!m.active
+      error:st.error||'', backend:m.backend||'', mcPlaying:!!m.playing, mcActive:!!m.active,
+      rtpBroadcast:!!st.rtpBroadcast, rtpBroadcasting:rtpOn
     };
   })()`;
 }
 
-async function waitNativePlaying(cdp, label, timeoutMs) {
+async function waitNativePlaying(cdp, label, timeoutMs, opts) {
+  const allowLiveZero =
+    opts && opts.allowLiveZero === true; /* RTP tune-in may keep positionMs≈0 */
   const t0 = Date.now();
   let last = null;
   let pos0 = null;
+  let playingSince = null;
   while (Date.now() - t0 < timeoutMs) {
     try {
       last = await cdpEvaluate(cdp.wsUrl, nativeStateExpr(), 15000);
@@ -233,9 +311,19 @@ async function waitNativePlaying(cdp, label, timeoutMs) {
         if (last.positionMs > pos0 + 400 || last.positionMs > 1500) {
           return last;
         }
+        if (allowLiveZero && last.ready) {
+          if (playingSince == null) playingSince = Date.now();
+          /* Stable playing for ~3s counts as tuned in. */
+          if (Date.now() - playingSince >= 3000) return last;
+        } else {
+          playingSince = null;
+        }
+      } else {
+        playingSince = null;
       }
     } catch (e) {
       last = { error: String((e && e.message) || e) };
+      playingSince = null;
     }
     await sleep(1500);
   }
@@ -246,18 +334,31 @@ async function waitNativePlaying(cdp, label, timeoutMs) {
 
 async function main() {
   console.log("SMB:", SMB);
+  console.log("SKIP bedroom:", [...SKIP_SERIALS].join(", "));
+  assertNotBedroom(HOST.serial, "host");
+  if (!onlineSerials().has(HOST.serial)) {
+    throw new Error("host offline: " + HOST.serial);
+  }
+  const PEERS = selectPeers();
+  for (const p of PEERS) assertNotBedroom(p.serial, "peer " + p.name);
+  console.log(
+    "Peers:",
+    PEERS.map((p) => p.name + "@" + p.serial).join(", ")
+  );
   if (wantInstall) {
     console.log("Building APK…");
     sh("./android/gradlew -p android :clevertree-app:assembleDebug");
     const apk =
       "android/clevertree-app/build/outputs/apk/debug/clevertree-app-debug.apk";
     for (const d of [HOST, ...PEERS]) {
+      assertNotBedroom(d.serial, "install " + d.name);
       console.log("Install", d.name, d.serial);
       console.log(sh("adb -s " + d.serial + " install -r -t " + apk).trim());
     }
   }
 
   for (const d of [HOST, ...PEERS]) {
+    assertNotBedroom(d.serial, "launch " + d.name);
     console.log("Launch", d.name);
     launch(d.serial);
   }
@@ -307,6 +408,9 @@ async function main() {
   }
 
   console.log("Host resolve+play…");
+  wake(HOST.serial);
+  for (const peer of PEERS) wake(peer.serial);
+  await sleep(1500);
   const start = await cdpEvaluate(
     hostCdp.wsUrl,
     `(async function(){
@@ -427,20 +531,107 @@ async function main() {
     `(function(){
       var wt=window.ClevertreeWatchTogether;
       var mc=window.ClevertreeMediaController;
+      var ar=window.AndroidRoom;
+      var sess=wt&&wt.getHostSession?wt.getHostSession():null;
+      var rtpState='{}';
+      var rtpOn=false;
+      try{
+        if(ar&&typeof ar.playerRtpBroadcasting==='function') rtpOn=!!ar.playerRtpBroadcasting();
+      }catch(e){}
       return {
         hosting: !!(wt&&wt.isHosting&&wt.isHosting()),
-        session: wt&&wt.getSession?wt.getSession():null,
+        session: sess,
+        delivery: sess&&sess.delivery||null,
+        rtp: sess&&sess.stream&&sess.stream.rtp||(sess&&sess.src)||null,
+        rtpBroadcasting: rtpOn,
         mc: mc&&mc.getState?mc.getState():null
       };
     })()`
   );
-  console.log("Host cast:", hostCast);
+  console.log("Host cast:", JSON.stringify(hostCast, null, 2));
   if (!hostCast || !hostCast.hosting) {
     throw new Error("host watch-together session missing: " + JSON.stringify(hostCast));
   }
+  if (hostCast.delivery !== "rtp") {
+    throw new Error(
+      "expected true RTP delivery for SMB Dark Knight, got: " +
+        JSON.stringify({
+          delivery: hostCast.delivery,
+          session: hostCast.session,
+          rtpBroadcasting: hostCast.rtpBroadcasting,
+        })
+    );
+  }
+  if (!hostCast.rtp || !/^rtp:\/\//i.test(String(hostCast.rtp))) {
+    throw new Error("host RTP stream missing: " + JSON.stringify(hostCast));
+  }
+  console.log("PASS host delivery=rtp", hostCast.rtp);
+
+  /* Host cinema stays on file/proxy (no self-join); must still be playing + broadcasting. */
+  await sleep(2500); /* host display delay ~2s */
+  hostCdp = await reattach(HOST);
+  const hostPic = await cdpEvaluate(
+    hostCdp.wsUrl,
+    `(function(){
+      var ar=window.AndroidRoom;
+      var raw='{}';
+      try{ if(ar&&ar.playerGetState) raw=ar.playerGetState(); }catch(e){}
+      var native=typeof raw==='string'?JSON.parse(raw||'{}'):raw||{};
+      var mc=window.ClevertreeMediaController;
+      return {
+        url: native.url||(mc&&mc.getState&&mc.getState().url)||'',
+        playing: !!native.playing,
+        active: !!native.active,
+        rtpBroadcast: !!native.rtpBroadcast,
+        rtpBroadcasting: !!(ar&&ar.playerRtpBroadcasting&&ar.playerRtpBroadcasting())
+      };
+    })()`
+  );
+  console.log("Host cinema (file/proxy, not rtp self-join):", hostPic);
+  if (!hostPic || /^rtp:\/\//i.test(String(hostPic.url || ""))) {
+    throw new Error(
+      "host cinema stuck on rtp:// (hairpin) — expected file/proxy: " +
+        JSON.stringify(hostPic)
+    );
+  }
+  if (!hostPic.rtpBroadcast && !hostPic.rtpBroadcasting) {
+    throw new Error("host not RTP broadcasting: " + JSON.stringify(hostPic));
+  }
+  if (!hostPic.playing) {
+    throw new Error("host cinema not playing after cast/delay: " + JSON.stringify(hostPic));
+  }
+  console.log("PASS host cinema on file/proxy while broadcasting");
+
+  /* Seek re-applies ~2s host display delay — host must recover playing on file. */
+  const seekTo = Math.max(60000, (Number(hostPic.positionMs) || 0) + 30000);
+  console.log("Host seek while broadcasting →", seekTo);
+  await cdpEvaluate(
+    hostCdp.wsUrl,
+    `(function(){
+      var ar=window.AndroidRoom;
+      if(ar&&ar.playerSeek) ar.playerSeek(${seekTo});
+      return true;
+    })()`
+  );
+  await sleep(2500);
+  hostCdp = await reattach(HOST);
+  const hostAfterSeek = await cdpEvaluate(hostCdp.wsUrl, nativeStateExpr());
+  console.log("Host after seek+delay:", hostAfterSeek);
+  if (!hostAfterSeek || /^rtp:\/\//i.test(String(hostAfterSeek.url || ""))) {
+    throw new Error("host on rtp:// after seek: " + JSON.stringify(hostAfterSeek));
+  }
+  if (!hostAfterSeek.playing) {
+    throw new Error("host not playing after seek+delay: " + JSON.stringify(hostAfterSeek));
+  }
+  if (!hostAfterSeek.rtpBroadcast && !hostAfterSeek.rtpBroadcasting) {
+    throw new Error("host lost broadcast after seek: " + JSON.stringify(hostAfterSeek));
+  }
+  console.log("PASS host seek+display-delay while broadcasting");
 
   for (const peer of PEERS) {
-    console.log("Join", peer.name);
+    console.log("Join", peer.name, "(RTP tune-in)");
+    wake(peer.serial);
+    await sleep(1000);
     peer.cdp = await reattach(peer);
     const join = await cdpEvaluate(
       peer.cdp.wsUrl,
@@ -449,44 +640,114 @@ async function main() {
         var mc=window.ClevertreeMediaController;
         if(mc&&mc.writePlayerBackend) mc.writePlayerBackend('native');
         if(!wt) return {ok:false,error:'no_wt'};
+        try{
+          /* MulticastLock for Wi-Fi RTP receive (same lock as watch control plane). */
+          if(window.AndroidRoom&&AndroidRoom.lanStart) AndroidRoom.lanStart();
+        }catch(eLan){}
         var remotes=[];
         var t0=Date.now();
-        while(Date.now()-t0<45000){
+        while(Date.now()-t0<60000){
           remotes=wt.listRemotes?wt.listRemotes():[];
-          if(remotes&&remotes.length) break;
+          if(remotes&&remotes.length){
+            var hit=remotes.find(function(r){return r.delivery==='rtp';})||remotes[0];
+            if(hit) { remotes=[hit].concat(remotes.filter(function(r){return r!==hit;})); break; }
+          }
           await new Promise(function(r){setTimeout(r,800);});
         }
         if(!remotes.length) return {ok:false,error:'no_remotes'};
-        var res=await wt.join(remotes[0]);
-        return {ok:!!(res&&res.ok!==false), remotes:remotes.length, res:res};
+        var sess=remotes[0];
+        if(sess.delivery!=='rtp'){
+          return {ok:false,error:'remote_not_rtp',delivery:sess.delivery,sess:sess};
+        }
+        var rtp=(sess.stream&&sess.stream.rtp)||sess.src||'';
+        if(!/^rtp:\\/\\//i.test(String(rtp))){
+          return {ok:false,error:'remote_rtp_url_missing',rtp:rtp,sess:sess};
+        }
+        var res=await wt.join(sess);
+        var st=mc&&mc.getState?mc.getState():null;
+        return {
+          ok:!!(res&&res.ok!==false),
+          remotes:remotes.length,
+          delivery:sess.delivery,
+          rtp:rtp,
+          playUrl:st&&st.url||null,
+          res:res
+        };
       })()`,
-      70000
+      120000
     );
     console.log("Join result", peer.name, join);
     if (!join || !join.ok) throw new Error(peer.name + " join failed: " + JSON.stringify(join));
+    if (join.delivery !== "rtp") {
+      throw new Error(peer.name + " joined non-RTP remote: " + JSON.stringify(join));
+    }
+    if (join.playUrl && !/^rtp:\/\//i.test(String(join.playUrl))) {
+      console.warn(
+        "WARN",
+        peer.name,
+        "play URL not rtp:// (may still be buffering):",
+        join.playUrl
+      );
+    }
 
     await sleep(4000);
     peer.cdp = await reattach(peer);
-    const st = await waitNativePlaying(peer.cdp, peer.name, PLAY_WAIT_MS);
+    const st = await waitNativePlaying(peer.cdp, peer.name, PLAY_WAIT_MS, {
+      allowLiveZero: true,
+    });
     console.log(peer.name, "playing:", st);
-    const skew = Math.abs((st.positionMs || 0) - (hostState.positionMs || 0));
-    if (skew > SKEW_MS) {
-      /* Refresh host pos for fair skew. */
-      hostCdp = await reattach(HOST);
-      hostState = await cdpEvaluate(hostCdp.wsUrl, nativeStateExpr());
-      const skew2 = Math.abs((st.positionMs || 0) - (hostState.positionMs || 0));
-      if (skew2 > SKEW_MS) {
-        throw new Error(
-          peer.name + " skew " + skew2 + "ms vs host " + hostState.positionMs
-        );
-      }
+    /* RTP is live-edge — skip file-position skew; require playing on rtp URL. */
+    if (!st.playing || !st.active) {
+      throw new Error(peer.name + " not playing after RTP join");
+    }
+    if (!st.url || !/^rtp:\/\//i.test(String(st.url))) {
+      throw new Error(
+        peer.name + " not on rtp:// after join: " + JSON.stringify(st)
+      );
     }
     if (String(st.scale || "").toLowerCase() && String(st.scale).toLowerCase() !== "fit") {
       console.warn("WARN", peer.name, "scale", st.scale);
     }
   }
 
-  console.log("PASS fleet native 1080p + sidecar Spu on Philips + HD + Fire");
+  /* Stability window: all three must still be healthy after a few seconds. */
+  console.log("Stability check (5s)…");
+  await sleep(5000);
+  hostCdp = await reattach(HOST);
+  const hostAfter = await cdpEvaluate(hostCdp.wsUrl, nativeStateExpr());
+  console.log("Host after peers:", JSON.stringify(hostAfter));
+  if (!hostAfter || /^rtp:\/\//i.test(String(hostAfter.url || ""))) {
+    throw new Error(
+      "host cinema on rtp:// after peers (expected file/proxy): " +
+        JSON.stringify(hostAfter)
+    );
+  }
+  if (!hostAfter.rtpBroadcast && !hostAfter.rtpBroadcasting) {
+    throw new Error("host stopped broadcasting after peers: " + JSON.stringify(hostAfter));
+  }
+  if (!hostAfter.playing) {
+    throw new Error("host cinema not playing after peers: " + JSON.stringify(hostAfter));
+  }
+
+  for (const peer of PEERS) {
+    peer.cdp = await reattach(peer);
+    const st = await cdpEvaluate(peer.cdp.wsUrl, nativeStateExpr());
+    console.log("Stable", peer.name, st);
+    if (!st || !st.playing || !st.active) {
+      throw new Error(peer.name + " dropped during stability: " + JSON.stringify(st));
+    }
+    if (!st.url || !/^rtp:\/\//i.test(String(st.url))) {
+      throw new Error(peer.name + " left rtp:// during stability: " + JSON.stringify(st));
+    }
+  }
+
+  console.log(
+    "PASS fleet Dark Knight RTP on",
+    HOST.name,
+    "+",
+    PEERS.map((p) => p.name).join(" + "),
+    "(one multicast; host file/proxy; 5s stable; bedroom skipped)"
+  );
 }
 
 main().catch((e) => {

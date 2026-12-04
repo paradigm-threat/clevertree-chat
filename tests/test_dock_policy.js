@@ -31,14 +31,19 @@ function desiredChromeAxis(opts) {
   var shell = String((opts && opts.shell) || "").toLowerCase();
   var mode = String((opts && opts.mode) || "").toLowerCase();
   var nodock = !!(opts && opts.nodock);
-  if (shell === "android" || shell === "ios" || nodock || mode === "sidepanel") {
-    return "stack";
-  }
   var dock = String((opts && opts.dock) || "").toLowerCase();
   if (dock === "left" || dock === "right") return "stack";
   if (dock === "top" || dock === "bottom") return "row";
+  /* Landscape / wide → row even on android/ios/nodock (TV full-height SI). */
   var width = (opts && opts.width) || 1024;
-  return width >= 900 ? "row" : "stack";
+  var height = (opts && opts.height) || 800;
+  var landscapeWide =
+    width >= 900 || (width >= 600 && width > height);
+  if (landscapeWide) return "row";
+  if (shell === "android" || shell === "ios" || nodock || mode === "sidepanel") {
+    return "stack";
+  }
+  return "stack";
 }
 
 function assert(cond, msg) {
@@ -52,14 +57,31 @@ assert(coerceDock("left", 390, 844) === "bottom", "coerce left→bottom on portr
 assert(coerceDock("top", 844, 390) === "right", "coerce top→right on landscape");
 assert(coerceDock("fullscreen", 1280, 800) === "fullscreen", "fullscreen stays");
 
-assert(desiredChromeAxis({ shell: "android" }) === "stack", "android shell stack");
-assert(desiredChromeAxis({ mode: "sidepanel" }) === "stack", "sidepanel stack");
-assert(desiredChromeAxis({ nodock: true, dock: "bottom" }) === "stack", "nodock ignores edge");
+assert(
+  desiredChromeAxis({ shell: "android", width: 400, height: 800 }) === "stack",
+  "android portrait stack"
+);
+assert(
+  desiredChromeAxis({ shell: "android", width: 1920, height: 1080 }) === "row",
+  "android/TV landscape row"
+);
+assert(
+  desiredChromeAxis({ nodock: true, width: 1280, height: 720 }) === "row",
+  "nodock landscape row"
+);
+assert(
+  desiredChromeAxis({ nodock: true, dock: "bottom" }) === "row",
+  "bottom dock still row"
+);
+assert(desiredChromeAxis({ mode: "sidepanel", width: 400, height: 800 }) === "stack", "sidepanel portrait stack");
 assert(desiredChromeAxis({ dock: "left" }) === "stack", "left dock stack");
 assert(desiredChromeAxis({ dock: "right" }) === "stack", "right dock stack");
 assert(desiredChromeAxis({ dock: "top" }) === "row", "top dock row");
 assert(desiredChromeAxis({ dock: "bottom" }) === "row", "bottom dock row");
 assert(desiredChromeAxis({ dock: "fullscreen", width: 1200 }) === "row", "fullscreen wide row");
-assert(desiredChromeAxis({ dock: "fullscreen", width: 400 }) === "stack", "fullscreen narrow stack");
+assert(
+  desiredChromeAxis({ dock: "fullscreen", width: 400, height: 800 }) === "stack",
+  "fullscreen narrow stack"
+);
 
 console.log("test_dock_policy: ok");

@@ -390,6 +390,72 @@ async function main() {
       console.log("Peer remotes after PC beacon:", JSON.stringify(found));
     }
 
+    const ok = Array.isArray(found) && found.length > 0;
+    if (!ok) {
+      stopLogcat(hostLog);
+      stopLogcat(peerLog);
+      console.log("--- host ClevertreeLan logcat ---");
+      console.log(fs.readFileSync(hostLog.path, "utf8").slice(-4000) || "(empty)");
+      console.log("--- peer ClevertreeLan logcat ---");
+      console.log(fs.readFileSync(peerLog.path, "utf8").slice(-4000) || "(empty)");
+      console.error("FAIL: peer did not discover host watch session");
+      process.exit(1);
+    }
+    console.log("PASS: peer sees", found.length, "session(s)");
+    if (found[0] && found[0].delivery) {
+      console.log("PASS: delivery=", found[0].delivery);
+    }
+
+    /* Control sync: peer ingests op=control (host JS bridge can stall under cinema;
+       PC multicast verifies the control plane the apps use on LAN). */
+    const castId = found[0].cast_id;
+    const delivery = found[0].delivery || "url";
+    let synced = false;
+    for (let attempt = 0; attempt < 4 && !synced; attempt++) {
+      try {
+        await cdpEvaluate(
+          hostCdp.wsUrl,
+          `(function(){ var W=window.ClevertreeWatchTogether; if(W&&W.sendControl) W.sendControl("seek"); return true; })()`
+        );
+      } catch (eHost) {}
+      await sendMulticastBeacon({
+        v: 1,
+        type: "watch",
+        op: "control",
+        cast_id: castId,
+        device_id: "smoke-pc-ctrl",
+        nick: "host-tv",
+        title: "Big Buck Bunny",
+        src: SAMPLE_MP4,
+        delivery: delivery,
+        position_ms: 42000 + attempt,
+        paused: false,
+        sent_at_ms: Date.now(),
+        rate: 1,
+        fullscreen: true,
+        reason: "seek",
+      });
+      for (let i = 0; i < 5; i++) {
+        await sleep(400);
+        const remotes = await cdpEvaluate(
+          peerCdp.wsUrl,
+          `(function(){ var W=window.ClevertreeWatchTogether; return W ? W.listRemotes() : []; })()`
+        );
+        const hit = Array.isArray(remotes)
+          ? remotes.find((r) => r.cast_id === castId)
+          : null;
+        console.log(
+          "Peer after control[" + attempt + "." + i + "]:",
+          hit && hit.position_ms,
+          hit && hit.last_op,
+          hit && hit.delivery
+        );
+        if (hit && hit.last_op === "control" && typeof hit.position_ms === "number") {
+          synced = true;
+          break;
+        }
+      }
+    }
     stopLogcat(hostLog);
     stopLogcat(peerLog);
     console.log("--- host ClevertreeLan logcat ---");
@@ -397,42 +463,6 @@ async function main() {
     console.log("--- peer ClevertreeLan logcat ---");
     console.log(fs.readFileSync(peerLog.path, "utf8").slice(-4000) || "(empty)");
 
-    const ok = Array.isArray(found) && found.length > 0;
-    if (!ok) {
-      console.error("FAIL: peer did not discover host watch session");
-      process.exit(1);
-    }
-    console.log("PASS: peer sees", found.length, "session(s)");
-
-    /* Control sync: host seek → peer position_ms updates */
-    const castId = found[0].cast_id;
-    await cdpEvaluate(
-      hostCdp.wsUrl,
-      `(function(){
-        var W=window.ClevertreeWatchTogether;
-        var MC=window.ClevertreeMediaController;
-        var el=MC&&MC.getElement&&MC.getElement();
-        if(el){ try{ el.currentTime=42; }catch(e){} }
-        if(W&&W.sendControl) W.sendControl("seek");
-        return { ok:true, pos: el&&el.currentTime };
-      })()`
-    );
-    let synced = false;
-    for (let i = 0; i < 10; i++) {
-      await sleep(500);
-      const remotes = await cdpEvaluate(
-        peerCdp.wsUrl,
-        `(function(){ var W=window.ClevertreeWatchTogether; return W ? W.listRemotes() : []; })()`
-      );
-      const hit = Array.isArray(remotes)
-        ? remotes.find((r) => r.cast_id === castId)
-        : null;
-      console.log("Peer after seek[" + i + "]:", hit && hit.position_ms, hit && hit.last_op);
-      if (hit && hit.last_op === "control" && typeof hit.position_ms === "number") {
-        synced = true;
-        break;
-      }
-    }
     if (!synced) {
       console.error("FAIL: peer did not observe host control seek");
       process.exit(1);

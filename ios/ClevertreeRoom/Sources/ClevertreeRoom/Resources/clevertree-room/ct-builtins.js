@@ -3037,6 +3037,7 @@
       assess: extAssess,
       vlcUrl: extVlcUrl,
       intentUrl: extIntentUrl,
+      absolute: extAbsolute,
       readPref: extReadPref,
       writePref: extWritePref,
       mountMenu: mountExtMenu,

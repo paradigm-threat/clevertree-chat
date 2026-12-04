@@ -249,12 +249,24 @@
               return {
                 ok: true,
                 src: res.src,
+                nativeSrc: res.nativeSrc || res.dlna_http || direct || "",
+                locator: res.locator || net.locator || "",
+                srtSrc: res.srtSrc || "",
+                srtNativeSrc: res.srtNativeSrc || "",
+                srtSrcs: Array.isArray(res.srtSrcs) ? res.srtSrcs : [],
+                srtNativeSrcs: Array.isArray(res.srtNativeSrcs) ? res.srtNativeSrcs : [],
                 title: sess.title || res.title || "",
                 network: net,
               };
             }
             if (direct) {
-              return { ok: true, src: direct, title: sess.title || "", network: net };
+              return {
+                ok: true,
+                src: direct,
+                nativeSrc: direct,
+                title: sess.title || "",
+                network: net,
+              };
             }
             return { ok: false, error: "open_failed", detail: res };
           })
@@ -293,6 +305,12 @@
           return {
             ok: true,
             src: res.src,
+            nativeSrc: res.nativeSrc || res.locator || net.locator || "",
+            locator: res.locator || net.locator || "",
+            srtSrc: res.srtSrc || "",
+            srtNativeSrc: res.srtNativeSrc || "",
+            srtSrcs: Array.isArray(res.srtSrcs) ? res.srtSrcs : [],
+            srtNativeSrcs: Array.isArray(res.srtNativeSrcs) ? res.srtNativeSrcs : [],
             title: sess.title || res.title || "",
             network: net,
           };
@@ -320,18 +338,97 @@
     if (!mc || !item || !item.src) return Promise.resolve({ ok: false });
     var title = item.title || item.name || "";
     var network = item.network || null;
+    var locator =
+      (network && network.locator) ||
+      item.locator ||
+      item.nativeSrc ||
+      "";
+    var nativeSrc = item.nativeSrc || locator || "";
+    var wt = root.ClevertreeWatchTogether;
+    var isYt =
+      (network && network.kind === "youtube") ||
+      (wt && wt.isYoutubeUrl && wt.isYoutubeUrl(item.src));
     return mc
-      .play(item.src, { kind: "video", owner: null, container: null })
+      .play(item.src, {
+        kind: "video",
+        owner: null,
+        container: null,
+        presentation: "cinema",
+        fullscreen: true,
+        nativeSrc: nativeSrc,
+        locator: locator,
+        httpUrl: item.src,
+        srtSrc: item.srtSrc || "",
+        srtNativeSrc: item.srtNativeSrc || "",
+        srtSrcs: Array.isArray(item.srtSrcs) ? item.srtSrcs : [],
+        srtNativeSrcs: Array.isArray(item.srtNativeSrcs) ? item.srtNativeSrcs : [],
+        tracks: Array.isArray(item.tracks) ? item.tracks : undefined,
+        network: network,
+      })
       .then(function (res) {
-        var wt = root.ClevertreeWatchTogether;
-        if (wt && typeof wt.startFromMedia === "function") {
+        try {
+          if (!isYt && mc.enterFullscreen) mc.enterFullscreen();
+        } catch (eFs) {}
+        /* YouTube is local playlist/preview only — never LAN cast.
+           Wait until native is actually playing before RTP sidecar starts. */
+        if (isYt || !wt || typeof wt.startFromMedia !== "function") {
+          return res || { ok: true };
+        }
+        function castNow() {
           wt.startFromMedia({
             src: item.src,
             title: title,
             network: network,
           });
         }
-        return res || { ok: true };
+        var st0 = mc.getState && mc.getState();
+        if (st0 && (st0.playing || (st0.backend === "native" && st0.active && st0.positionMs > 500))) {
+          castNow();
+          return res || { ok: true };
+        }
+        return new Promise(function (resolve) {
+          var done = false;
+          var unsub = null;
+          var timer = null;
+          var poll = null;
+          function finish(doCast) {
+            if (done) return;
+            done = true;
+            try {
+              if (unsub) unsub();
+            } catch (eU) {}
+            try {
+              if (timer) clearTimeout(timer);
+            } catch (eT) {}
+            try {
+              if (poll) clearInterval(poll);
+            } catch (eP) {}
+            if (doCast) castNow();
+            resolve(res || { ok: true });
+          }
+          function readyEnough() {
+            var st = mc.getState && mc.getState();
+            return !!(
+              st &&
+              (st.playing || (Number(st.positionMs) || 0) > 500)
+            );
+          }
+          /* Do not start RTP while cinema is still opening — second SMB stalls the first. */
+          timer = setTimeout(function () {
+            finish(readyEnough());
+          }, 45000);
+          poll = setInterval(function () {
+            if (readyEnough()) finish(true);
+          }, 400);
+          if (mc.subscribe) {
+            unsub = mc.subscribe(function (ev) {
+              if (!ev) return;
+              if (ev.type === "play" || ev.type === "resume" || ev.type === "time") {
+                if (readyEnough()) finish(true);
+              }
+            });
+          }
+        });
       });
   }
 
@@ -497,6 +594,12 @@
       closeOverlay();
       return playAndMaybeCast({
         src: res.src,
+        nativeSrc: res.nativeSrc || res.locator || res.dlna_http || "",
+        locator: res.locator || "",
+        srtSrc: res.srtSrc || "",
+        srtNativeSrc: res.srtNativeSrc || "",
+        srtSrcs: Array.isArray(res.srtSrcs) ? res.srtSrcs : [],
+        srtNativeSrcs: Array.isArray(res.srtNativeSrcs) ? res.srtNativeSrcs : [],
         title: res.title || entry.name || entry.title,
         network: network,
       });

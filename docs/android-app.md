@@ -70,7 +70,17 @@ The APK declares optional Leanback + `LEANBACK_LAUNCHER`. On television / leanba
 | Media play/pause / next / prev | Drive `ClevertreeMediaController` / playlist transport |
 | Record audio tool | Existing clip upload → host Whisper (queue / inbox; no intake bypass) |
 
-Phone / touch builds omit `tv=1` and keep the previous composer autofocus behavior.
+While **native cinema** (libVLC) is up, the room WebView is hidden and D-pad targets the player instead:
+
+| Control | Action |
+|---|---|
+| D-pad Up / Down | Open transport bar (further presses move focus) |
+| D-pad Left / Right | Seek ±30s when bar hidden; move focus when bar open |
+| Select / Center | Play/pause when bar hidden; activate focused control when open |
+| Back | Dismiss bar first; stop cinema on the next Back |
+| Blue / Zoom | Fit ↔ Fill · Green / Captions / Info | cycle Subs |
+
+Phone / touch builds omit `tv=1` and keep the previous composer autofocus behavior. Tap the video for the same transport bar.
 
 ## MyProblem
 

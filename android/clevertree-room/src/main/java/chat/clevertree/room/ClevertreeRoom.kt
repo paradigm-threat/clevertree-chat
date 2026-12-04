@@ -243,6 +243,20 @@ fun ClevertreeRoom(
                 WebViewAssetLoader.Builder()
                     .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(ctx))
                     .build()
+            fun handleRoomKey(keyCode: Int, event: KeyEvent): Boolean {
+                if (event.action != KeyEvent.ACTION_DOWN) return false
+                val cinema = ClevertreePlayer.isActive()
+                val media = ClevertreeTv.mediaCommandForKey(keyCode, event.action, cinema)
+                if (media != null) {
+                    runMediaCommand(media)
+                    return true
+                }
+                if (tvMode && ClevertreeTv.isVoiceAssistKey(keyCode)) {
+                    requestDictate()
+                    return true
+                }
+                return false
+            }
             val root =
                 FrameLayout(ctx).apply {
                     layoutParams =
@@ -253,6 +267,10 @@ fun ClevertreeRoom(
                     isFocusable = true
                     isFocusableInTouchMode = true
                     descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+                    /* Cinema hides the WebView — root must still eat D-pad / Back. */
+                    setOnKeyListener { _, keyCode, event ->
+                        handleRoomKey(keyCode, event)
+                    }
                 }
             val webView =
                 WebView(ctx).apply {
@@ -275,17 +293,7 @@ fun ClevertreeRoom(
                         false
                     }
                     setOnKeyListener { _, keyCode, event ->
-                        if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-                        val media = ClevertreeTv.mediaCommandForKey(keyCode, event.action)
-                        if (media != null) {
-                            runMediaCommand(media)
-                            return@setOnKeyListener true
-                        }
-                        if (tvMode && ClevertreeTv.isVoiceAssistKey(keyCode)) {
-                            requestDictate()
-                            return@setOnKeyListener true
-                        }
-                        false
+                        handleRoomKey(keyCode, event)
                     }
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
@@ -420,6 +428,21 @@ fun ClevertreeRoom(
 
                             @JavascriptInterface
                             fun playerCycleSpu(): String = ClevertreePlayer.cycleSpu()
+
+                            @JavascriptInterface
+                            fun playerStartRtpBroadcast(): String =
+                                ClevertreePlayer.startRtpBroadcast()
+
+                            @JavascriptInterface
+                            fun playerStopRtpBroadcast(): String =
+                                ClevertreePlayer.stopRtpBroadcast()
+
+                            @JavascriptInterface
+                            fun playerRtpUrl(): String = ClevertreePlayer.rtpUrl()
+
+                            @JavascriptInterface
+                            fun playerRtpBroadcasting(): Boolean =
+                                ClevertreePlayer.isRtpBroadcasting()
 
                             @JavascriptInterface
                             fun openExternal(url: String?): String =
