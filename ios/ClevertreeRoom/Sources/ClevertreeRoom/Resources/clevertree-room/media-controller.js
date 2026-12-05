@@ -1009,6 +1009,10 @@
         backend: "native",
       });
       emit("error", { message: ev.error || "media-error" });
+      /* Native stall-exit emits error then stop; if stop is missed, tear down. */
+      if (String(ev.error || "") === "stall" && active && active.backend === "native") {
+        teardown("stall");
+      }
     } else if (type === "seek") {
       emit("seek", {
         positionMs: nativeClock.positionMs,

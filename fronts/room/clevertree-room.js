@@ -1852,6 +1852,32 @@
       esc(tr("menu.watchLanHint") || "Discover nearby Clevertree apps sharing a video (on by default).") +
       "</p>" +
       '<div class="menu-switch-row menu-gap">' +
+      '<button type="button" class="menu-switch" role="switch" data-role="watch-rm-switch" aria-checked="false" aria-labelledby="ct-room-watch-rm-text">' +
+      '<span class="menu-switch-knob" aria-hidden="true"></span></button>' +
+      '<span class="menu-switch-text" id="ct-room-watch-rm-text" data-i18n="menu.watchReceiver">' +
+      esc(tr("menu.watchReceiver") || "Receiver mode") +
+      "</span>" +
+      "</div>" +
+      '<p class="menu-hint" data-i18n="menu.watchReceiverHint">' +
+      esc(
+        tr("menu.watchReceiverHint") ||
+          "Arm as a display: RTP multicast auto-plays when a host broadcasts."
+      ) +
+      "</p>" +
+      '<div class="menu-switch-row menu-gap">' +
+      '<button type="button" class="menu-switch" role="switch" data-role="watch-rm-boot-switch" aria-checked="false" aria-labelledby="ct-room-watch-rm-boot-text">' +
+      '<span class="menu-switch-knob" aria-hidden="true"></span></button>' +
+      '<span class="menu-switch-text" id="ct-room-watch-rm-boot-text" data-i18n="menu.watchReceiverBoot">' +
+      esc(tr("menu.watchReceiverBoot") || "Receiver mode on startup") +
+      "</span>" +
+      "</div>" +
+      '<p class="menu-hint" data-i18n="menu.watchReceiverBootHint">' +
+      esc(
+        tr("menu.watchReceiverBootHint") ||
+          "Enter Receiver mode automatically when the app launches (off by default)."
+      ) +
+      "</p>" +
+      '<div class="menu-switch-row menu-gap">' +
       '<button type="button" class="menu-switch" role="switch" data-role="watch-notify-switch" aria-checked="true" aria-labelledby="ct-room-watch-notify-text">' +
       '<span class="menu-switch-knob" aria-hidden="true"></span></button>' +
       '<span class="menu-switch-text" id="ct-room-watch-notify-text" data-i18n="menu.watchNotify">' +
@@ -1869,7 +1895,10 @@
       "</span>" +
       "</div>" +
       '<p class="menu-hint" data-i18n="menu.watchAutoHint">' +
-      esc(tr("menu.watchAutoHint") || "Automatically join a new LAN broadcast (off by default).") +
+      esc(
+        tr("menu.watchAutoHint") ||
+          "Automatically join a new LAN cast (URL needs this; RTP uses Receiver mode presence)."
+      ) +
       "</p>" +
       '<div class="menu-switch-row menu-gap">' +
       '<button type="button" class="menu-cycle" data-role="watch-fs-cycle" data-mode="enter" aria-labelledby="ct-room-watch-fs-text">' +
@@ -5598,15 +5627,28 @@
             autoConnect: false,
             remoteFullscreen: "enter",
             youtubePlayer: "external",
+            receiverModeOnStartup: false,
           };
       var lanSw = $(el, '[data-role="watch-lan-switch"]');
       var notifySw = $(el, '[data-role="watch-notify-switch"]');
       var autoSw = $(el, '[data-role="watch-auto-switch"]');
+      var rmSw = $(el, '[data-role="watch-rm-switch"]');
+      var rmBootSw = $(el, '[data-role="watch-rm-boot-switch"]');
       var fsBtn = $(el, '[data-role="watch-fs-cycle"]');
       var ytBtn = $(el, '[data-role="watch-yt-cycle"]');
       if (lanSw) lanSw.setAttribute("aria-checked", prefs.lanBroadcast ? "true" : "false");
       if (notifySw) notifySw.setAttribute("aria-checked", prefs.notify ? "true" : "false");
       if (autoSw) autoSw.setAttribute("aria-checked", prefs.autoConnect ? "true" : "false");
+      if (rmBootSw) {
+        rmBootSw.setAttribute(
+          "aria-checked",
+          prefs.receiverModeOnStartup ? "true" : "false"
+        );
+      }
+      if (rmSw) {
+        var rmOn = !!(wt && wt.isReceiverMode && wt.isReceiverMode());
+        rmSw.setAttribute("aria-checked", rmOn ? "true" : "false");
+      }
       if (fsBtn) {
         var mode = prefs.remoteFullscreen || "enter";
         fsBtn.setAttribute("data-mode", mode);
@@ -5776,6 +5818,21 @@
       toggle("watch-lan-switch", "lanBroadcast");
       toggle("watch-notify-switch", "notify");
       toggle("watch-auto-switch", "autoConnect");
+      toggle("watch-rm-boot-switch", "receiverModeOnStartup");
+      var rmSw = $(el, '[data-role="watch-rm-switch"]');
+      if (rmSw) {
+        rmSw.addEventListener("click", function (ev) {
+          ev.preventDefault();
+          var wt = window.ClevertreeWatchTogether;
+          if (!wt) return;
+          if (wt.isReceiverMode && wt.isReceiverMode()) {
+            if (wt.exitReceiverMode) wt.exitReceiverMode();
+          } else if (wt.enterReceiverMode) {
+            wt.enterReceiverMode();
+          }
+          refreshWatchUi();
+        });
+      }
       var fsBtn = $(el, '[data-role="watch-fs-cycle"]');
       if (fsBtn) {
         fsBtn.addEventListener("click", function (ev) {

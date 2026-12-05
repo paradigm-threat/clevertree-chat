@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
@@ -44,9 +45,14 @@ object ClevertreePlayer {
     const val RTP_PORT = 5010
     /**
      * Host display pause on RTP cast start **and** seek — approximates peer
-     * remux + `:network-caching≈1000` without joining our own multicast.
+     * remux + network/live-caching without joining our own multicast.
      */
-    const val HOST_PEER_SYNC_DELAY_MS = 2000L
+    /** Match peer remux + [RTP_NETWORK_CACHING_MS] so host display isn't ahead. */
+    const val HOST_PEER_SYNC_DELAY_MS = 4000L
+    /** Close cinema if no video/audio life while expecting playback. */
+    const val STALL_EXIT_MS = 30_000L
+    /** RTP peer jitter buffer — weak TVs (Hisense/Insignia) drop late video otherwise. */
+    const val RTP_NETWORK_CACHING_MS = 4000
 
     fun rtpUrl(): String = "rtp://$RTP_GROUP:$RTP_PORT"
 
@@ -127,6 +133,15 @@ object ClevertreePlayer {
     /** Primary cinema URL at cast start (file/proxy) — prefer for display restore. */
     private var hostDisplayUrl = ""
     private var hostDelayRunnable: Runnable? = null
+    /** Suppress pause/play emits during host display-delay (must not pause LAN peers). */
+    private var suppressTransportEmit = false
+    /** Wall-clock of last displayed-frame / audio life while cinema is active. */
+    private var lastLifeWallMs = 0L
+    private var lastLifePosMs = -1L
+    private var lastDisplayedPictures = -1
+    private var lastPlayedAbuffers = -1
+    private var sawVideoPictures = false
+    private var stallWatchArmed = false
 
     private fun prefs(): SharedPreferences? =
         appContext?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -299,6 +314,7 @@ object ClevertreePlayer {
         }
         fun pausePrimarySilent() {
             if (!rtpBroadcast || url.startsWith("rtp://", true)) return
+            suppressTransportEmit = true
             try {
                 mediaPlayer?.pause()
             } catch (_: Exception) {
@@ -313,17 +329,24 @@ object ClevertreePlayer {
         val r =
             Runnable {
                 hostDelayRunnable = null
-                if (!active || !rtpBroadcast) return@Runnable
+                if (!active || !rtpBroadcast) {
+                    suppressTransportEmit = false
+                    return@Runnable
+                }
                 if (url.startsWith("rtp://", true)) {
+                    suppressTransportEmit = false
                     restoreHostFromRtpIfNeeded()
                     return@Runnable
                 }
                 try {
                     mediaPlayer?.play()
                     playing = true
+                    noteLife(positionMs)
                     /* Do not emit play — peers were never paused. */
                 } catch (e: Exception) {
                     Log.w(TAG, "host display delay resume: ${e.message}")
+                } finally {
+                    suppressTransportEmit = false
                 }
                 /* If still stuck paused, one more kick. */
                 mainHandler.postDelayed(
@@ -335,11 +358,15 @@ object ClevertreePlayer {
                         }
                         try {
                             if (mediaPlayer?.isPlaying != true) {
+                                suppressTransportEmit = true
                                 mediaPlayer?.play()
                                 playing = true
+                                noteLife(positionMs)
                                 Log.w(TAG, "host display delay: forced second resume")
                             }
                         } catch (_: Exception) {
+                        } finally {
+                            suppressTransportEmit = false
                         }
                     },
                     400L,
@@ -347,6 +374,109 @@ object ClevertreePlayer {
             }
         hostDelayRunnable = r
         mainHandler.postDelayed(r, HOST_PEER_SYNC_DELAY_MS)
+    }
+
+    private fun noteLife(posMs: Long = positionMs) {
+        lastLifeWallMs = SystemClock.elapsedRealtime()
+        if (posMs >= 0L) lastLifePosMs = posMs
+    }
+
+    private fun armStallWatch() {
+        stallWatchArmed = true
+        lastDisplayedPictures = -1
+        lastPlayedAbuffers = -1
+        sawVideoPictures = false
+        noteLife(positionMs)
+    }
+
+    private fun clearStallWatch() {
+        stallWatchArmed = false
+        lastLifeWallMs = 0L
+        lastLifePosMs = -1L
+        lastDisplayedPictures = -1
+        lastPlayedAbuffers = -1
+        sawVideoPictures = false
+    }
+
+    /**
+     * Poll LibVLC media stats for real playback life.
+     * Hisense/Insignia often keeps the audio clock (and TimeChanged) while video
+     * freezes on a late frame — [displayedPictures] is the reliable signal.
+     */
+    private fun pollPlaybackLife() {
+        val mp = mediaPlayer ?: return
+        var media: IMedia? = null
+        try {
+            media = mp.media ?: return
+            val stats = media.stats ?: return
+            val pictures = stats.displayedPictures
+            val abuffers = stats.playedAbuffers
+            if (pictures > 0) sawVideoPictures = true
+            if (sawVideoPictures) {
+                if (lastDisplayedPictures >= 0 && pictures > lastDisplayedPictures) {
+                    noteLife(positionMs)
+                }
+                lastDisplayedPictures = pictures
+            } else {
+                val videoTracks =
+                    try {
+                        mp.videoTracksCount
+                    } catch (_: Exception) {
+                        0
+                    }
+                if (videoTracks > 0) {
+                    /* Waiting on first frame — do not treat audio clock as life
+                     * (Insignia black/frozen video with audio continuing). */
+                    lastPlayedAbuffers = abuffers
+                } else {
+                    var alive = false
+                    if (lastPlayedAbuffers >= 0 && abuffers > lastPlayedAbuffers) alive = true
+                    if (lastLifePosMs >= 0L &&
+                        kotlin.math.abs(positionMs - lastLifePosMs) >= 400L
+                    ) {
+                        alive = true
+                    }
+                    if (alive) noteLife(positionMs)
+                    lastPlayedAbuffers = abuffers
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try {
+                media?.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /**
+     * Exit cinema when frames/audio show no life for [STALL_EXIT_MS] while we
+     * expect playback (user pause and host display-delay do not count).
+     */
+    private fun checkStallExit() {
+        if (!active || !stallWatchArmed || suppressTransportEmit) return
+        if (!playing) {
+            /* User pause / intentional hold — keep the timer from firing on resume. */
+            noteLife(positionMs)
+            return
+        }
+        pollPlaybackLife()
+        val now = SystemClock.elapsedRealtime()
+        if (lastLifeWallMs <= 0L) {
+            noteLife(positionMs)
+            return
+        }
+        if (now - lastLifeWallMs < STALL_EXIT_MS) return
+        Log.w(
+            TAG,
+            "stall exit after ${STALL_EXIT_MS}ms with no life " +
+                "(url=$url pos=$positionMs pictures=$lastDisplayedPictures " +
+                "sawVideo=$sawVideoPictures)",
+        )
+        error = "stall"
+        stallWatchArmed = false
+        emit("error")
+        stopInternal(emit = true)
     }
 
     private fun cancelHostDisplayDelay() {
@@ -876,6 +1006,9 @@ object ClevertreePlayer {
                     "--audio-time-stretch",
                     "--android-display-chroma",
                     "RV16",
+                    /* Prefer lag over a frozen frame when decoders run late (Hisense/Insignia). */
+                    "--no-drop-late-frames",
+                    "--no-skip-frames",
                     "-vv",
                 )
             val lib = LibVLC(ctx, opts)
@@ -1343,8 +1476,13 @@ object ClevertreePlayer {
                 if (pass.isNotEmpty() || user.isNotBlank()) media.addOption(":smb-pwd=$pass")
             }
             if (mediaUrl.startsWith("rtp://", true)) {
-                media.addOption(":network-caching=1000")
-                media.addOption(":rtsp-tcp")
+                /* Live multicast — larger cache + looser clock sync helps weak TV
+                 * decoders (Hisense/Insignia) that otherwise freeze video while
+                 * audio keeps running ("picture too late to be displayed"). */
+                media.addOption(":network-caching=$RTP_NETWORK_CACHING_MS")
+                media.addOption(":live-caching=$RTP_NETWORK_CACHING_MS")
+                media.addOption(":clock-jitter=0")
+                media.addOption(":clock-synchro=0")
             }
             val slaves = schemeMatchedSlaves(mediaUrl)
             for ((i, srtUrl) in slaves.withIndex()) {
@@ -1433,8 +1571,9 @@ object ClevertreePlayer {
                     positionMs = mp.time.coerceAtLeast(0L)
                 } catch (_: Exception) {
                 }
+                armStallWatch()
                 maybeAutoSelectSpu()
-                emit("play")
+                if (!suppressTransportEmit) emit("play")
             }
             MediaPlayer.Event.ESAdded,
             MediaPlayer.Event.ESSelected,
@@ -1443,7 +1582,7 @@ object ClevertreePlayer {
             }
             MediaPlayer.Event.Paused -> {
                 playing = false
-                emit("pause")
+                if (!suppressTransportEmit) emit("pause")
             }
             MediaPlayer.Event.Stopped -> {
                 /* Do not emit "stop" here — openMedia/stopInternal already manage
@@ -1453,6 +1592,7 @@ object ClevertreePlayer {
             }
             MediaPlayer.Event.EndReached -> {
                 playing = false
+                clearStallWatch()
                 emit("ended")
                 stopInternal(emit = false)
             }
@@ -1474,6 +1614,8 @@ object ClevertreePlayer {
                     } catch (_: Exception) {
                     }
                 }
+                /* Do not noteLife here — audio clock keeps TimeChanged while video
+                 * freezes on Hisense/Insignia. Life comes from displayedPictures. */
             }
             MediaPlayer.Event.LengthChanged -> {
                 try {
@@ -1533,6 +1675,7 @@ object ClevertreePlayer {
                         }
                         maybeAutoSelectSpu()
                     }
+                    checkStallExit()
                     if (chromeVisible) refreshChromeLabels()
                     emit("time")
                     tickRunnable = this
@@ -1551,6 +1694,8 @@ object ClevertreePlayer {
     private fun stopInternal(emit: Boolean) {
         stopTicks()
         cancelHostDisplayDelay()
+        clearStallWatch()
+        suppressTransportEmit = false
         opening.set(false)
         stopRtpSidecar()
         try {

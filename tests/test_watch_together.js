@@ -189,8 +189,21 @@ const defaults = WT.readPrefs();
 assert.strictEqual(defaults.lanBroadcast, true);
 assert.strictEqual(defaults.notify, true);
 assert.strictEqual(defaults.autoConnect, false);
+assert.strictEqual(defaults.receiverModeOnStartup, false);
 assert.strictEqual(defaults.remoteFullscreen, "enter");
 assert.strictEqual(defaults.youtubePlayer, "external");
+assert.ok(typeof WT.enterReceiverMode === "function");
+assert.ok(typeof WT.exitReceiverMode === "function");
+assert.ok(typeof WT.isReceiverMode === "function");
+assert.ok(typeof WT.onRtpPresence === "function");
+assert.strictEqual(WT.isReceiverMode(), false);
+assert.ok(WT.enterReceiverMode().ok);
+assert.strictEqual(WT.isReceiverMode(), true);
+assert.ok(WT.exitReceiverMode().ok);
+assert.strictEqual(WT.isReceiverMode(), false);
+WT.writePrefs({ receiverModeOnStartup: true });
+assert.strictEqual(WT.readPrefs().receiverModeOnStartup, true);
+WT.writePrefs({ receiverModeOnStartup: false });
 assert.strictEqual(WT.cycleRemoteFullscreen(), "mirror");
 assert.strictEqual(WT.readPrefs().remoteFullscreen, "mirror");
 assert.strictEqual(WT.cycleRemoteFullscreen(), "off");
@@ -847,26 +860,33 @@ async function main() {
   sent.length = 0;
   const syncRtp = WT.requestSync();
   assert.ok(syncRtp.ok);
-  const syncReq = sent.filter((p) => p.op === "sync_req").pop();
-  WT.onLanMessage(
-    JSON.stringify({
-      v: 1,
-      type: "watch",
-      op: "sync_res",
-      cast_id: "c-rtp-1",
-      device_id: "peer-host",
-      req_id: syncReq.req_id,
-      position_ms: 90000,
-      paused: false,
-      rate: 1,
-      sent_at_ms: Date.now(),
-      host_ready: true,
-      delivery: "rtp",
-      stream: { rtp: WT.RTP_URL },
-    })
-  );
-  await tick();
-  await tick();
+  /* Receiver Mode + RTP: Sync retunes locally (stream is truth; no sync_req). */
+  if (syncRtp.retune) {
+    await tick();
+    await tick();
+  } else {
+    const syncReq = sent.filter((p) => p.op === "sync_req").pop();
+    assert.ok(syncReq, "legacy sync_req when not on RTP cinema");
+    WT.onLanMessage(
+      JSON.stringify({
+        v: 1,
+        type: "watch",
+        op: "sync_res",
+        cast_id: "c-rtp-1",
+        device_id: "peer-host",
+        req_id: syncReq.req_id,
+        position_ms: 90000,
+        paused: false,
+        rate: 1,
+        sent_at_ms: Date.now(),
+        host_ready: true,
+        delivery: "rtp",
+        stream: { rtp: WT.RTP_URL },
+      })
+    );
+    await tick();
+    await tick();
+  }
   assert.ok(
     playCalls.some((c) => String(c.url).indexOf("rtp://") === 0),
     "RTP Sync retunes (re-opens rtp URL)"
@@ -878,6 +898,8 @@ async function main() {
   assert.ok(/watch-together\.js/.test(roomJs));
   assert.ok(/watch-fs-cycle/.test(roomJs), "room settings has FS cycle");
   assert.ok(/watch-yt-cycle/.test(roomJs), "room settings has YouTube player cycle");
+  assert.ok(/watch-rm-switch/.test(roomJs), "room settings has Receiver mode");
+  assert.ok(/watch-rm-boot-switch/.test(roomJs), "room settings has Receiver mode on startup");
   const ctJs = fs.readFileSync(CT, "utf8");
   assert.ok(/ClevertreeWatchTogether/.test(ctJs));
 

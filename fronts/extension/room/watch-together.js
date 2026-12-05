@@ -8,9 +8,12 @@
  *
  * Prefs clevertree.cast.v1:
  *   { lanBroadcast, notify, autoConnect, remoteFullscreen,
- *     youtubePlayer: "external"|"webview" }
+ *     youtubePlayer: "external"|"webview",
+ *     receiverModeOnStartup }
  *
+ * Receiver Mode: explicit display state. RTP presence autoplay only while on.
  * Transport: AndroidRoom.lan* UDP multicast; BroadcastChannel for tab tests.
+ * Media RTP presence: AndroidRoom.rtpPresence* on 239.255.77.89:5010.
  */
 (function (root, factory) {
   var api = factory(root);
@@ -46,7 +49,11 @@
     autoConnect: false,
     remoteFullscreen: "enter",
     youtubePlayer: "external",
+    receiverModeOnStartup: false,
   };
+
+  /** Synthetic followingId while cinema is open from RTP presence (no cast_id yet). */
+  var RTP_PRESENCE_FOLLOW_ID = "rtp-presence";
 
   var hostSession = null;
   var remoteSessions = {}; // id → session
@@ -54,6 +61,8 @@
   var pruneTimer = null;
   var mediaUnsub = null;
   var followingId = null;
+  var receiverMode = false;
+  var rtpPresenceLive = false;
   var deviceId = null;
   var stripEl = null;
   var bc = null;
@@ -153,6 +162,7 @@
         autoConnect: !!o.autoConnect,
         remoteFullscreen: normalizeFsMode(o.remoteFullscreen),
         youtubePlayer: normalizeYoutubePlayer(o.youtubePlayer),
+        receiverModeOnStartup: !!o.receiverModeOnStartup,
       };
     } catch (e) {
       return Object.assign({}, defaults);
@@ -171,6 +181,9 @@
       if ("youtubePlayer" in patch) {
         cur.youtubePlayer = normalizeYoutubePlayer(patch.youtubePlayer);
       }
+      if ("receiverModeOnStartup" in patch) {
+        cur.receiverModeOnStartup = !!patch.receiverModeOnStartup;
+      }
     }
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(cur));
@@ -178,6 +191,176 @@
     applyListenState();
     renderStrip();
     return cur;
+  }
+
+  function isRtpBroadcastingLocally() {
+    try {
+      var ar = lanNative();
+      if (ar && typeof ar.playerRtpBroadcasting === "function") {
+        return !!ar.playerRtpBroadcasting();
+      }
+    } catch (e) {}
+    return !!(hostSession && hostSession.delivery === DELIVERY.rtp);
+  }
+
+  function cinemaOnRtp() {
+    try {
+      var mc = root.ClevertreeMediaController;
+      var st = mc && mc.getState && mc.getState();
+      var url = (st && st.url) || "";
+      return !!(st && st.active && /^rtp:\/\//i.test(url));
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function armRtpPresenceProbe() {
+    if (!receiverMode || hostSession || isRtpBroadcastingLocally()) {
+      disarmRtpPresenceProbe();
+      return;
+    }
+    try {
+      var ar = lanNative();
+      if (ar && typeof ar.rtpPresenceStart === "function") {
+        ar.rtpPresenceStart();
+      }
+    } catch (e) {}
+  }
+
+  function disarmRtpPresenceProbe() {
+    try {
+      var ar = lanNative();
+      if (ar && typeof ar.rtpPresenceStop === "function") {
+        ar.rtpPresenceStop();
+      }
+    } catch (e) {}
+    rtpPresenceLive = false;
+  }
+
+  function stopCinemaKeepReceiver() {
+    try {
+      var mc = root.ClevertreeMediaController;
+      if (mc) {
+        if (typeof mc.stop === "function") mc.stop();
+        if (typeof mc.exitFullscreen === "function") mc.exitFullscreen();
+      }
+    } catch (e) {}
+    if (
+      followingId === RTP_PRESENCE_FOLLOW_ID ||
+      (followingId &&
+        remoteSessions[followingId] &&
+        remoteSessions[followingId].delivery === DELIVERY.rtp)
+    ) {
+      followingId = null;
+    }
+    if (pendingSync) clearPendingSync("");
+    renderStrip();
+  }
+
+  function enterReceiverMode() {
+    if (receiverMode) {
+      armRtpPresenceProbe();
+      renderStrip();
+      return { ok: true, already: true };
+    }
+    if (hostSession) {
+      return { ok: false, error: "hosting" };
+    }
+    receiverMode = true;
+    ensureBc();
+    applyListenState();
+    armRtpPresenceProbe();
+    renderStrip();
+    return { ok: true };
+  }
+
+  function exitReceiverMode() {
+    receiverMode = false;
+    disarmRtpPresenceProbe();
+    followingId = null;
+    if (pendingSync) clearPendingSync("");
+    try {
+      var mc = root.ClevertreeMediaController;
+      if (mc) {
+        if (typeof mc.stop === "function") mc.stop();
+        if (typeof mc.exitFullscreen === "function") mc.exitFullscreen();
+      }
+    } catch (e) {}
+    renderStrip();
+    return { ok: true };
+  }
+
+  function isReceiverMode() {
+    return !!receiverMode;
+  }
+
+  /** Pick best remote RTP session for banner title (optional). */
+  function latestRtpRemote() {
+    var list = listRemotes().filter(function (s) {
+      return s && s.delivery === DELIVERY.rtp;
+    });
+    return list.length ? list[0] : null;
+  }
+
+  function playRtpFromPresence() {
+    if (!receiverMode || hostSession || isRtpBroadcastingLocally()) return;
+    if (cinemaOnRtp()) return;
+    var mc = root.ClevertreeMediaController;
+    if (!mc || typeof mc.play !== "function") return;
+    var remote = latestRtpRemote();
+    var rtpUrl =
+      (remote && remote.stream && remote.stream.rtp) ||
+      (remote && remote.src && /^rtp:\/\//i.test(String(remote.src))
+        ? String(remote.src)
+        : "") ||
+      RTP_URL;
+    if (remote) {
+      followingId = remote.cast_id;
+      remote.localSrc = rtpUrl;
+    } else {
+      followingId = RTP_PRESENCE_FOLLOW_ID;
+    }
+    var wantFs = readPrefs().remoteFullscreen !== FS_MODES.off;
+    mc.play(rtpUrl, {
+      kind: "video",
+      owner: null,
+      presentation: "cinema",
+      fullscreen: wantFs,
+      nativeSrc: rtpUrl,
+    })
+      .then(function () {
+        try {
+          if (mc.resume) mc.resume();
+        } catch (e) {}
+        try {
+          if (wantFs && readPrefs().remoteFullscreen === FS_MODES.enter) {
+            applyRemoteFullscreen(true);
+          }
+        } catch (eFs) {}
+        renderStrip();
+      })
+      .catch(function () {
+        if (followingId === RTP_PRESENCE_FOLLOW_ID) followingId = null;
+        renderStrip();
+      });
+  }
+
+  /** Native / bridge: { live: boolean } when media multicast has packets. */
+  function onRtpPresence(ev) {
+    ev = ev || {};
+    var live = !!ev.live;
+    rtpPresenceLive = live;
+    if (!receiverMode || hostSession || isRtpBroadcastingLocally()) {
+      renderStrip();
+      return;
+    }
+    if (live) {
+      playRtpFromPresence();
+    } else if (cinemaOnRtp()) {
+      stopCinemaKeepReceiver();
+    } else {
+      renderStrip();
+    }
   }
 
   function getDeviceId() {
@@ -318,7 +501,11 @@
   }
 
   function hardStopFollow(castId) {
-    var wasFollowing = followingId && (!castId || followingId === castId);
+    var wasFollowing =
+      followingId &&
+      (!castId ||
+        followingId === castId ||
+        followingId === RTP_PRESENCE_FOLLOW_ID);
     if (wasFollowing) {
       followingId = null;
       try {
@@ -336,6 +523,8 @@
     if (pendingSync && (!castId || pendingSync.cast_id === castId)) {
       clearPendingSync("stopped");
     }
+    /* Stay in Receiver Mode — probe keeps waiting for the next broadcast. */
+    if (receiverMode) armRtpPresenceProbe();
     renderStrip();
   }
 
@@ -447,9 +636,23 @@
     ) {
       join(sess);
     } else if (followingId === sess.cast_id) {
-      /* Event-only: follow on start/control/state (not heartbeat). */
-      applyFollow(sess);
-      reconcileFullscreen(sess);
+      /* Event-only: follow on start/control/state (not heartbeat).
+         RTP + Receiver Mode: stream is truth — skip pause/seek control. */
+      if (!(receiverMode && sess.delivery === DELIVERY.rtp)) {
+        applyFollow(sess);
+      }
+      if (!(receiverMode && sess.delivery === DELIVERY.rtp)) {
+        reconcileFullscreen(sess);
+      }
+    } else if (
+      receiverMode &&
+      !hostSession &&
+      sess.delivery === DELIVERY.rtp &&
+      followingId === RTP_PRESENCE_FOLLOW_ID
+    ) {
+      /* Promote synthetic presence follow to real cast_id for banner. */
+      followingId = sess.cast_id;
+      sess.localSrc = sess.localSrc || RTP_URL;
     }
 
     renderStrip();
@@ -515,15 +718,19 @@
       (fol && fol.delivery === DELIVERY.rtp && fol.src) ||
       (obj && obj.stream && obj.stream.rtp) ||
       "";
-    if (fol && fol.delivery === DELIVERY.rtp && rtpUrl) {
-      mc.play(String(rtpUrl), {
+    if (
+      (fol && fol.delivery === DELIVERY.rtp && rtpUrl) ||
+      followingId === RTP_PRESENCE_FOLLOW_ID
+    ) {
+      var tuneUrl = rtpUrl || RTP_URL;
+      mc.play(String(tuneUrl), {
         kind: "video",
         presentation: "cinema",
         fullscreen: true,
-        nativeSrc: String(rtpUrl),
+        nativeSrc: String(tuneUrl),
       }).then(function () {
-        if (obj && obj.paused) mc.pause();
-        else if (mc.resume) mc.resume();
+        /* RTP + Receiver Mode: stream is truth — do not apply host pause. */
+        if (mc.resume) mc.resume();
         markSynced();
       });
       return;
@@ -979,6 +1186,11 @@
       started_at: new Date().toISOString(),
     };
     followingId = null;
+    /* Hosting must not auto-tune own multicast. */
+    if (receiverMode) {
+      receiverMode = false;
+    }
+    disarmRtpPresenceProbe();
     ensureBc();
     applyListenState();
     sendRaw(buildHostPayload("start", "start"));
@@ -1012,6 +1224,14 @@
       } catch (e2) {}
       mediaUnsub = null;
     }
+    if (!silent) {
+      if (receiverMode) armRtpPresenceProbe();
+      else if (readPrefs().receiverModeOnStartup) {
+        enterReceiverMode();
+      }
+    } else {
+      disarmRtpPresenceProbe();
+    }
     renderStrip();
     syncWatchButtons();
   }
@@ -1024,8 +1244,10 @@
     var expected = playUrl || sess.localSrc || sess.src;
     if (!st || st.url !== expected) return;
 
-    /* RTP channel: live edge only — pause/resume, no file seek. */
+    /* RTP + Receiver Mode: ignore control actions — multicast is truth. */
     if (sess.delivery === DELIVERY.rtp) {
+      if (receiverMode) return;
+      /* Legacy (RM off): pause/resume only, no file seek. */
       if (sess.paused && st.playing) mc.pause();
       else if (!sess.paused && !st.playing) mc.resume();
       return;
@@ -1130,6 +1352,7 @@
     if (sess.network && sess.network.kind === "youtube") {
       return Promise.resolve({ ok: false, error: "youtube_no_cast" });
     }
+    enterReceiverMode();
     followingId = sess.cast_id;
     var mc = root.ClevertreeMediaController;
     if (!mc) return Promise.resolve({ ok: false, error: "no_mc" });
@@ -1138,11 +1361,13 @@
       (sess.stream && sess.stream.rtp) ||
       (sess.delivery === DELIVERY.rtp && sess.src && /^rtp:\/\//i.test(String(sess.src))
         ? String(sess.src)
-        : "");
+        : "") ||
+      (sess.delivery === DELIVERY.rtp ? RTP_URL : "");
 
     var resolveP;
     if (sess.delivery === DELIVERY.rtp && rtpUrl) {
-      /* Tune into host RTP channel — skip per-peer SMB. */
+      /* Tune into host RTP channel — skip per-peer SMB.
+         Warm-start play; presence probe keeps cinema alive afterward. */
       resolveP = Promise.resolve({
         ok: true,
         src: rtpUrl,
@@ -1268,6 +1493,8 @@
     return {
       hosting: !!hostSession,
       followingId: followingId,
+      receiverMode: !!receiverMode,
+      rtpPresenceLive: !!rtpPresenceLive,
       prefs: readPrefs(),
       host: hostSession
         ? { cast_id: hostSession.cast_id, title: hostSession.title, src: hostSession.src }
@@ -1305,6 +1532,26 @@
     return !!followingId;
   }
 
+  function requestSyncSafe() {
+    if (followingId === RTP_PRESENCE_FOLLOW_ID || cinemaOnRtp()) {
+      var mc = root.ClevertreeMediaController;
+      if (!mc) return { ok: false };
+      syncStatus = "Syncing…";
+      renderStrip();
+      mc.play(RTP_URL, {
+        kind: "video",
+        presentation: "cinema",
+        fullscreen: true,
+        nativeSrc: RTP_URL,
+      }).then(function () {
+        if (mc.resume) mc.resume();
+        markSynced();
+      });
+      return { ok: true, retune: true };
+    }
+    return requestSync();
+  }
+
   /* -------------------- UI strip -------------------- */
 
   function ensureStripStyles() {
@@ -1313,12 +1560,15 @@
     var st = document.createElement("style");
     st.id = "ct-watch-style";
     st.textContent =
-      ".ct-watch-strip{display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;" +
+      ".ct-watch-strip{display:none;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 12px;" +
       "margin:6px 8px;border:1px solid var(--line,#ccc);border-radius:8px;background:var(--card,#f6f6f6);" +
-      "font:12px/1.3 system-ui,sans-serif}" +
+      "font:13px/1.35 system-ui,sans-serif}" +
       ".ct-watch-strip.is-on{display:flex}" +
+      ".ct-watch-strip.is-receiver{border-color:var(--accent,#3a7);background:var(--card-raised,#eef6f2);" +
+      "font-size:15px;padding:10px 14px;gap:10px}" +
       ".ct-watch-strip strong{font-weight:600}" +
-      ".ct-watch-strip button{font:12px/1 system-ui,sans-serif;padding:4px 10px;cursor:pointer}" +
+      ".ct-watch-strip button{font:13px/1 system-ui,sans-serif;padding:6px 12px;cursor:pointer}" +
+      ".ct-watch-strip button[data-role=\"ct-watch-exit-rm\"]{font-weight:600}" +
       ".ct-watch-host{opacity:.85}" +
       "ct-video .ct-btn[data-ct=\"watch\"]{font-size:12px}";
     document.head.appendChild(st);
@@ -1345,11 +1595,45 @@
           '</span><button type="button" data-role="ct-watch-stop">Stop</button>'
       );
     }
-    if (followingId && !hostSession) {
-      var fol = remoteSessions[followingId];
+    if (receiverMode && !hostSession) {
+      var fol =
+        followingId && followingId !== RTP_PRESENCE_FOLLOW_ID
+          ? remoteSessions[followingId]
+          : latestRtpRemote();
+      var delivChip =
+        fol && fol.delivery === DELIVERY.rtp
+          ? "RTP"
+          : fol && fol.delivery === DELIVERY.url
+            ? "URL"
+            : cinemaOnRtp() || rtpPresenceLive
+              ? "RTP"
+              : "—";
+      var receiving = !!(followingId || cinemaOnRtp());
+      var statusLabel = receiving ? "Receiving" : "Waiting for broadcast";
+      parts.push(
+        '<span class="ct-watch-receiver"><strong>' +
+          esc(statusLabel) +
+          "</strong> [" +
+          delivChip +
+          "]" +
+          (fol && fol.nick ? " · " + esc(fol.nick) : "") +
+          (fol && fol.title ? ": " + esc(fol.title) : "") +
+          (syncStatus ? " · " + esc(syncStatus) : "") +
+          "</span>" +
+          (receiving && (delivChip === "RTP" || delivChip === "URL")
+            ? '<button type="button" data-role="ct-watch-sync"' +
+              (pendingSync ? " disabled" : "") +
+              ">Sync</button>"
+            : "") +
+          '<button type="button" data-role="ct-watch-exit-rm">Exit receiver mode</button>'
+      );
+    } else if (followingId && !hostSession) {
+      var folLegacy = remoteSessions[followingId];
       parts.push(
         '<span class="ct-watch-following">Following' +
-          (fol && fol.nick ? " <strong>" + esc(fol.nick) + "</strong>" : "") +
+          (folLegacy && folLegacy.nick
+            ? " <strong>" + esc(folLegacy.nick) + "</strong>"
+            : "") +
           (syncStatus ? " · " + esc(syncStatus) : "") +
           '</span><button type="button" data-role="ct-watch-sync"' +
           (pendingSync ? " disabled" : "") +
@@ -1357,9 +1641,24 @@
       );
     }
     /* Notifications off → suppress remote noise; Join still available when notify on. */
-    if (prefs.notify) {
+    if (prefs.notify && !receiverMode) {
       remotes.forEach(function (s) {
         if (followingId === s.cast_id) return;
+        var path = notifyPath(s);
+        parts.push(
+          '<span><strong>' +
+            esc(s.nick) +
+            "</strong> playing " +
+            esc(s.title || "a video") +
+            (path ? " <code>" + esc(path) + "</code>" : "") +
+            '</span><button type="button" data-role="ct-watch-join" data-id="' +
+            esc(s.cast_id) +
+            '">Join</button>'
+        );
+      });
+    } else if (prefs.notify && receiverMode && !followingId && !cinemaOnRtp()) {
+      remotes.forEach(function (s) {
+        if (s.delivery === DELIVERY.rtp) return; /* presence handles RTP */
         var path = notifyPath(s);
         parts.push(
           '<span><strong>' +
@@ -1377,6 +1676,7 @@
       parts.push("<span>LAN watch-together off (Settings)</span>");
     }
     stripEl.classList.toggle("is-on", parts.length > 0);
+    stripEl.classList.toggle("is-receiver", !!(receiverMode && !hostSession));
     stripEl.innerHTML = parts.join("");
     var stop = stripEl.querySelector('[data-role="ct-watch-stop"]');
     if (stop) stop.onclick = function () {
@@ -1385,7 +1685,13 @@
     var syncBtn = stripEl.querySelector('[data-role="ct-watch-sync"]');
     if (syncBtn) {
       syncBtn.onclick = function () {
-        requestSync();
+        requestSyncSafe();
+      };
+    }
+    var exitRm = stripEl.querySelector('[data-role="ct-watch-exit-rm"]');
+    if (exitRm) {
+      exitRm.onclick = function () {
+        exitReceiverMode();
       };
     }
     stripEl.querySelectorAll('[data-role="ct-watch-join"]').forEach(function (btn) {
@@ -1513,6 +1819,18 @@
       '<span class="menu-switch-text">LAN broadcast / listen</span></div>' +
       '<p class="menu-hint">Discover nearby Clevertree apps sharing a video (on by default).</p>' +
       '<div class="menu-switch-row menu-gap">' +
+      '<button type="button" class="menu-switch" role="switch" data-role="watch-rm-switch" aria-checked="' +
+      (receiverMode ? "true" : "false") +
+      '"><span class="menu-switch-knob" aria-hidden="true"></span></button>' +
+      '<span class="menu-switch-text">Receiver mode</span></div>' +
+      '<p class="menu-hint">Arm as a display: RTP multicast auto-plays when a host broadcasts (off until you enable it).</p>' +
+      '<div class="menu-switch-row menu-gap">' +
+      '<button type="button" class="menu-switch" role="switch" data-role="watch-rm-boot-switch" aria-checked="' +
+      (p.receiverModeOnStartup ? "true" : "false") +
+      '"><span class="menu-switch-knob" aria-hidden="true"></span></button>' +
+      '<span class="menu-switch-text">Receiver mode on startup</span></div>' +
+      '<p class="menu-hint">Enter Receiver mode automatically when the app launches (off by default).</p>' +
+      '<div class="menu-switch-row menu-gap">' +
       '<button type="button" class="menu-switch" role="switch" data-role="watch-notify-switch" aria-checked="' +
       (p.notify ? "true" : "false") +
       '"><span class="menu-switch-knob" aria-hidden="true"></span></button>' +
@@ -1523,7 +1841,7 @@
       (p.autoConnect ? "true" : "false") +
       '"><span class="menu-switch-knob" aria-hidden="true"></span></button>' +
       '<span class="menu-switch-text">Auto-connect</span></div>' +
-      '<p class="menu-hint">Automatically join a new LAN broadcast (off by default).</p>' +
+      '<p class="menu-hint">Automatically join a new LAN cast (URL needs this; RTP uses Receiver mode presence).</p>' +
       '<div class="menu-switch-row menu-gap">' +
       '<button type="button" class="menu-cycle" data-role="watch-fs-cycle" data-mode="' +
       esc(p.remoteFullscreen) +
@@ -1564,6 +1882,15 @@
     wire("watch-lan-switch", "lanBroadcast");
     wire("watch-notify-switch", "notify");
     wire("watch-auto-switch", "autoConnect");
+    wire("watch-rm-boot-switch", "receiverModeOnStartup");
+    var rmBtn = rootEl.querySelector('[data-role="watch-rm-switch"]');
+    if (rmBtn) {
+      rmBtn.onclick = function () {
+        if (receiverMode) exitReceiverMode();
+        else enterReceiverMode();
+        rmBtn.setAttribute("aria-checked", receiverMode ? "true" : "false");
+      };
+    }
     var fsBtn = rootEl.querySelector('[data-role="watch-fs-cycle"]');
     if (fsBtn) {
       fsBtn.onclick = function () {
@@ -1584,6 +1911,9 @@
 
   function boot() {
     applyListenState();
+    if (readPrefs().receiverModeOnStartup) {
+      enterReceiverMode();
+    }
     if (typeof document !== "undefined") {
       document.addEventListener(
         "ct-video-upgraded",
@@ -1616,7 +1946,11 @@
     youtubePlayerLabel: youtubePlayerLabel,
     isHosting: isHosting,
     isFollowing: isFollowing,
+    isReceiverMode: isReceiverMode,
+    enterReceiverMode: enterReceiverMode,
+    exitReceiverMode: exitReceiverMode,
     onLanMessage: onLanMessage,
+    onRtpPresence: onRtpPresence,
     mountUi: mountUi,
     bindVideoButton: bindVideoButton,
     settingsHtml: settingsHtml,
@@ -1625,7 +1959,7 @@
     computeFollowTargetMs: computeFollowTargetMs,
     sendControl: sendControl,
     bindMediaElement: bindMediaElement,
-    requestSync: requestSync,
+    requestSync: requestSyncSafe,
     detectDelivery: detectDelivery,
     isYoutubeUrl: isYoutubeUrl,
     youtubeVideoId: youtubeVideoId,
@@ -1637,6 +1971,7 @@
     SYNC_READY_WAIT_MS: SYNC_READY_WAIT_MS,
     SYNC_REQ_TIMEOUT_MS: SYNC_REQ_TIMEOUT_MS,
     RTP_URL: RTP_URL,
+    RTP_PRESENCE_FOLLOW_ID: RTP_PRESENCE_FOLLOW_ID,
     DELIVERY: DELIVERY,
   };
 });

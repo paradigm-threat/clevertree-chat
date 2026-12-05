@@ -4,11 +4,26 @@ Synced play across nearby Clevertree apps — **not** screen cast. Delivery is *
 
 The device that taps **Watch together** / `startFromMedia` is the **master**. Followers never emit playback control (except optional one-shot **Sync**).
 
+## Receiver Mode
+
+**Receiver Mode** is an explicit “I’m a display” state (banner + **Exit receiver mode**). It is required for RTP presence autoplay.
+
+| Trigger | Effect |
+|---|---|
+| Settings → **Receiver mode** | Enter / exit now |
+| Settings → **Receiver mode on startup** | Enter on app boot (default off) |
+| **Join** / `autoConnect` | Enters Receiver Mode, then plays |
+| **Exit receiver mode** | Disarms probe, stops cinema, clears follow (Back alone does not exit) |
+
+**RTP while Receiver Mode is on:** peers listen to media multicast `239.255.77.89:5010` directly (`AndroidRoom.rtpPresence*`). Packets → `mc.play(rtp://…)`; ~4s silence → stop cinema but **stay** in Receiver Mode. Control-plane pause/seek is ignored — the stream is truth. **Sync** retunes the live edge. Host devices that are RTP-broadcasting never arm the presence probe (hairpin).
+
+**URL / YouTube** are not multicast presence — they still need Join or `autoConnect`. Startup alone does not auto-join CDN casts.
+
 ## Source → delivery
 
 | Source | Default | Watch together |
 |---|---|---|
-| SMB / DLNA / LAN library | **`rtp`** — host remux (no re-encode) → **one** multicast `rtp://239.255.77.89:5010` (≈ source bitrate); host cinema stays on file/proxy (+ ~2s display delay on cast/seek); peers tune in | Yes — Sync = retune live edge; auto-FS from `remoteFullscreen` |
+| SMB / DLNA / LAN library | **`rtp`** — host remux (no re-encode) → **one** multicast `rtp://239.255.77.89:5010` (≈ source bitrate); host cinema stays on file/proxy (+ ~4s display delay on cast/seek); Receiver Mode peers auto-tune on presence | Yes — Sync = retune live edge; auto-FS from `remoteFullscreen` |
 | Bunny / CDN / `https` | **`url`** — advertise origin URL; each peer fetches + decodes | Yes — control plane seek/pause as today |
 | YouTube | **Local play only** | **No** — no cast, no Join, no Sync controls |
 | Internet RTP | Later | — |
@@ -23,7 +38,8 @@ Bunny stays **URL sync** (no host HTTP re-proxy). YouTube never enters the LAN c
 |---|---|---|
 | `lanBroadcast` | on | Advertise when casting; discover nearby sessions |
 | `notify` | on | Now-playing strip (+ Android local notification when backgrounded) |
-| `autoConnect` | off | Auto Join when a LAN cast starts |
+| `autoConnect` | off | Auto Join when a LAN cast starts (enters Receiver Mode) |
+| `receiverModeOnStartup` | off | Enter Receiver Mode when the app launches |
 | `remoteFullscreen` | `enter` | How remotes handle host fullscreen (see below) |
 | `youtubePlayer` | `external` | Local YouTube only: open external app or in-app IFrame (see below) |
 
@@ -52,15 +68,15 @@ Room menu → Advanced → **YouTube player** (cycles External app \| In-app Web
 
 ## Protocol
 
-JSON over UDP multicast `239.255.77.88:38472` (Android `ClevertreeLan` / iOS `clevertreeLan`) and same-origin `BroadcastChannel` for multi-tab smoke tests.
+**Control plane:** JSON over UDP multicast `239.255.77.88:38472` (Android `ClevertreeLan` / iOS `clevertreeLan`) and same-origin `BroadcastChannel` for multi-tab smoke tests.
 
-**Media RTP** (SMB/DLNA hosts only): `239.255.77.89:5010` — distinct from the control group.
+**Media RTP** (SMB/DLNA hosts only): `239.255.77.89:5010` — distinct from the control group. Receiver Mode peers also **probe** this group for presence (any UDP = live).
 
 | `op` | When | Purpose |
 |---|---|---|
 | `start` | Host begins cast | Session + initial playhead + `fullscreen` + `delivery` |
-| `control` | Master seek / pause / resume / fullscreen | Force follower alignment once (URL); pause/resume only for RTP |
-| `stop` | Host ends cast | Peer `mc.stop()` + exit FS; tear down session; host stops RTP sout |
+| `control` | Master seek / pause / resume / fullscreen | Force follower alignment once (**URL**); ignored for RTP while Receiver Mode is on |
+| `stop` | Host ends cast | Peer stops cinema; Receiver Mode stays armed; host stops RTP sout |
 | `sync_req` | Peer taps **Sync** | Ask host for current playhead (followers only) |
 | `sync_res` | Host answers Sync | URL: one-shot compensated seek; RTP: retune (re-open `rtp://…`) |
 
@@ -154,22 +170,23 @@ Master seek storms are debounced ~150ms (`seeked` on the media element; native c
    If host **paused**: `targetMs = position_ms` (no lead)
 4. One `mc.seek(targetMs)` then pause/resume to match host
 
-**RTP delivery**: Sync re-opens the multicast URL (retune to live edge); no compensated seek. The host does **not** join its own multicast (Android hairpin often blacks the control TV). Sidecar alone sends one remuxed copy; host keeps file/proxy display and pauses ~2s on cast start and seek so it is closer to peer playout without doubling LAN bandwidth.
+**RTP delivery**: Sync re-opens the multicast URL (retune to live edge); no compensated seek. The host does **not** join its own multicast (Android hairpin often blacks the control TV). Sidecar alone sends one remuxed copy; host keeps file/proxy display and pauses ~4s on cast start and seek (match peer ~4s network/live-caching) so it is closer to peer playout without doubling LAN bandwidth. Weak TV peers (Hisense/Insignia) also get looser clock sync and no late-frame drops; if displayed frames show no life for 30s, cinema auto-exits.
 
 Overlapping Sync taps while a request is in flight are ignored (~3s timeout → soft fail).
 
 ## UI
 
 - **Watch together** on `ct-video` (explicit tap — playing alone does not advertise). Hidden / no-op for YouTube.
-- Receivers: now-playing strip with **Join**; Auto-connect when pref on. Strip shows `[RTP]` or `[URL]` while hosting. YouTube sessions are never listed.
-- While following: **Sync** button (`data-role="ct-watch-sync"`) + short status (Syncing… / Synced / Sync failed)
-- Host **Stop** (and native cinema stop) always sends `op: stop` so peers hard-stop; RTP sout is torn down
+- **Receiver Mode** banner: Waiting for broadcast / Receiving `[RTP|URL]` + **Exit receiver mode** (+ **Sync** when playing). Join remains for URL casts when notify is on.
+- Host strip shows `[RTP]` or `[URL]` while broadcasting.
+- Host **Stop** tears down RTP sout; peers in Receiver Mode stop cinema but stay armed.
 
 ## Android / iOS
 
-`AndroidRoom.lan*` / iOS `clevertreeLan` → `ClevertreeWatchTogether.onLanMessage`. Host apps need multicast permission where applicable.
+`AndroidRoom.lan*` / iOS `clevertreeLan` → `ClevertreeWatchTogether.onLanMessage`.  
+`AndroidRoom.rtpPresenceStart/Stop` → `ClevertreeWatchTogether.onRtpPresence({live})` (media group probe). Host apps need multicast permission where applicable.
 
-While native cinema (`ClevertreePlayer`) is active, room **root** key dispatch maps D-pad for cinema chrome (see [`android-app.md`](./android-app.md)). RTP broadcast uses `AndroidRoom.playerStartRtpBroadcast` / `playerStopRtpBroadcast` (libVLC duplicate display + RTP remux) — see [`android-libvlc.md`](./android-libvlc.md).
+While native cinema (`ClevertreePlayer`) is active, room **root** key dispatch maps D-pad for cinema chrome (see [`android-app.md`](./android-app.md)). RTP broadcast uses `AndroidRoom.playerStartRtpBroadcast` / `playerStopRtpBroadcast` (sidecar remux) — see [`android-libvlc.md`](./android-libvlc.md).
 
 ## Out of scope
 

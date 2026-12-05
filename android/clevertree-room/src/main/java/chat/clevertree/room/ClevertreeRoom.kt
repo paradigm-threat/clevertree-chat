@@ -229,6 +229,8 @@ fun ClevertreeRoom(
             dictate?.stop()
             dictate = null
             ClevertreePlayer.detach()
+            ClevertreeRtpPresence.stop()
+            ClevertreeRtpPresence.attach(null)
             ClevertreeLan.stop()
             ClevertreeLan.attach(null)
             ClevertreeSmb.closeAll()
@@ -285,6 +287,7 @@ fun ClevertreeRoom(
                     isFocusable = true
                     isFocusableInTouchMode = true
                     ClevertreeLan.attach(this)
+                    ClevertreeRtpPresence.attach(this)
                     ClevertreeNetworkBridge.attach(ctx.applicationContext, this)
                     setOnTouchListener { v, event ->
                         if (event.action == MotionEvent.ACTION_DOWN) {
@@ -364,6 +367,26 @@ fun ClevertreeRoom(
                                 if (json.isNullOrBlank()) return
                                 ClevertreeLan.send(json)
                             }
+
+                            /** Media RTP presence probe (Receiver Mode only). */
+                            @JavascriptInterface
+                            fun rtpPresenceStart() {
+                                mainHandler.post {
+                                    if (ClevertreePlayer.isRtpBroadcasting()) return@post
+                                    ClevertreeRtpPresence.start(ctx.applicationContext)
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun rtpPresenceStop() {
+                                mainHandler.post { ClevertreeRtpPresence.stop() }
+                            }
+
+                            @JavascriptInterface
+                            fun rtpPresenceRunning(): Boolean = ClevertreeRtpPresence.isRunning()
+
+                            @JavascriptInterface
+                            fun rtpPresenceLive(): Boolean = ClevertreeRtpPresence.isLive()
 
                             @JavascriptInterface
                             fun networkAvailable(): Boolean = ClevertreeNetworkBridge.available()
@@ -510,6 +533,7 @@ fun ClevertreeRoom(
             if (webView != null) {
                 webViewRef = webView
                 ClevertreeLan.attach(webView)
+                ClevertreeRtpPresence.attach(webView)
                 ClevertreeNetworkBridge.attach(context.applicationContext, webView)
                 ClevertreePlayer.attach(context.applicationContext, root, webView)
                 if (webView.url != url) {
