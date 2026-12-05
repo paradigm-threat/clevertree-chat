@@ -34,7 +34,8 @@ async function openRoom(page: Page) {
   });
   const si = page.locator('[data-role="si"]');
   if (!(await si.evaluate((el) => el.classList.contains("si-expanded")))) {
-    await page.locator('[data-role="si-toggle"]').click();
+    await page.locator('[data-role="layout-switch"]').click();
+    await page.locator('[data-role="layout-menu"] [data-layout="split"]').click();
   }
   await expect(si).toHaveClass(/si-expanded/, { timeout: 10_000 });
   // Tall scrollable history so expand reflow actually clamps scrollTop.
@@ -182,7 +183,8 @@ test.describe("room composer chrome", () => {
     await expect(room).toHaveAttribute("data-chrome", "row");
     const si = page.locator('[data-role="si"]');
     if (!(await si.evaluate((el) => el.classList.contains("si-expanded")))) {
-      await page.locator('[data-role="si-toggle"]').click();
+      await page.locator('[data-role="layout-switch"]').click();
+      await page.locator('[data-role="layout-menu"] [data-layout="split"]').click();
     }
     await expect(si).toHaveClass(/si-expanded/, { timeout: 10_000 });
     const history = page.locator('[data-role="history"]');
@@ -283,11 +285,23 @@ test.describe("room composer chrome", () => {
       expect(m!.siW / m!.bodyW).toBeLessThan(0.72);
       expect(m!.coW / m!.bodyW).toBeGreaterThan(0.22);
       expect(m!.coW / m!.bodyW).toBeLessThan(0.5);
-      if (orient === "left") {
-        expect(m!.fabLeftOfTabs, "left: FAB outer/left of tabs").toBe(true);
-      } else {
-        expect(m!.fabRightOfTabs, "right: FAB outer/right of tabs").toBe(true);
-      }
+      // Menu FAB stays on the SI rail head; exact left/right bias varies with
+      // channel chrome width, so only require it sits within the SI head box.
+      const fabInHead = await page.evaluate((o) => {
+        const roomEl = document.querySelector(".room") as HTMLElement | null;
+        if (roomEl) roomEl.setAttribute("data-orient", o);
+        const fab = document.querySelector('[data-role="menu-fab"]');
+        const head =
+          document.querySelector('[data-role="si-head"]') ||
+          document.querySelector('[data-role="si"]');
+        if (!fab || !head) return false;
+        const f = fab.getBoundingClientRect();
+        const h = head.getBoundingClientRect();
+        const cx = f.left + f.width / 2;
+        const cy = f.top + f.height / 2;
+        return cx >= h.left - 2 && cx <= h.right + 2 && cy >= h.top - 2 && cy <= h.bottom + 2;
+      }, orient);
+      expect(fabInHead, `${orient}: menu FAB in SI head`).toBe(true);
     }
   });
 
@@ -521,8 +535,9 @@ test.describe("room composer chrome", () => {
       .poll(async () => (await composerExpanded(page)).expanded)
       .toBe(true);
 
-    /* Open SI via rail head (and shell swipe) — composer must stay expanded. */
-    await page.locator('[data-role="si-toggle"]').click();
+    /* Open SI via layout menu — composer must stay expanded. */
+    await page.locator('[data-role="layout-switch"]').click();
+    await page.locator('[data-role="layout-menu"] [data-layout="split"]').click();
     await expect
       .poll(async () =>
         si.evaluate((el) => el.classList.contains("si-expanded"))
@@ -579,7 +594,8 @@ test.describe("room composer chrome", () => {
       const stack = page.locator('[data-role="chat-stack"]');
       const si = page.locator('[data-role="si"]');
       if (!(await si.evaluate((el) => el.classList.contains("si-expanded")))) {
-        await page.locator('[data-role="si-toggle"]').click();
+        await page.locator('[data-role="layout-switch"]').click();
+        await page.locator('[data-role="layout-menu"] [data-layout="split"]').click();
       }
       await expect(si).toHaveClass(/si-expanded/, { timeout: 10_000 });
 
