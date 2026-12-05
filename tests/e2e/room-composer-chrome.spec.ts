@@ -602,6 +602,35 @@ test.describe("room composer chrome", () => {
 });
 
 
+test.describe("chat toggle from SI-only", () => {
+  test("Chat button leaves SI-only layout and shows the chat column", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 640 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem("clevertree.room.layoutMode", "si");
+        localStorage.setItem("clevertree.room.chatOpen.v1", "0");
+      } catch (_) {}
+    });
+    await page.goto(liveUrl());
+    const room = page.locator(".room, .ct-room").first();
+    await expect(room).toBeVisible({ timeout: 15_000 });
+    await expect(room).toHaveAttribute("data-layout", "si");
+    const btn = page.locator('[data-role="ext-open"]');
+    const stack = page.locator('[data-role="chat-stack"]');
+    await expect(btn).toHaveAttribute("aria-pressed", "false");
+    await expect(stack).toBeHidden();
+
+    await btn.click();
+    await expect(room).toHaveAttribute("data-layout", "split");
+    await expect(room).toHaveAttribute("data-chat", "shown");
+    await expect(btn).toHaveAttribute("aria-pressed", "true");
+    await expect(stack).toBeVisible({ timeout: 10_000 });
+  });
+});
+
 test.describe("channel switch placeholder", () => {
   test("switching #flashback → #web swaps the composer prompt", async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 640 });

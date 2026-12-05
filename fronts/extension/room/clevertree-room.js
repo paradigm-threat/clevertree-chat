@@ -7653,11 +7653,13 @@
       else syncChatLifecycle();
     }
 
-    /* Chat column toggle — fixed "Chat" label; pressed = visible. */
+    /* Chat column toggle — fixed "Chat" label; pressed = visible.
+     * SI-only layout CSS-hides chat even if chatHidden is false — treat that
+     * as not shown so the button does not look stuck on. */
     function syncExtOpenBtn() {
       if (!extOpenBtn) return;
       extOpenBtn.hidden = false;
-      var shown = !state.chatHidden;
+      var shown = !state.chatHidden && state.layoutMode !== "si";
       extOpenBtn.textContent = tr("rail.chat");
       extOpenBtn.setAttribute("aria-label", tr("rail.chat"));
       extOpenBtn.setAttribute("aria-pressed", shown ? "true" : "false");
@@ -7962,7 +7964,20 @@
     }
 
     function onExtOpenBtnClick() {
-      setChatHidden(!state.chatHidden);
+      /*
+       * data-layout="si" forces .chat-stack { display:none }, so flipping
+       * chatHidden alone looks like a dead Chat button. Leave SI-only via
+       * split when revealing chat; leave chat-only via SI when hiding it.
+       */
+      var reveal = state.chatHidden || state.layoutMode === "si";
+      if (reveal) {
+        if (state.layoutMode === "si") setLayoutMode("split");
+        else setChatHidden(false);
+      } else if (state.layoutMode === "chat") {
+        setLayoutMode("si");
+      } else {
+        setChatHidden(true);
+      }
       /* Persist for page/embed hosts; never for the extension side panel. */
       if (mode !== "sidepanel") writeChatOpenPref(!state.chatHidden);
     }

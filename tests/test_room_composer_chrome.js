@@ -140,13 +140,15 @@ assert.ok(
     /rail\.chat/.test(roomJs) &&
     /setChatHidden/.test(roomJs) &&
     /onExtOpenBtnClick/.test(roomJs) &&
+    /layoutMode === "si"\) setLayoutMode\("split"\)/.test(roomJs) &&
+    /layoutMode !== "si"/.test(roomJs) &&
     !/probeExtPresence/.test(roomJs) &&
     !/ext-open-menu/.test(roomJs) &&
     !/probeExtHandoff/.test(roomJs) &&
     !/textContent = "Open Chat"/.test(roomJs) &&
     !/setExtPanelOpen/.test(roomJs) &&
     !/chrome\.runtime\.sendMessage/.test(roomJs),
-  "Chat rail toggle is the user control; the page does not detect the extension"
+  "Chat rail toggle leaves SI-only layout and does not detect the extension"
 );
 assert.ok(
   /function animateColumnToggle\(/.test(roomJs) &&
