@@ -4007,7 +4007,23 @@
     try {
       window.addEventListener("message", function (ev) {
         var d = ev && ev.data;
-        if (!d || d.source !== "clevertree-chat-extension") return;
+        if (!d) return;
+        /* clevos tip embed: prefer local mesh history + SI cache before remote backends. */
+        if (d.source === "clevos" && d.type === "clevos.si.prefer") {
+          state.preferLocalHistory = d.preferLocalHistory !== false;
+          state.preferSiCache = d.preferSiCache !== false;
+          if (d.mcpBase) state.clevosMcpBase = String(d.mcpBase).replace(/\/$/, "");
+          if (d.meshHistoryUrl) state.clevosMeshHistoryUrl = String(d.meshHistoryUrl);
+          if (d.siCacheBase) state.clevosSiCacheBase = String(d.siCacheBase);
+          /* Non-blocking: re-order history bases (local mirrors before pub1) and refresh. */
+          try {
+            if (typeof fetchFilteredHistory === "function") {
+              void fetchFilteredHistory({});
+            }
+          } catch (ePref) {}
+          return;
+        }
+        if (d.source !== "clevertree-chat-extension") return;
         if (d.type === "clevertree.extension.ready" && d.id) {
           rememberExtensionId(d.id);
           maybePullIdentityHub();
@@ -9868,6 +9884,11 @@
         seen[s] = true;
         out.push(s);
       }
+      /* clevos / local mesh: keep mirror + apiBase ahead of remote pub1. */
+      var preferLocal =
+        state.preferLocalHistory === true ||
+        opts.preferLocalHistory === true ||
+        !!state.clevosMcpBase;
       var mirrors = state.mirrors || opts.mirrors || [];
       for (var i = 0; i < mirrors.length; i++) {
         try {
@@ -9883,12 +9904,11 @@
       }
       var base = apiBase();
       if (base) pushBase(base.replace(/\/$/, "") + "/chat/api/history");
-      /* Durable chat-edge history SoT — prefer pub1 (api.clevertree has no history route). */
+      /* Durable chat-edge history SoT — prefer pub1 unless local mesh/SI prefer is on. */
       pushBase("https://pub1.relaygateway.net/chat/api/history");
-      /* Put pub1 first so we don't burn a round-trip on HTML from api.clevertree. */
       var pub1 = "https://pub1.relaygateway.net/chat/api/history";
       var pub1Idx = out.indexOf(pub1);
-      if (pub1Idx > 0) {
+      if (!preferLocal && pub1Idx > 0) {
         out.splice(pub1Idx, 1);
         out.unshift(pub1);
       }

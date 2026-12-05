@@ -502,6 +502,122 @@ def _maybe_staff_proposes(
     return [p for p in proposed if p]
 
 
+def _si_mcp_base() -> str:
+    raw = (
+        os.environ.get("CLEVERTREE_SI_MCP")
+        or os.environ.get("CLEVOS_MCP_BASE")
+        or os.environ.get("RELAY_SI_MCP")
+        or "http://127.0.0.1:8080"
+    ).strip()
+    return raw.rstrip("/").removesuffix("/api/mcp/clevos-os")
+
+
+def _mcp_tool(name: str, arguments: dict[str, Any], *, timeout: float = 1.5) -> dict[str, Any] | None:
+    """Best-effort local clevos OS MCP call (prefer before remote backends)."""
+    try:
+        import urllib.error
+        import urllib.request
+    except Exception:
+        return None
+    base = _si_mcp_base()
+    url = f"{base}/api/mcp/clevos-os"
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=body,
+        headers={"content-type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception as exc:
+        log.debug("si mcp %s failed: %s", name, exc)
+        return None
+    try:
+        text = raw["result"]["content"][0]["text"]
+        data = json.loads(text)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def try_local_si_prefer(focus: str) -> dict[str, Any] | None:
+    """Prefer local SI routine cache (+ mesh history signal) before remote backends.
+
+    Returns a synthetic answer dict on HIT, else None.
+    """
+    ask = (focus or "").strip()
+    if not ask:
+        return None
+    classified = _mcp_tool("si_classify", {"ask": ask})
+    if not classified:
+        return None
+    if classified.get("kind") == "non_os" or not classified.get("template_id"):
+        mesh = _mcp_tool("si_mesh_history", {"ask": ask, "limit": 16})
+        if mesh and mesh.get("available") and mesh.get("events"):
+            lines = []
+            for ev in mesh.get("events") or []:
+                if not isinstance(ev, dict):
+                    continue
+                text = str(ev.get("text") or "").strip()
+                if text:
+                    lines.append(f"{ev.get('account') or '?'}: {text}")
+            if lines:
+                summary = "Local mesh history (preferred before remote backends):\n" + "\n".join(
+                    lines[:12]
+                )
+                return {
+                    "verdict": "on_topic",
+                    "irc_summary": "Answered from local mesh history (SI prefer).",
+                    "markdown": "# Local mesh history\n\n" + summary,
+                    "source": "mesh",
+                    "prefer": "local",
+                }
+        return None
+    lookup = _mcp_tool(
+        "si_cache_lookup",
+        {
+            "template_id": classified.get("template_id"),
+            "slots": classified.get("slots") or {},
+        },
+    )
+    if not lookup or lookup.get("status") != "HIT":
+        return None
+    plan = lookup.get("plan") or {}
+    summary = str(plan.get("summary") or lookup.get("summary") or "").strip()
+    steps = plan.get("steps") if isinstance(plan, dict) else None
+    md_steps = ""
+    if isinstance(steps, list) and steps:
+        md_steps = "\n".join(
+            f"- `{s.get('tool')}`"
+            + (" (confirm)" if s.get("confirm_required") else "")
+            for s in steps
+            if isinstance(s, dict)
+        )
+    return {
+        "verdict": "on_topic",
+        "irc_summary": summary or f"SI cache HIT ({lookup.get('source') or 'local'}).",
+        "markdown": (
+            f"# SI cache HIT ({lookup.get('source') or 'local'})\n\n"
+            f"{summary or '(plan)'}\n\n"
+            f"## MCP plan\n{md_steps or '_no steps_'}\n"
+        ),
+        "source": lookup.get("source") or "local",
+        "prefer": "local",
+        "template_id": classified.get("template_id"),
+        "plan": plan,
+        "confirm_required": bool(lookup.get("confirm_required")),
+    }
+
+
 def process_job(job: dict[str, Any], *, reply: ReplyFn | None = None) -> dict[str, Any]:
     job_path = job.get("_job_path")
     if not job_path:
@@ -518,6 +634,37 @@ def process_job(job: dict[str, Any], *, reply: ReplyFn | None = None) -> dict[st
             return {"ok": False, "reason": "job_disabled"}
     except Exception:
         pass
+
+    # Prefer local SI cache / mesh history before claiming remote backend quota.
+    local_hit = try_local_si_prefer(focus)
+    if local_hit:
+        mark_job(job_path, "leased")
+        irc_summary = str(local_hit.get("irc_summary") or "SI cache HIT.")
+        markdown = str(local_hit.get("markdown") or irc_summary)
+        if reply is not None:
+            try:
+                reply(topic, f"SI: {irc_summary}", "clevertree-si")
+            except Exception:
+                pass
+        mark_job(
+            job_path,
+            "done",
+            result={
+                "prefer": "local",
+                "source": local_hit.get("source"),
+                "template_id": local_hit.get("template_id"),
+                "irc_summary": irc_summary,
+            },
+        )
+        return {
+            "ok": True,
+            "id": job.get("id"),
+            "prefer": "local",
+            "source": local_hit.get("source"),
+            "irc_summary": irc_summary,
+            "markdown": markdown,
+            "skipped_remote_backend": True,
+        }
 
     # Claim a soft Free-tier slot now (not at enqueue time).
     gate = quota.consume_investigate(topic)
