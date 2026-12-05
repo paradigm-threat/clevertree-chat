@@ -20,12 +20,23 @@ function liveUrl() {
 async function openRoom(page: Page) {
   await page.setViewportSize({ width: 390, height: 720 });
   await page.emulateMedia({ reducedMotion: "reduce" });
+  // Simple Max defaults to chat-only layout; chrome regressions need SI visible.
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem("clevertree.room.layoutMode", "split");
+    } catch (_) {}
+  });
   await page.goto(liveUrl());
   const room = page.locator(".room, .ct-room").first();
   await expect(room).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-role="draft"]')).toBeVisible({
     timeout: 15_000,
   });
+  const si = page.locator('[data-role="si"]');
+  if (!(await si.evaluate((el) => el.classList.contains("si-expanded")))) {
+    await page.locator('[data-role="si-toggle"]').click();
+  }
+  await expect(si).toHaveClass(/si-expanded/, { timeout: 10_000 });
   // Tall scrollable history so expand reflow actually clamps scrollTop.
   await page.evaluate(() => {
     const stream = document.querySelector('[data-role="stream"]');
@@ -128,7 +139,10 @@ test.describe("room composer chrome", () => {
     await history.click({ position: { x: 24, y: 40 } });
     await expect(composer).toHaveClass(/composer-expanded/);
     await expect(si).toHaveClass(/si-expanded/);
-    await expect(page.locator('[data-role="ai-body"]')).toBeVisible();
+    // With SI markdown loaded, browse panes replace the empty ai-body strip.
+    await expect(
+      page.locator('[data-role="si-panes"], [data-role="ai-body"]').first()
+    ).toBeVisible();
   });
 
   test("composebox click expands and remains expanded after delay", async ({
@@ -157,10 +171,20 @@ test.describe("room composer chrome", () => {
   }) => {
     await page.setViewportSize({ width: 1100, height: 640 });
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem("clevertree.room.layoutMode", "split");
+      } catch (_) {}
+    });
     await page.goto(liveUrl());
     const room = page.locator(".room, .ct-room").first();
     await expect(room).toBeVisible({ timeout: 15_000 });
     await expect(room).toHaveAttribute("data-chrome", "row");
+    const si = page.locator('[data-role="si"]');
+    if (!(await si.evaluate((el) => el.classList.contains("si-expanded")))) {
+      await page.locator('[data-role="si-toggle"]').click();
+    }
+    await expect(si).toHaveClass(/si-expanded/, { timeout: 10_000 });
     const history = page.locator('[data-role="history"]');
     await history.click({ position: { x: 40, y: 40 } });
     /* Landscape/desktop keeps the composer expanded when the draft blurs. */
@@ -480,6 +504,11 @@ test.describe("room composer chrome", () => {
   test("landscape: opening SI keeps composer expanded", async ({ page }) => {
     await page.setViewportSize({ width: 844, height: 390 });
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem("clevertree.room.layoutMode", "chat");
+      } catch (_) {}
+    });
     await page.goto(liveUrl());
     const history = page.locator('[data-role="history"]');
     const composer = page.locator('[data-role="composer"]');
@@ -493,12 +522,15 @@ test.describe("room composer chrome", () => {
       .toBe(true);
 
     /* Open SI via rail head (and shell swipe) — composer must stay expanded. */
-    await siHead.click({ position: { x: 80, y: 12 } });
+    await page.locator('[data-role="si-toggle"]').click();
     await expect
       .poll(async () =>
         si.evaluate((el) => el.classList.contains("si-expanded"))
       )
       .toBe(true);
+    await expect(composer).toHaveClass(/composer-expanded/);
+    // Also exercise the SI head after open.
+    await siHead.click({ position: { x: 80, y: 12 } });
     await expect(composer).toHaveClass(/composer-expanded/);
 
     /* Landscape keeps the SI column open after history interaction. */
@@ -535,24 +567,33 @@ test.describe("room composer chrome", () => {
     }) => {
       await page.setViewportSize(size);
       await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.addInitScript(() => {
+        try {
+          localStorage.setItem("clevertree.room.layoutMode", "split");
+        } catch (_) {}
+      });
       await page.goto(liveUrl());
       const room = page.locator(".room, .ct-room").first();
       await expect(room).toBeVisible({ timeout: 15_000 });
       const btn = page.locator('[data-role="ext-open"]');
       const stack = page.locator('[data-role="chat-stack"]');
       const si = page.locator('[data-role="si"]');
+      if (!(await si.evaluate((el) => el.classList.contains("si-expanded")))) {
+        await page.locator('[data-role="si-toggle"]').click();
+      }
+      await expect(si).toHaveClass(/si-expanded/, { timeout: 10_000 });
 
-      /* Always visible; starts as Hide chat when the extension is absent. */
+      /* Toggle label is always "Chat"; pressed = chat shown. */
       await expect(btn).toBeVisible();
-      await expect(btn).toHaveText("Hide chat");
-      await expect(btn).toHaveAttribute("aria-expanded", "true");
+      await expect(btn).toHaveText("Chat");
+      await expect(btn).toHaveAttribute("aria-pressed", "true");
       const before = await si.boundingBox();
       expect(before).toBeTruthy();
 
       await btn.click();
       await expect(room).toHaveAttribute("data-chat", "hidden");
-      await expect(btn).toHaveText("Show chat");
-      await expect(btn).toHaveAttribute("aria-expanded", "false");
+      await expect(btn).toHaveText("Chat");
+      await expect(btn).toHaveAttribute("aria-pressed", "false");
       await expect(btn).toBeVisible();
       await expect(stack).toBeHidden();
       const hidden = await si.boundingBox();
@@ -563,7 +604,7 @@ test.describe("room composer chrome", () => {
 
       await btn.click();
       await expect(room).toHaveAttribute("data-chat", "shown");
-      await expect(btn).toHaveText("Hide chat");
+      await expect(btn).toHaveAttribute("aria-pressed", "true");
       await expect(stack).toBeVisible();
     });
   }
