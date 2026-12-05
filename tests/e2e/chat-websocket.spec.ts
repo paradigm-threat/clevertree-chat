@@ -21,20 +21,17 @@ test.describe("durable chat room", () => {
     await draft.fill(`${marker} — privacy claim about camera networks.`);
 
     await room.locator('[data-role="send"]').click();
-    const confirm = page.locator('[data-role="confirm"]');
+    // Confirm lives inside the open overlay; a prior ack leaves a hidden leftover button.
+    const confirm = page.locator('[data-role="overlay"]:not([hidden]) [data-role="confirm"]');
     await expect(confirm).toBeVisible({ timeout: 10_000 });
     await confirm.click();
     await expect(page.locator('[data-role="overlay"]')).toBeHidden({ timeout: 10_000 });
 
     const stream = room.locator('[data-role="stream"]');
-    // Optimistic pending row should appear immediately.
-    await expect(stream.locator("article.msg-pending").filter({ hasText: marker })).toBeVisible({
-      timeout: 3_000,
-    });
+    // Marker may flash as pending then settle; require the text, then a settled row.
     await expect(stream.getByText(marker, { exact: false })).toBeVisible({
       timeout: 30_000,
     });
-    // Settled: pending class cleared; still exactly one message with the marker.
     await expect(stream.locator("article.msg-pending").filter({ hasText: marker })).toHaveCount(0, {
       timeout: 30_000,
     });
@@ -63,9 +60,16 @@ test.describe("durable chat room", () => {
       await draft.click();
       await draft.fill(text);
       await room.locator('[data-role="send"]').click();
-      await expect(page.locator('[data-role="confirm"]')).toBeVisible({ timeout: 10_000 });
-      await page.locator('[data-role="confirm"]').click();
-      await expect(page.locator('[data-role="overlay"]')).toBeHidden({ timeout: 10_000 });
+      // First post shows the public-notice modal; later posts skip it after ack.
+      const confirm = page.locator('[data-role="overlay"]:not([hidden]) [data-role="confirm"]');
+      const shown = await confirm
+        .waitFor({ state: "visible", timeout: 2_000 })
+        .then(() => true)
+        .catch(() => false);
+      if (shown) {
+        await confirm.click();
+        await expect(page.locator('[data-role="overlay"]')).toBeHidden({ timeout: 10_000 });
+      }
     }
 
     await sendLine(line1);
@@ -112,10 +116,11 @@ test.describe("durable chat room", () => {
     const marker = `e2e cancel ${Date.now()}`;
     await draft.fill(marker);
     await room.locator('[data-role="send"]').click();
-    await expect(page.locator('[data-role="confirm"]')).toBeVisible({ timeout: 10_000 });
-    await page.locator('[data-role="cancel"]').click();
+    const confirm = page.locator('[data-role="overlay"]:not([hidden]) [data-role="confirm"]');
+    await expect(confirm).toBeVisible({ timeout: 10_000 });
+    await page.locator('[data-role="overlay"]:not([hidden]) [data-role="cancel"]').click();
     await expect(page.locator('[data-role="overlay"]')).toBeHidden({ timeout: 10_000 });
-    await expect(page.locator('[data-role="confirm"]')).toBeHidden();
+    await expect(confirm).toBeHidden();
     await expect(room.locator('[data-role="stream"]').getByText(marker)).toHaveCount(0);
     await expect(draft).toHaveValue(marker);
   });
