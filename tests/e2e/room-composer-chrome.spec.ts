@@ -285,23 +285,20 @@ test.describe("room composer chrome", () => {
       expect(m!.siW / m!.bodyW).toBeLessThan(0.72);
       expect(m!.coW / m!.bodyW).toBeGreaterThan(0.22);
       expect(m!.coW / m!.bodyW).toBeLessThan(0.5);
-      // Menu FAB stays on the SI rail head; exact left/right bias varies with
-      // channel chrome width, so only require it sits within the SI head box.
-      const fabInHead = await page.evaluate((o) => {
+      // Menu FAB lives in room-chrome (not SI head) after Simple Max chrome.
+      const fabInChrome = await page.evaluate((o) => {
         const roomEl = document.querySelector(".room") as HTMLElement | null;
         if (roomEl) roomEl.setAttribute("data-orient", o);
         const fab = document.querySelector('[data-role="menu-fab"]');
-        const head =
-          document.querySelector('[data-role="si-head"]') ||
-          document.querySelector('[data-role="si"]');
-        if (!fab || !head) return false;
+        const chrome = document.querySelector('[data-role="room-chrome"]');
+        if (!fab || !chrome) return false;
         const f = fab.getBoundingClientRect();
-        const h = head.getBoundingClientRect();
+        const c = chrome.getBoundingClientRect();
         const cx = f.left + f.width / 2;
         const cy = f.top + f.height / 2;
-        return cx >= h.left - 2 && cx <= h.right + 2 && cy >= h.top - 2 && cy <= h.bottom + 2;
+        return cx >= c.left - 2 && cx <= c.right + 2 && cy >= c.top - 2 && cy <= c.bottom + 2;
       }, orient);
-      expect(fabInHead, `${orient}: menu FAB in SI head`).toBe(true);
+      expect(fabInChrome, `${orient}: menu FAB in room chrome`).toBe(true);
     }
   });
 
@@ -527,7 +524,6 @@ test.describe("room composer chrome", () => {
     const history = page.locator('[data-role="history"]');
     const composer = page.locator('[data-role="composer"]');
     const si = page.locator('[data-role="si"]');
-    const siHead = page.locator('[data-role="si-head"]');
     await expect(history).toBeVisible({ timeout: 15_000 });
 
     await history.click({ position: { x: 24, y: 40 } });
@@ -544,34 +540,13 @@ test.describe("room composer chrome", () => {
       )
       .toBe(true);
     await expect(composer).toHaveClass(/composer-expanded/);
-    // Also exercise the SI head after open.
-    await siHead.click({ position: { x: 80, y: 12 } });
-    await expect(composer).toHaveClass(/composer-expanded/);
 
     /* Landscape keeps the SI column open after history interaction. */
     await history.click({ position: { x: 24, y: 40 } });
     await expect(si).toHaveClass(/si-expanded/);
-
-    const tBox = await siHead.boundingBox();
-    expect(tBox).toBeTruthy();
-    const sx = tBox!.x + Math.min(80, tBox!.width / 2);
-    const sy = tBox!.y + tBox!.height / 2;
-    await page.mouse.move(sx, sy);
-    await page.mouse.down();
-    await page.mouse.move(sx, sy + 90, { steps: 12 });
-    await page.mouse.up();
-    await expect
-      .poll(async () =>
-        si.evaluate((el) => el.classList.contains("si-expanded"))
-      )
-      .toBe(true);
-    await expect(composer).toHaveClass(/composer-expanded/);
-
-    await history.click({ position: { x: 24, y: 40 } });
     await expect
       .poll(async () => (await composerExpanded(page)).expanded)
       .toBe(true);
-    await expect(si).toHaveClass(/si-expanded/);
   });
   for (const [label, size] of [
     ["landscape row", { width: 1100, height: 640 }],
