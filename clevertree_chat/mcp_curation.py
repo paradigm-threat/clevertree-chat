@@ -738,6 +738,13 @@ def check_updates(
             since_epoch=since_epoch, tip_filter=tip_filter, limit=max_alerts
         )
         next_cur = 0
+        # Match journal path: prior_actions is count-only (list → {count:N})
+        for row in alerts:
+            prior = row.get("prior_actions")
+            if isinstance(prior, list):
+                row["prior_actions"] = {"count": len(prior)}
+            elif not isinstance(prior, dict) or "count" not in prior:
+                row["prior_actions"] = {"count": 0}
 
     queue_counts: dict[str, int] = {}
     if include_queues:

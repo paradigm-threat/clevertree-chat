@@ -121,6 +121,19 @@ class AclTests(unittest.TestCase):
 
 
 class CheckUpdatesTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        (root / "live").mkdir()
+        self.env = mock.patch.dict(
+            os.environ,
+            {"CLEVERTREE_LIVE_ROOT": str(root / "live")},
+            clear=False,
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
     def test_check_updates_shape(self):
         out = mcp_curation.call_tool("check_updates", {"cursor": "0", "limit": 10})
         self.assertTrue(out.get("ok"))
@@ -142,6 +155,24 @@ class CheckUpdatesTests(unittest.TestCase):
             self.assertNotIn("ids", prior)
             self.assertNotIn("sample_ids", out["alerts"][0])
 
+    def test_check_updates_fallback_prior_actions_are_count_only(self):
+        """Legacy ring fallback must normalize prior_actions like the journal path."""
+        from clevertree_chat import irc_log_cache
+
+        tip_dir = Path(os.environ["CLEVERTREE_LIVE_ROOT"]) / "irc-logs" / "web"
+        tip_dir.mkdir(parents=True)
+        # Force journal-empty fallback with one IRC row
+        with mock.patch.object(irc_log_cache, "recent", return_value=[
+            {"body": "hello from ci", "ts": "2026-12-05T00:00:00Z", "_epoch": 1e12}
+        ]):
+            out = mcp_curation.call_tool("check_updates", {"cursor": "0", "limit": 10})
+        self.assertTrue(out.get("ok"))
+        self.assertTrue(out.get("fallback") or out.get("alerts"))
+        if out.get("alerts"):
+            prior = out["alerts"][0].get("prior_actions") or {}
+            self.assertIsInstance(prior, dict)
+            self.assertIn("count", prior)
+            self.assertNotIsInstance(prior, list)
 
 class QueueItemTests(unittest.TestCase):
     def setUp(self):
