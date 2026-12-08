@@ -140,13 +140,22 @@ class ChatHandler(SimpleHTTPRequestHandler):
         return None
 
     def end_headers(self):
-        # This host is API + embed UI — indexing SoT is clevertree.chat (Vercel).
+        # This host is API + embed UI — indexing SoT is clevertree.chat (marketing).
         self.send_header("X-Robots-Tag", "noindex, nofollow")
         # Room embeds (MyProblem / Flashback / extension) fetch SI fixtures + fronts cross-origin.
-        path = urlparse(self.path).path or "/"
+        parsed = urlparse(self.path)
+        path = parsed.path or "/"
         if path.startswith("/fixtures/") or path.startswith("/fronts/"):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+        # Versioned room/site-chrome assets are immutable; cut Hobby CDN revalidation.
+        if path.startswith("/fronts/room/") or path.startswith("/fronts/site-chrome/"):
+            if parsed.query and "v=" in parsed.query:
+                self.send_header(
+                    "Cache-Control", "public, max-age=31536000, immutable"
+                )
+            else:
+                self.send_header("Cache-Control", "public, max-age=86400")
         super().end_headers()
 
     def do_OPTIONS(self):
