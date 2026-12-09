@@ -4,6 +4,10 @@
  *   <ct-carousel src="/hooks/client/si/showing.json" open="tab" mode="grid"></ct-carousel>
  *   <ct-video src="https://…/movie.mp4" label="Watch"></ct-video>
  *   <ct-playlist src="/hooks/client/lobby/lobby.m3u" autoplay="1" theme="system"></ct-playlist>
+ *   <ct-music src="https://clevos-music.b-cdn.net/playlists/lobby.m3u"
+ *            catalog="https://clevos-music.b-cdn.net/catalog/browse.jsonl"
+ *            open="popup" autoplay="1"></ct-music>
+ *     Minimal bar (prev / play-pause / next / expand) + sheet with queue + catalog browser.
  *   <ct-affirm key="the-dream" kind="movie"> …children… </ct-affirm>
  *     Covers (and does not mount) its children until the viewer confirms.
  *     Per-key ack: localStorage clevertree.affirm.v1.<key>. Global opt-out:
@@ -96,6 +100,7 @@
     "ct-carousel",
     "ct-video",
     "ct-playlist",
+    "ct-music",
     "ct-affirm",
     "ct-channel",
     "ct-health",
@@ -117,6 +122,8 @@
     tracks: 1,
     subtitles: 1,
     "setup-href": 1,
+    catalog: 1,
+    "library-src": 1,
     // ct-affirm
     key: 1,
     body: 1,
@@ -136,7 +143,7 @@
   };
   // One regex for open, self-closing and close tags (group 1 = "/" for close).
   var CT_TAG_RE =
-    /<(\/?)(ct-carousel|ct-video|ct-playlist|ct-affirm|ct-channel|ct-health|ct-mail|ct-mcp-auth|ct-map|ct-weather)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
+    /<(\/?)(ct-carousel|ct-video|ct-playlist|ct-music|ct-affirm|ct-channel|ct-health|ct-mail|ct-mcp-auth|ct-map|ct-weather)\b((?:[^<>"']|"[^"]*"|'[^']*')*?)(\/?)>/gi;
   // ct-affirm is the only container tag: its children are normal (escaped)
   // markdown plus other allowlisted ct-* tags. Depth is capped.
   var AFFIRM_MAX_DEPTH = 3;
@@ -418,9 +425,26 @@
   /* Custom elements (browser only)                                     */
   /* ------------------------------------------------------------------ */
 
-  var STYLE_ID = "ct-builtins-style-v15";
+  var STYLE_ID = "ct-builtins-style-v16";
   var CSS =
-    "ct-carousel,ct-video,ct-playlist{display:block;margin:14px 0}" +
+    "ct-carousel,ct-video,ct-playlist,ct-music{display:block;margin:14px 0}" +
+    "ct-music .ct-music-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap}" +
+    "ct-music .ct-music-bar .ct-transport{display:flex;align-items:center;gap:2px}" +
+    "ct-music .ct-music-bar button.ct-btn.ct-icon{" +
+    "appearance:none;border:0;background:transparent;color:inherit;width:36px;height:36px;" +
+    "border-radius:18px;cursor:pointer;font-size:14px;line-height:1}" +
+    "ct-music .ct-music-bar button.ct-btn.ct-icon:hover{background:color-mix(in srgb,currentColor 10%,transparent)}" +
+    "ct-music .ct-music-bar button.ct-btn.ct-icon[data-ct=\"play\"]{" +
+    "background:color-mix(in srgb,#39855e 18%,transparent);font-weight:600}" +
+    "ct-music .ct-music-now{flex:1;min-width:0;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+    "ct-music .ct-music-now.is-idle,ct-music .ct-music-now.is-status{opacity:0.7}" +
+    "ct-music .ct-music-now.is-error{color:#b42318}" +
+    "ct-music .ct-music-embed{margin-top:10px}" +
+    "ct-music dialog.ct-music-dialog{" +
+    "border:1px solid color-mix(in srgb,currentColor 20%,transparent);border-radius:10px;" +
+    "padding:12px;max-width:min(920px,96vw);width:100%;color:inherit;" +
+    "background:var(--panel,#111);}" +
+    "ct-music dialog.ct-music-dialog::backdrop{background:rgba(0,0,0,0.45)}" +
     /* ct-affirm: cover card (children are unmounted until confirmed) */
     "ct-affirm{display:block;margin:14px 0}" +
     'ct-affirm[data-state="revealed"]{margin:0}' +
@@ -2467,6 +2491,415 @@
         }
       }
       customElements.define("ct-playlist", CtPlaylist);
+    }
+
+    /* ---------- ct-music (minimal bar + library sheet) ---------- */
+    var MUSIC_QUEUE_KEY = "clevertree.music.queue.v1";
+    var MUSIC_PLAYLISTS_KEY = "clevertree.music.playlists.v1";
+    var MUSIC_DEFAULT_CATALOG =
+      "https://clevos-music.b-cdn.net/catalog/browse.jsonl";
+    var MUSIC_DEFAULT_LIBRARY_SRC =
+      "https://clevos-music.b-cdn.net/hooks/client/library/library.js";
+
+    function musicReadJson(key, fallback) {
+      try {
+        var raw = root.localStorage && root.localStorage.getItem(key);
+        if (!raw) return fallback;
+        var o = JSON.parse(raw);
+        return o == null ? fallback : o;
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function musicWriteJson(key, value) {
+      try {
+        if (!root.localStorage) return;
+        var s = JSON.stringify(value);
+        if (s.length > 1800000) {
+          /* Cap: drop oldest saved playlists if oversized */
+          if (key === MUSIC_PLAYLISTS_KEY && Array.isArray(value) && value.length > 1) {
+            musicWriteJson(key, value.slice(1));
+            return;
+          }
+        }
+        root.localStorage.setItem(key, s);
+      } catch (e) {}
+    }
+
+    function musicEnsureLibrary(src) {
+      if (root.ClevertreeMusicLibrary && root.ClevertreeMusicLibrary.mount) {
+        return Promise.resolve(root.ClevertreeMusicLibrary);
+      }
+      var url = src || MUSIC_DEFAULT_LIBRARY_SRC;
+      return new Promise(function (resolve, reject) {
+        var existing = document.querySelector('script[data-ct-music-lib="1"]');
+        if (existing) {
+          existing.addEventListener("load", function () {
+            resolve(root.ClevertreeMusicLibrary);
+          });
+          existing.addEventListener("error", reject);
+          return;
+        }
+        var s = document.createElement("script");
+        s.src = url;
+        s.async = true;
+        s.setAttribute("data-ct-music-lib", "1");
+        s.onload = function () {
+          resolve(root.ClevertreeMusicLibrary);
+        };
+        s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+
+    function musicFlattenM3u(rootUrl, baseEl, depth) {
+      depth = depth || 0;
+      if (depth > 6 || !rootUrl) return Promise.resolve([]);
+      var abs = resolveUrl(rootUrl, baseEl);
+      return fetch(abs, { credentials: "omit" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("m3u " + r.status);
+          return r.text();
+        })
+        .then(function (text) {
+          var parsed = parseM3u(text);
+          var entries = parsed.entries || [];
+          if (parsed.random) shuffleInPlace(entries);
+          var jobs = entries.map(function (ent) {
+            if (ent.kind === "playlist") {
+              return musicFlattenM3u(ent.url, baseEl, depth + 1);
+            }
+            return Promise.resolve([
+              {
+                id: ent.url,
+                title: ent.title || ent.url,
+                artist: "",
+                album: "",
+                url: resolveUrl(ent.url, baseEl),
+                youtube_id: "",
+                path: "",
+                playlists: [],
+              },
+            ]);
+          });
+          return Promise.all(jobs).then(function (chunks) {
+            var out = [];
+            chunks.forEach(function (c) {
+              out.push.apply(out, c);
+            });
+            return out;
+          });
+        })
+        .catch(function () {
+          return [];
+        });
+    }
+
+    if (!customElements.get("ct-music")) {
+      class CtMusic extends HTMLElement {
+        connectedCallback() {
+          if (this._built) return;
+          this._built = true;
+          ensureStyle();
+          var self = this;
+          this._queue = [];
+          this._index = 0;
+          this._sheet = null;
+          this._dialog = null;
+          this._busy = false;
+          this.innerHTML =
+            '<div class="ct-music-bar" role="group" aria-label="Music playback">' +
+            '<div class="ct-transport">' +
+            '<button type="button" class="ct-btn ct-icon" data-ct="prev" aria-label="Previous" title="Previous">⏮</button>' +
+            '<button type="button" class="ct-btn ct-icon" data-ct="play" aria-label="Play" title="Play">▶</button>' +
+            '<button type="button" class="ct-btn ct-icon" data-ct="next" aria-label="Next" title="Next">⏭</button>' +
+            '<button type="button" class="ct-btn ct-icon" data-ct="expand" aria-label="Expand library" title="Library">▦</button>' +
+            "</div>" +
+            '<span class="ct-music-now is-idle" data-ct="now">Nothing playing</span>' +
+            "</div>" +
+            '<div class="ct-music-embed" data-ct="embed" hidden></div>' +
+            '<dialog class="ct-music-dialog" data-ct="dialog"></dialog>';
+          this._btn = this.querySelector('[data-ct="play"]');
+          this._now = this.querySelector('[data-ct="now"]');
+          this._embed = this.querySelector('[data-ct="embed"]');
+          this._dialog = this.querySelector('[data-ct="dialog"]');
+          this.querySelector('[data-ct="prev"]').onclick = function () {
+            self._prev();
+          };
+          this._btn.onclick = function () {
+            self._onPlayPause();
+          };
+          this.querySelector('[data-ct="next"]').onclick = function () {
+            self._next();
+          };
+          this.querySelector('[data-ct="expand"]').onclick = function () {
+            self._expand();
+          };
+          var mc = MC();
+          this._unsub = mc
+            ? mc.subscribe(function () {
+                self._sync();
+              })
+            : null;
+          this._restoreOrSeed().then(function () {
+            self._sync();
+            var ap = self.getAttribute("autoplay");
+            if (ap && ap !== "0" && ap !== "false") {
+              var m = MC();
+              if (m && m.getState().active && !m.isActiveFor(self)) return;
+              if (self.isConnected && self._queue.length) self._playIndex(self._index);
+            }
+          });
+        }
+        disconnectedCallback() {
+          if (this._unsub) this._unsub();
+          this._unsub = null;
+          this._closeSheet(true);
+          this._built = false;
+          var mc = MC();
+          if (mc && mc.isActiveFor(this)) mc.stop();
+        }
+        _persist() {
+          musicWriteJson(MUSIC_QUEUE_KEY, {
+            v: 1,
+            src: this.getAttribute("src") || "",
+            index: this._index,
+            queue: this._queue,
+          });
+        }
+        _restoreOrSeed() {
+          var self = this;
+          var saved = musicReadJson(MUSIC_QUEUE_KEY, null);
+          var src = this.getAttribute("src") || "";
+          if (
+            saved &&
+            saved.v === 1 &&
+            Array.isArray(saved.queue) &&
+            saved.queue.length &&
+            (!src || !saved.src || saved.src === src)
+          ) {
+            this._queue = saved.queue;
+            this._index = Math.max(0, Math.min(saved.index | 0, this._queue.length - 1));
+            return Promise.resolve();
+          }
+          if (!src) return Promise.resolve();
+          this._setNow("Loading playlist…", "status");
+          return musicFlattenM3u(src, this).then(function (tracks) {
+            self._queue = tracks;
+            self._index = 0;
+            self._persist();
+          });
+        }
+        _resetLobby() {
+          var self = this;
+          try {
+            root.localStorage && root.localStorage.removeItem(MUSIC_QUEUE_KEY);
+          } catch (e) {}
+          this._queue = [];
+          this._index = 0;
+          var src = this.getAttribute("src") || "";
+          this._setNow("Loading playlist…", "status");
+          return musicFlattenM3u(src, this).then(function (tracks) {
+            self._queue = tracks;
+            self._index = 0;
+            self._persist();
+            if (self._sheet && self._sheet.setQueue) {
+              self._sheet.setQueue(self._queue, self._index);
+            }
+            self._sync();
+            if (self._queue.length) self._playIndex(0);
+          });
+        }
+        _setNow(text, cls) {
+          if (!this._now) return;
+          this._now.textContent = text || "";
+          this._now.className = "ct-music-now" + (cls ? " is-" + cls : "");
+        }
+        _cur() {
+          return this._queue[this._index] || null;
+        }
+        _sync() {
+          var t = this._cur();
+          var mc = MC();
+          var st = mc && mc.getState ? mc.getState() : null;
+          var active = mc && mc.isActiveFor && mc.isActiveFor(this);
+          if (active && st && st.playing) {
+            this._btn.textContent = "⏸";
+            this._btn.setAttribute("aria-label", "Pause");
+          } else {
+            this._btn.textContent = "▶";
+            this._btn.setAttribute("aria-label", "Play");
+          }
+          if (t) {
+            var label = t.title || t.id || "Track";
+            if (t.artist) label = t.artist + " — " + label;
+            this._setNow(label, "");
+          } else if (!this._busy) {
+            this._setNow("Nothing playing", "idle");
+          }
+        }
+        _onPlayPause() {
+          var mc = MC();
+          if (!mc) return;
+          if (mc.isActiveFor(this) && mc.getState().playing) {
+            mc.pause();
+            this._sync();
+            return;
+          }
+          if (mc.isActiveFor(this) && !mc.getState().playing) {
+            mc.resume();
+            this._sync();
+            return;
+          }
+          this._playIndex(this._index);
+        }
+        _prev() {
+          if (!this._queue.length) return;
+          this._index = (this._index - 1 + this._queue.length) % this._queue.length;
+          this._persist();
+          this._playIndex(this._index);
+          if (this._sheet && this._sheet.setIndex) this._sheet.setIndex(this._index);
+        }
+        _next() {
+          if (!this._queue.length) return;
+          this._index = (this._index + 1) % this._queue.length;
+          this._persist();
+          this._playIndex(this._index);
+          if (this._sheet && this._sheet.setIndex) this._sheet.setIndex(this._index);
+        }
+        _playIndex(i) {
+          var self = this;
+          if (!this._queue.length) return;
+          this._index = Math.max(0, Math.min(i | 0, this._queue.length - 1));
+          this._persist();
+          var t = this._cur();
+          if (!t) return;
+          var mc = MC();
+          if (!mc) {
+            this._setNow("Player unavailable", "error");
+            return;
+          }
+          if (t.youtube_id && !t.url) {
+            var yt =
+              "https://www.youtube.com/watch?v=" + encodeURIComponent(t.youtube_id);
+            if (typeof mc.playExternal === "function") {
+              mc.playExternal(yt, { owner: this, title: t.title || t.youtube_id });
+            } else if (root.open) {
+              root.open(yt, "_blank", "noopener,noreferrer");
+            }
+            this._sync();
+            return;
+          }
+          if (!t.url) {
+            this._setNow("Unavailable on web", "error");
+            return;
+          }
+          this._busy = true;
+          this._setNow("Loading…", "status");
+          mc.play(t.url, {
+            owner: this,
+            kind: "audio",
+            role: "lobby",
+            onended: function () {
+              self._next();
+            },
+          })
+            .then(function (res) {
+              self._busy = false;
+              if (res && (res.ok || res.needsPlay || res.superseded)) {
+                self._sync();
+                return;
+              }
+              self._setNow(
+                (res && res.error) || "Playback failed",
+                "error"
+              );
+            })
+            .catch(function (err) {
+              self._busy = false;
+              self._setNow((err && err.message) || "Playback failed", "error");
+            });
+        }
+        _expand() {
+          var self = this;
+          var mode = String(this.getAttribute("open") || "popup").toLowerCase();
+          if (mode !== "embed") mode = "popup";
+          musicEnsureLibrary(this.getAttribute("library-src"))
+            .then(function (lib) {
+              if (!lib || !lib.mount) throw new Error("library missing");
+              self._closeSheet(true);
+              var host =
+                mode === "embed" ? self._embed : document.createElement("div");
+              if (mode === "embed") {
+                self._embed.hidden = false;
+                self._embed.textContent = "";
+              }
+              self._sheet = lib.mount(host, {
+                queue: self._queue,
+                index: self._index,
+                catalogUrl: self.getAttribute("catalog") || MUSIC_DEFAULT_CATALOG,
+                savedPlaylists: musicReadJson(MUSIC_PLAYLISTS_KEY, []),
+                onQueueChange: function (q, idx) {
+                  self._queue = q;
+                  self._index = idx | 0;
+                  self._persist();
+                  self._sync();
+                },
+                onPlaylistsChange: function (list) {
+                  musicWriteJson(MUSIC_PLAYLISTS_KEY, list || []);
+                },
+                onPlayTrack: function (t, idx) {
+                  self._playIndex(idx);
+                },
+                onClose: function () {
+                  self._closeSheet(false);
+                },
+                onResetLobby: function () {
+                  self._resetLobby();
+                },
+              });
+              if (mode === "popup") {
+                self._dialog.textContent = "";
+                self._dialog.appendChild(host);
+                if (typeof self._dialog.showModal === "function") self._dialog.showModal();
+                else self._dialog.setAttribute("open", "");
+                self._dialog.addEventListener(
+                  "close",
+                  function () {
+                    self._closeSheet(true);
+                  },
+                  { once: true }
+                );
+              }
+            })
+            .catch(function (err) {
+              console.warn("[ct-music] expand", err);
+              self._setNow("Couldn't open library", "error");
+            });
+        }
+        _closeSheet(destroy) {
+          if (this._sheet && destroy && this._sheet.destroy) {
+            try {
+              this._sheet.destroy();
+            } catch (e) {}
+          }
+          this._sheet = null;
+          if (this._embed) {
+            this._embed.hidden = true;
+            this._embed.textContent = "";
+          }
+          if (this._dialog) {
+            try {
+              if (this._dialog.open) this._dialog.close();
+            } catch (e2) {
+              this._dialog.removeAttribute("open");
+            }
+            this._dialog.textContent = "";
+          }
+        }
+      }
+      customElements.define("ct-music", CtMusic);
     }
 
     /* ---------- ct-channel (switch the room to another IRC channel) ---------- */

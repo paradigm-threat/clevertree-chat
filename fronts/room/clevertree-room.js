@@ -1560,6 +1560,11 @@
         });
       })
       .then(function () {
+        return loadRoomScript("music-library.js", function () {
+          return !!(window.ClevertreeMusicLibrary && ClevertreeMusicLibrary.mount);
+        });
+      })
+      .then(function () {
         return loadRoomScript("ct-builtins.js", function () {
           return !!window.ClevertreeSiMarkdown;
         });

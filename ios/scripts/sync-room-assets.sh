@@ -29,6 +29,7 @@ FILES=(
   clevertree-ces.js
   media-controller.js
   ct-builtins.js
+  music-library.js
   watch-together.js
   network-library.js
   ct-geo.js
