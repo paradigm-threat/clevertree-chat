@@ -61,6 +61,8 @@ PUBLIC_STATIC_PREFIXES = (
     "/fixtures/",
 )
 
+PROD_FRONTS_PREFIX = b"https://api.clevertree.chat/fronts/"
+
 ROBOTS_TXT = """\
 User-agent: *
 Disallow: /
@@ -215,11 +217,30 @@ class ChatHandler(SimpleHTTPRequestHandler):
             return
         if path in ("/", "/index.html"):
             self.path = "/index.html"
-            return super().do_GET()
+            return self._serve_site_page()
         if path == "/chat" or path.startswith("/chat/"):
             self.path = "/chat/index.html"
             return super().do_GET()
-        return super().do_GET()
+        return self._serve_site_page()
+
+    def _serve_site_page(self):
+        # Marketing pages pin room assets to the production host (the apex tip has
+        # no /fronts); serve this host's own copy so local runs test local code.
+        fs_path = Path(self.translate_path(self.path))
+        if fs_path.is_dir():
+            fs_path = fs_path / "index.html"
+        if fs_path.suffix != ".html" or not fs_path.is_file():
+            return super().do_GET()
+        raw = fs_path.read_bytes()
+        if PROD_FRONTS_PREFIX not in raw:
+            return super().do_GET()
+        raw = raw.replace(PROD_FRONTS_PREFIX, b"/fronts/")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
 
     def do_HEAD(self):
         # Base SimpleHTTPRequestHandler.do_HEAD bypasses do_GET — enforce the

@@ -140,9 +140,11 @@ test.describe("room composer chrome", () => {
     await history.click({ position: { x: 24, y: 40 } });
     await expect(composer).toHaveClass(/composer-expanded/);
     await expect(si).toHaveClass(/si-expanded/);
-    // With SI markdown loaded, browse panes replace the empty ai-body strip.
+    // Browse panes when SI markdown loads; otherwise ai-body (incl. the no-repo notice).
     await expect(
-      page.locator('[data-role="si-panes"], [data-role="ai-body"]').first()
+      page
+        .locator('[data-role="si-panes"]:visible, [data-role="ai-body"]:visible')
+        .first()
     ).toBeVisible();
   });
 

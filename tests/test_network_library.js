@@ -315,9 +315,10 @@ async function main() {
 
   const joinRes = await WTApi.join(WTApi.listRemotes()[0]);
   assert.ok(joinRes.ok !== false);
+  /* LAN sources (smb/dlna) join the RTP multicast channel, not the origin URL. */
   assert.deepStrictEqual(
     plays.map((p) => p.url),
-    ["http://10.0.0.9:8200/v.mp4"]
+    ["rtp://239.255.77.89:5010"]
   );
 
   const roomJs = fs.readFileSync(ROOM, "utf8");
