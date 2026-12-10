@@ -123,6 +123,7 @@
     subtitles: 1,
     "setup-href": 1,
     catalog: 1,
+    schedule: 1,
     "library-src": 1,
     // ct-affirm
     key: 1,
@@ -2498,6 +2499,7 @@
     var MUSIC_PLAYLISTS_KEY = "clevertree.music.playlists.v1";
     var MUSIC_DEFAULT_CATALOG =
       "https://clevos-music.b-cdn.net/catalog/browse.jsonl";
+    var MUSIC_DEFAULT_SCHEDULE = "https://clevos.app/hooks/client/schedules/day.md";
     var MUSIC_DEFAULT_LIBRARY_SRC =
       "https://clevos-music.b-cdn.net/hooks/client/library/library.js";
 
@@ -2590,6 +2592,42 @@
             });
             return out;
           });
+        })
+        .catch(function () {
+          return [];
+        });
+    }
+
+    function musicStreamTrack(url, title, baseEl) {
+      var abs = resolveUrl(url, baseEl);
+      return { id: abs, title: title || abs, artist: "", album: "", url: abs, youtube_id: "", path: "", playlists: [] };
+    }
+
+    /** SomaFM-style .pls → its preferred stream; File2..N are mirrors of the same station, not more tracks. */
+    function musicPlsTracks(url, title, baseEl) {
+      return fetch(resolveUrl(url, baseEl), { credentials: "omit" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("pls " + r.status);
+          return r.text();
+        })
+        .then(function (text) {
+          var files = {};
+          var titles = {};
+          String(text || "")
+            .split(/\r?\n/)
+            .forEach(function (line) {
+              var m = /^\s*(File|Title)(\d+)\s*=\s*(.+?)\s*$/i.exec(line);
+              if (!m) return;
+              (m[1].toLowerCase() === "file" ? files : titles)[m[2]] = m[3];
+            });
+          return Object.keys(files)
+            .sort(function (a, b) {
+              return a - b;
+            })
+            .slice(0, 1)
+            .map(function (n) {
+              return musicStreamTrack(files[n], title || titles[n], baseEl);
+            });
         })
         .catch(function () {
           return [];
@@ -2821,6 +2859,38 @@
               self._setNow((err && err.message) || "Playback failed", "error");
             });
         }
+        /** Replace the queue with a playlist / station (m3u, pls, stream) and play it; YouTube opens externally. Resolves to the track count. */
+        _playSource(src, title) {
+          var self = this;
+          var mc = MC();
+          if (/^https?:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(src)) {
+            if (mc && typeof mc.playExternal === "function") {
+              mc.playExternal(src, { owner: this, title: title || src });
+            } else if (root.open) {
+              root.open(src, "_blank", "noopener,noreferrer");
+            }
+            this._sync();
+            return Promise.resolve(0);
+          }
+          this._setNow("Loading " + (title || "playlist") + "…", "status");
+          var load = /\.pls(\?|#|$)/i.test(src)
+            ? musicPlsTracks(src, title, this)
+            : /\.m3u8?(\?|#|$)/i.test(src)
+              ? musicFlattenM3u(src, this)
+              : Promise.resolve([musicStreamTrack(src, title, this)]);
+          return load.then(function (tracks) {
+            if (!tracks.length) {
+              self._setNow("Couldn't load " + (title || src), "error");
+              throw new Error("empty playlist");
+            }
+            self._queue = tracks;
+            self._index = 0;
+            self._persist();
+            if (self._sheet && self._sheet.setQueue) self._sheet.setQueue(self._queue, 0);
+            self._playIndex(0);
+            return tracks.length;
+          });
+        }
         _expand() {
           var self = this;
           var mode = String(this.getAttribute("open") || "popup").toLowerCase();
@@ -2857,6 +2927,10 @@
                 },
                 onResetLobby: function () {
                   self._resetLobby();
+                },
+                scheduleUrl: self.getAttribute("schedule") || MUSIC_DEFAULT_SCHEDULE,
+                onPlaySource: function (req) {
+                  return self._playSource(req.src, req.title);
                 },
               });
               if (mode === "popup") {

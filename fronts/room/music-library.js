@@ -60,7 +60,13 @@
     ".ct-music-sheet button:focus-visible,.ct-music-sheet select:focus-visible,.ct-music-sheet input:focus-visible{outline:2px solid #39855e;outline-offset:1px}" +
     ".ct-music-status{padding:6px 10px;font-size:0.8rem;opacity:0.8}" +
     ".ct-music-detail{padding:8px 10px;font-size:0.8rem;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);max-height:120px;overflow:auto}" +
-    ".ct-music-cover{width:48px;height:48px;border-radius:4px;background:color-mix(in srgb,currentColor 12%,transparent);flex-shrink:0}";
+    ".ct-music-cover{width:48px;height:48px;border-radius:4px;background:color-mix(in srgb,currentColor 12%,transparent);flex-shrink:0}" +
+    ".ct-music-list li.ct-music-slot{align-items:center;font-weight:600;background:color-mix(in srgb,currentColor 4%,transparent)}" +
+    ".ct-music-list li.ct-music-slot.is-live{background:color-mix(in srgb,#39855e 14%,transparent)}" +
+    ".ct-music-slot-at{font-family:ui-monospace,monospace;font-size:0.95rem}" +
+    ".ct-music-list li.ct-music-sched-item{padding-inline-start:28px;align-items:center}" +
+    ".ct-music-tag{display:inline-block;border:1px solid color-mix(in srgb,currentColor 30%,transparent);border-radius:999px;padding:0 6px;margin-inline-start:6px;font-size:0.7rem;font-weight:500}" +
+    ".ct-music-tag.is-now{background:#39855e;border-color:#39855e;color:#fff}";
 
   /* ---------- Pure browse grouping (shared with Rust / Kotlin fixtures) ---------- */
 
@@ -396,8 +402,69 @@
     albums: "Albums",
     genres: "Genres",
     playlists: "Playlists",
+    schedule: "Schedule",
   };
+  var DEFAULT_SCHEDULE = "https://clevos.app/hooks/client/schedules/day.md";
   var MAX_GROUP_ROWS = 300;
+
+  function attrMap(s) {
+    var out = {};
+    var re = /([\w-]+)\s*=\s*"([^"]*)"/g;
+    var m;
+    while ((m = re.exec(s))) out[m[1].toLowerCase()] = m[2];
+    return out;
+  }
+
+  function isYouTubeSrc(src) {
+    return /^https?:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(str(src));
+  }
+
+  /** `<ct-schedule at="HH:MM">` blocks with their `<ct-playlist>` children, sorted by time (same rules as ClevOS). */
+  function parseSchedule(text) {
+    var out = [];
+    var re = /<ct-schedule\b([^>]*)>([\s\S]*?)<\/ct-schedule>/gi;
+    var m;
+    while ((m = re.exec(str(text)))) {
+      var a = attrMap(m[1]);
+      var t = /^(\d{1,2}):(\d{2})$/.exec(str(a.at).trim());
+      if (!t || +t[1] > 23 || +t[2] > 59) continue;
+      var lists = [];
+      var pre = /<ct-playlist\b([^>]*)>/gi;
+      var p;
+      while ((p = pre.exec(m[2]))) {
+        var pa = attrMap(p[1]);
+        if (!str(pa.src).trim()) continue;
+        lists.push({ title: str(pa.title).trim() || pa.src, src: pa.src.trim() });
+      }
+      if (!lists.length) continue;
+      var hh = ("0" + +t[1]).slice(-2);
+      out.push({
+        at: hh + ":" + t[2],
+        stop: str(a.stop).trim(),
+        action: str(a.action || "play").trim(),
+        random: str(a.pick).toLowerCase() === "random",
+        minutes: +t[1] * 60 + +t[2],
+        playlists: lists,
+      });
+    }
+    return out.sort(function (x, y) {
+      return x.minutes - y.minutes;
+    });
+  }
+
+  /** Index of the slot in effect at minutesNow (the last slot wraps past midnight), or -1. */
+  function liveSlot(blocks, minutesNow) {
+    if (!blocks.length) return -1;
+    var live = blocks.length - 1;
+    for (var i = 0; i < blocks.length; i++) if (blocks[i].minutes <= minutesNow) live = i;
+    return live;
+  }
+
+  /** A scheduled fire: web plays YouTube too, so pick across every child. */
+  function pickFromSlot(b) {
+    var l = b.playlists;
+    return b.random ? l[Math.floor(Math.random() * l.length)] : l[0];
+  }
   var MAX_TRACK_ROWS = 250;
   var MAX_GROUP_QUEUE = 1000;
 
@@ -435,10 +502,14 @@
       opts.catalogUrl || "https://clevos-music.b-cdn.net/catalog/browse.jsonl";
     var facetsUrl =
       opts.facetsUrl || "https://clevos-music.b-cdn.net/catalog/playlists.json";
+    var scheduleUrl = opts.scheduleUrl || DEFAULT_SCHEDULE;
+    var schedule = null; // null = not fetched yet; { blocks } | { error }
+    var schedulePlaying = "";
+    var scheduleTimer = 0;
     var allTracks = [];
     var facets = [];
     var filterPl = "";
-    var filterMode = "songs"; // songs | artists | albums | genres | playlists
+    var filterMode = "songs"; // songs | artists | albums | genres | playlists | schedule
     var drill = []; // stacked steps below the mode root
     var query = "";
     var selected = null;
@@ -470,6 +541,7 @@
       '<option value="albums">Albums</option>' +
       '<option value="genres">Genres</option>' +
       '<option value="playlists">Playlists</option>' +
+      '<option value="schedule">Schedule</option>' +
       "</select>" +
       '<select data-role="facet" aria-label="Filter by playlist"><option value="">All playlists</option></select>' +
       "</div>" +
@@ -783,9 +855,126 @@
         (shown < total ? " — search to narrow" : "");
     }
 
+    function loadSchedule(force) {
+      if (schedule && !force) return;
+      schedule = { loading: true };
+      fetch(scheduleUrl, { credentials: "omit" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.text();
+        })
+        .then(function (text) {
+          var blocks = parseSchedule(text);
+          schedule = blocks.length ? { blocks: blocks } : { error: "No <ct-schedule> slots in the schedule" };
+        })
+        .catch(function (err) {
+          schedule = { error: "Couldn't load schedule (" + ((err && err.message) || "network") + ")" };
+        })
+        .then(function () {
+          if (!destroyed && filterMode === "schedule") renderBrowser();
+        });
+    }
+
+    function playScheduled(b, p) {
+      if (!p) return;
+      var title = b.at + " · " + p.title;
+      schedulePlaying = b.at + "\n" + p.src;
+      statusEl.textContent = "Starting " + title + "…";
+      renderBrowser();
+      if (typeof opts.onPlaySource !== "function") {
+        statusEl.textContent = "This player can't start playlists";
+        return;
+      }
+      Promise.resolve(opts.onPlaySource({ src: p.src, title: title })).then(
+        function (n) {
+          if (destroyed) return;
+          statusEl.textContent =
+            "Playing " + title + (typeof n === "number" && n > 0 ? " · " + plural(n, "track", "tracks") : "");
+        },
+        function (err) {
+          if (destroyed) return;
+          statusEl.textContent = "Couldn't play " + p.title + ((err && err.message) ? " (" + err.message + ")" : "");
+        }
+      );
+    }
+
+    function renderSchedule() {
+      loadSchedule(false);
+      if (!schedule || schedule.loading) {
+        statusEl.textContent = "Loading schedule…";
+        return;
+      }
+      if (schedule.error) {
+        statusEl.textContent = schedule.error;
+        return;
+      }
+      var d = new Date();
+      var live = liveSlot(schedule.blocks, d.getHours() * 60 + d.getMinutes());
+      var liveEl = null;
+      schedule.blocks.forEach(function (b, i) {
+        var li = document.createElement("li");
+        li.className = "ct-music-slot" + (i === live ? " is-live" : "");
+        li.innerHTML =
+          '<span class="ct-music-meta"><span class="ct-music-slot-at">' +
+          esc(b.at) +
+          "</span>" +
+          (i === live ? '<span class="ct-music-tag is-now">Now</span>' : "") +
+          (b.random ? '<span class="ct-music-tag">Random pick</span>' : "") +
+          (b.stop ? '<span class="ct-music-tag">until ' + esc(b.stop) + "</span>" : "") +
+          "</span>" +
+          '<span class="ct-music-acts"><button type="button" data-s="run" aria-label="' +
+          esc("Run the " + b.at + " slot") +
+          '">Run slot</button></span>';
+        li.querySelector('[data-s="run"]').onclick = function (ev) {
+          ev.stopPropagation();
+          playScheduled(b, pickFromSlot(b));
+        };
+        li.onclick = function () {
+          playScheduled(b, pickFromSlot(b));
+        };
+        browserList.appendChild(li);
+        if (i === live) liveEl = li;
+        b.playlists.forEach(function (p) {
+          var yt = isYouTubeSrc(p.src);
+          var row = document.createElement("li");
+          row.className = "ct-music-sched-item";
+          if (schedulePlaying === b.at + "\n" + p.src) row.classList.add("is-active");
+          row.innerHTML =
+            '<span class="ct-music-meta"><span class="ct-music-title">' +
+            esc(p.title) +
+            '</span><span class="ct-music-sub">' +
+            esc(yt ? "YouTube Music" : /somafm/i.test(p.src) ? "SomaFM radio" : "Library playlist") +
+            "</span></span>" +
+            '<span class="ct-music-acts"><button type="button" data-s="play" aria-label="' +
+            esc((yt ? "Open " : "Play ") + p.title) +
+            '">' +
+            (yt ? "Open" : "Play") +
+            "</button></span>";
+          row.onclick = function () {
+            playScheduled(b, p);
+          };
+          browserList.appendChild(row);
+        });
+      });
+      if (!statusEl.textContent || /^(Showing|Loading)/.test(statusEl.textContent)) {
+        statusEl.textContent =
+          plural(schedule.blocks.length, "slot", "slots") + " daily · tap a slot to run it, or a playlist to play it";
+      }
+      if (liveEl && !scheduleTimer) {
+        liveEl.scrollIntoView({ block: "nearest" });
+      }
+      if (!scheduleTimer) {
+        scheduleTimer = setInterval(function () {
+          if (!destroyed && filterMode === "schedule") renderBrowser();
+        }, 60000);
+      }
+    }
+
     function renderBrowser() {
       browserList.textContent = "";
       renderNav();
+      searchEl.disabled = facetEl.disabled = filterMode === "schedule";
+      if (filterMode === "schedule") return renderSchedule();
       if (!loaded) return;
       var rows = filteredTracks();
       var kind = levelKind();
@@ -945,6 +1134,7 @@
     return {
       destroy: function () {
         destroyed = true;
+        if (scheduleTimer) clearInterval(scheduleTimer);
         el.textContent = "";
       },
       setQueue: function (q, idx) {
@@ -963,7 +1153,13 @@
     };
   }
 
-  var api = { mount: mount, loadCatalog: loadCatalog, browse: browse };
+  var api = {
+    mount: mount,
+    loadCatalog: loadCatalog,
+    browse: browse,
+    parseSchedule: parseSchedule,
+    liveSlot: liveSlot,
+  };
   root.ClevertreeMusicLibrary = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
