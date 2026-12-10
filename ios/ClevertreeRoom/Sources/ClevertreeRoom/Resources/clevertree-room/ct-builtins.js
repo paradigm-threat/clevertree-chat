@@ -437,6 +437,8 @@
     "ct-music .ct-music-bar button.ct-btn.ct-icon:hover{background:color-mix(in srgb,currentColor 10%,transparent)}" +
     "ct-music .ct-music-bar button.ct-btn.ct-icon[data-ct=\"play\"]{" +
     "background:color-mix(in srgb,#39855e 18%,transparent);font-weight:600}" +
+    "ct-music .ct-music-bar button.ct-btn.ct-icon[aria-pressed=\"false\"]{opacity:0.55}" +
+    "ct-music .ct-music-bar button.ct-btn.ct-icon[aria-pressed=\"true\"]{background:#39855e;color:#fff}" +
     "ct-music .ct-music-now{flex:1;min-width:0;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
     "ct-music .ct-music-now.is-idle,ct-music .ct-music-now.is-status{opacity:0.7}" +
     "ct-music .ct-music-now.is-error{color:#b42318}" +
@@ -2497,6 +2499,40 @@
     /* ---------- ct-music (minimal bar + library sheet) ---------- */
     var MUSIC_QUEUE_KEY = "clevertree.music.queue.v1";
     var MUSIC_PLAYLISTS_KEY = "clevertree.music.playlists.v1";
+    var MUSIC_SHUFFLE_KEY = "clevertree.music.shuffle.v1";
+
+    function musicNewSeed() {
+      return (Math.random() * 4294967296) >>> 0;
+    }
+
+    /**
+     * Seeded Fisher-Yates (mulberry32) over queue positions; `first` (>= 0) goes up front. The same
+     * (n, seed, first) gives the same order, so a saved seed resumes the same shuffle.
+     */
+    function musicShuffleOrder(n, seed, first) {
+      var order = new Uint32Array(n);
+      for (var i = 0; i < n; i++) order[i] = i;
+      var a = seed >>> 0;
+      function rnd() {
+        a = (a + 0x6d2b79f5) >>> 0;
+        var t = a;
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      }
+      for (var k = n - 1; k > 0; k--) {
+        var j = Math.floor(rnd() * (k + 1));
+        var t = order[k];
+        order[k] = order[j];
+        order[j] = t;
+      }
+      if (first >= 0 && first < n) {
+        var at = order.indexOf(first);
+        order[at] = order[0];
+        order[0] = first;
+      }
+      return order;
+    }
     var MUSIC_DEFAULT_CATALOG =
       "https://clevos-music.b-cdn.net/catalog/browse.jsonl";
     var MUSIC_DEFAULT_SCHEDULE = "https://clevos.app/hooks/client/schedules/day.md";
@@ -2652,6 +2688,7 @@
             '<button type="button" class="ct-btn ct-icon" data-ct="prev" aria-label="Previous" title="Previous">⏮</button>' +
             '<button type="button" class="ct-btn ct-icon" data-ct="play" aria-label="Play" title="Play">▶</button>' +
             '<button type="button" class="ct-btn ct-icon" data-ct="next" aria-label="Next" title="Next">⏭</button>' +
+            '<button type="button" class="ct-btn ct-icon" data-ct="shuffle" aria-label="Shuffle" title="Shuffle" aria-pressed="false">🔀</button>' +
             '<button type="button" class="ct-btn ct-icon" data-ct="expand" aria-label="Expand library" title="Library">▦</button>' +
             "</div>" +
             '<span class="ct-music-now is-idle" data-ct="now">Nothing playing</span>' +
@@ -2674,6 +2711,13 @@
           this.querySelector('[data-ct="expand"]').onclick = function () {
             self._expand();
           };
+          this._shufBtn = this.querySelector('[data-ct="shuffle"]');
+          this._shuf = musicReadJson(MUSIC_SHUFFLE_KEY, null) || {};
+          this._order = null;
+          this._shufBtn.onclick = function () {
+            self._setShuffle(!self._shuf.on);
+          };
+          this._paintShuffle();
           var mc = MC();
           this._unsub = mc
             ? mc.subscribe(function () {
@@ -2726,6 +2770,7 @@
           return musicFlattenM3u(src, this).then(function (tracks) {
             self._queue = tracks;
             self._index = 0;
+            self._queueReplaced();
             self._persist();
           });
         }
@@ -2741,6 +2786,7 @@
           return musicFlattenM3u(src, this).then(function (tracks) {
             self._queue = tracks;
             self._index = 0;
+            self._queueReplaced();
             self._persist();
             if (self._sheet && self._sheet.setQueue) {
               self._sheet.setQueue(self._queue, self._index);
@@ -2792,16 +2838,88 @@
           }
           this._playIndex(this._index);
         }
+        _paintShuffle() {
+          var on = !!this._shuf.on;
+          this._shufBtn.setAttribute("aria-pressed", on ? "true" : "false");
+          this._shufBtn.title = on ? "Shuffle on" : "Shuffle off";
+        }
+        _saveShuffle() {
+          var s = this._shuf;
+          musicWriteJson(MUSIC_SHUFFLE_KEY, { v: 1, on: !!s.on, seed: s.seed >>> 0, first: s.first | 0, n: s.n | 0, pos: s.pos | 0 });
+        }
+        /**
+         * Player shuffle plays the queue through a seeded order; the queue keeps its loaded order
+         * (which already honors a playlist's own #EXT-RANDOM). New seed on toggle-on, new queue and
+         * finished cycle; a reload with the same queue resumes the saved order.
+         */
+        _reshuffle(first) {
+          var n = this._queue.length;
+          this._shuf.seed = musicNewSeed();
+          this._shuf.first = first;
+          this._shuf.n = n;
+          this._shuf.pos = 0;
+          this._order = musicShuffleOrder(n, this._shuf.seed, first);
+          this._saveShuffle();
+        }
+        _setShuffle(on) {
+          this._shuf.on = !!on;
+          if (on && this._queue.length) this._reshuffle(this._index);
+          else this._saveShuffle();
+          this._paintShuffle();
+        }
+        _queueReplaced() {
+          this._order = null;
+          if (this._shuf.on && this._queue.length) this._reshuffle(this._index);
+        }
+        /** The live order with `pos` pointing at the current track, or null when shuffle is off. */
+        _shuffleOrder() {
+          var n = this._queue.length;
+          if (!this._shuf.on || n < 2) return null;
+          if (!this._order || this._order.length !== n) {
+            if (this._shuf.n === n && this._shuf.seed != null) {
+              this._order = musicShuffleOrder(n, this._shuf.seed, this._shuf.first | 0);
+            } else {
+              this._reshuffle(this._index);
+            }
+          }
+          if (this._order[this._shuf.pos | 0] !== this._index) {
+            this._shuf.pos = Math.max(0, this._order.indexOf(this._index));
+          }
+          return this._order;
+        }
         _prev() {
           if (!this._queue.length) return;
-          this._index = (this._index - 1 + this._queue.length) % this._queue.length;
+          var order = this._shuffleOrder();
+          if (order) {
+            this._shuf.pos = (this._shuf.pos - 1 + order.length) % order.length;
+            this._index = order[this._shuf.pos];
+            this._saveShuffle();
+          } else {
+            this._index = (this._index - 1 + this._queue.length) % this._queue.length;
+          }
           this._persist();
           this._playIndex(this._index);
           if (this._sheet && this._sheet.setIndex) this._sheet.setIndex(this._index);
         }
         _next() {
           if (!this._queue.length) return;
-          this._index = (this._index + 1) % this._queue.length;
+          var order = this._shuffleOrder();
+          if (order && this._shuf.pos + 1 >= order.length) {
+            var cur = this._index;
+            this._reshuffle(-1);
+            if (this._order[0] === cur) {
+              this._shuf.first = this._order[1];
+              this._order = musicShuffleOrder(order.length, this._shuf.seed, this._shuf.first);
+            }
+            this._index = this._order[0];
+            this._saveShuffle();
+          } else if (order) {
+            this._shuf.pos += 1;
+            this._index = order[this._shuf.pos];
+            this._saveShuffle();
+          } else {
+            this._index = (this._index + 1) % this._queue.length;
+          }
           this._persist();
           this._playIndex(this._index);
           if (this._sheet && this._sheet.setIndex) this._sheet.setIndex(this._index);
@@ -2885,6 +3003,7 @@
             }
             self._queue = tracks;
             self._index = 0;
+            self._queueReplaced();
             self._persist();
             if (self._sheet && self._sheet.setQueue) self._sheet.setQueue(self._queue, 0);
             self._playIndex(0);
@@ -2911,8 +3030,10 @@
                 catalogUrl: self.getAttribute("catalog") || MUSIC_DEFAULT_CATALOG,
                 savedPlaylists: musicReadJson(MUSIC_PLAYLISTS_KEY, []),
                 onQueueChange: function (q, idx) {
+                  var resized = q.length !== self._queue.length;
                   self._queue = q;
                   self._index = idx | 0;
+                  if (resized) self._queueReplaced();
                   self._persist();
                   self._sync();
                 },
