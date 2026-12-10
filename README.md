@@ -1,5 +1,7 @@
 **New here?** Public brief: [clevertree.chat/dev](https://clevertree.chat/dev) · same content in [`AGENTS.md`](AGENTS.md) ([GitHub](https://github.com/paradigm-threat/clevertree-chat) · [GitLab](https://gitlab.com/clevertree/clevertree-chat)).
 
+**Mission:** Clevertree Chat is a public-channel surface of standing up a nonprofit for high-quality SI / AI as a **public utility** — free for the public forever; fees only for private use. It rides **Clever Tree OS** SI curation and the **Relay** WebSocket mesh so answers and investigations stay in public rooms (including on existing networks). Shared SoT: `~/dev/relay/clevertree-llc-plan/00-mission.md`.
+
 ## Channels (one-channel Simple Max)
 
 Clevertree organizes the open web as a **simple hierarchy of IRC channels** — anyone on our server can join any channel; the host knows which repo and SI panel that channel loads. Universal `#web` helps people find regional and product channels. **Thousands of topics** stay *inside* one channel via filters/tags; the UI asks only for the slice it needs while IRC carries the rest; the SI panel orients what flows through that room. Full vision: [`docs/channels.md`](docs/channels.md) · Simple Max: [`docs/simple-max.md`](docs/simple-max.md).
@@ -24,7 +26,7 @@ Phase 1 is the tests. Real arguments, including ones like Flock cameras, run unt
 
 **Any URL → debate (architecture locked):** normalize the tab URL, open a topic only when someone writes, then let batch associate mirrors and related pages — and classify homes as topic or person. See [`docs/url-pages-and-associations.md`](docs/url-pages-and-associations.md) and [`docs/person-space.md`](docs/person-space.md). **Browser extension:** [Chrome Web Store](https://chromewebstore.google.com/detail/clevertree-chat/pbhcpphmeikecencojgnblfkmejfmgol) · guide at [`/extension`](https://clevertree.chat/extension) (MV3 side panel). Captures the tab URL into a simplified Debate board (empty until typed); talks to the Clevertree **room host**. IRC backbone: [`docs/irc-backbone.md`](docs/irc-backbone.md). Mobile: [`docs/mobile-and-notifications.md`](docs/mobile-and-notifications.md).
 
-Public lines on the page: “A public room. A clearer conversation.” “Don’t get lost in the weeds.” “People speak. SI curates.”
+Public lines on the page: “A public room. A clearer conversation.” “Don’t get lost in the weeds.” “People speak. SI curates.” Hero lead ties the room to the nonprofit public-utility mission.
 
 ## One post, the keys it fits
 

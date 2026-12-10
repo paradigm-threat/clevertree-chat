@@ -3,7 +3,9 @@
 **Public brief:** [clevertree.chat/dev](https://clevertree.chat/dev)  
 **Repo:** [GitHub](https://github.com/paradigm-threat/clevertree-chat) · [GitLab](https://gitlab.com/clevertree/clevertree-chat) · **Product:** [clevertree.chat](https://clevertree.chat) · **API / demos:** [api.clevertree.chat](https://api.clevertree.chat)
 
-**Brand spelling:** **Clevertree** — never **CleverTree**. Keep the internal `t` lowercase in copy, titles, docs, and agent text.
+**Brand spelling:** **Clevertree** — never **CleverTree**. Keep the internal `t` lowercase in copy, titles, docs, and agent text. **Clever Tree OS** / **ClevOS** is the OS product name.
+
+**Mission:** Public-channel SI for a nonprofit AI utility — free for the public forever; fees only for private use; Clever Tree OS + Relay; inference-backend competition is the cost barrier. SoT: `~/dev/relay/clevertree-llc-plan/00-mission.md`.
 
 **Channel vision (Simple Max):** Organize the web as a simple hierarchy of IRC channels — max connectivity, topics filtered *inside* a channel (thousands OK), SI orients the flow; `#web` finds the rest. SoT: [`docs/channels.md`](docs/channels.md).
 
@@ -86,7 +88,7 @@ On-demand translate (Groq→Bedrock) uses host keys + SQLite cache when `CLEVERT
 - Public non-product tabs share `#web` with domain attribution only (no page-path tags).
 - **`#web` topics are routing only** — say hi, say what you want to find/do/need help with; a person or the SI routes you to a regional/interest channel or records a new-channel request. The SI never mints channels or picks winners.
 - **Shipped channel dropdown** = `network_channels` (`#web`, `#ga-general`, `#il-general`, `#staff`, `#alerts`) + the embedding site's own channel + user custom channels (`localStorage` `clevertree.room.customChannels.v1`) + Direct messages (`clevertree.room.queries.v1` as `@nick`). Product channels with `listed: false` (Flashback, PT, SongWalker, SNESology) never appear outside their own sites. `#alerts` carries compact digest lines only — live ~1m; historic/catch-up hourly (see [`docs/alerts.md`](docs/alerts.md)).
-- **Chat server** = room menu Settings (`clevertree.room.apiBase.v1`); add-channel no longer picks a per-channel server. Search uses IRC LIST/WHO (`action=search_irc`) for Channels | People on that host.
+- **Chat server** = active entry in `clevertree.room.knownServers.v1` (mirrored by Settings `clevertree.room.apiBase.v1`). Channel menu uses accordion sections (Home + each external server). Add Channel and Search pick a known server (or add one); Search shows auth when required and can list a remote host without a prior sticky join. Selecting a channel activates that server + channel + tip repo; missing repo → empty SI (no crash). External networks (Soulseek) are not home `network_channels` — [`docs/alternate-networks.md`](docs/alternate-networks.md).
 - **Visitor IRC** — first post soft-claim also ensures an Ergo NICK ([`docs/nicks.md`](docs/nicks.md)); human egress uses visitor sessions; `clevertree-si` is system/ingest only.
 - **Permanent SoT / rules / collections / tickets** — SI may propose only; authenticated **administrator** (`clevertree`) must approve in `#staff` or PM before `clevertree-chat-ai` commits.
 - Users may add a custom channel via the add-channel icon left of the dropdown (current chat host only).
