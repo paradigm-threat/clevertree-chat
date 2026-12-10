@@ -10964,8 +10964,32 @@
       } catch (e) {}
     }
 
+    /* Settled outbox rows (offline echo / failed) keep send order among server rows. */
+    function mergeOutboxRows(log, box) {
+      var rows = log.slice();
+      var tail = [];
+      for (var i = 0; i < box.length; i++) {
+        var m = box[i];
+        var ts = m && !m.pending ? messageTs(m) : null;
+        if (ts == null) {
+          tail.push(m);
+          continue;
+        }
+        var at = rows.length;
+        for (var j = 0; j < rows.length; j++) {
+          var rts = messageTs(rows[j]);
+          if (rts != null && rts > ts) {
+            at = j;
+            break;
+          }
+        }
+        rows.splice(at, 0, m);
+      }
+      return rows.concat(tail);
+    }
+
     function displayRows() {
-      var rows = (state.messages || []).concat(state.pendingOutbox || []);
+      var rows = mergeOutboxRows(state.messages || [], state.pendingOutbox || []);
       var filtering =
         !!(state.logQ && String(state.logQ).trim()) ||
         (state.logAttr && state.logAttr !== "all");
