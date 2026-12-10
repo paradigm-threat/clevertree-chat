@@ -135,6 +135,20 @@ swift test   # or: xcodebuild test -scheme ClevertreeRoom …
 
 Existing: `ClevertreeRoomConfigTests` (URL / query parity with Android).
 
+### Theme packs (`Theme/CtThemes.swift`) — not yet compiled
+
+`Sources/ClevertreeRoom/Theme/CtThemes.swift` is generated on Linux by
+`clevertree-components/tools/design/build_themes.py --publish` (20 packs × light/dark:
+`CtThemeId`, `CtPalette`, `CtThemes.palette(_:dark:)`). It has never been through `swiftc`.
+On the Mac:
+
+1. `cd ios/ClevertreeRoom && swift build` — must compile with no warnings.
+2. Add a unit test that every `CtThemeId.allCases` returns a palette for `dark: false` and `dark: true`.
+3. Report any compile error with the generator line it came from; fix the generator, not the Swift file.
+
+The web room inside the WebView picks its pack and style through `themes/packs/registry.js`
+(fonts in `themes/packs/fonts/`, OFL); nothing native reads `CtThemes` yet.
+
 ### Host unit stubs
 
 `ClevertreeApp/Tests/` — expand with config wiring smoke.

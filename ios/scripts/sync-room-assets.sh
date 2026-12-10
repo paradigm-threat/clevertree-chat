@@ -23,6 +23,7 @@ FILES=(
   clevertree-room.css
   clevertree-room.js
   context-tags.js
+  url-chips.js
   channel-route.js
   channel-policy.json
   chat-launcher.js
