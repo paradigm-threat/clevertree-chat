@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "networks": [
+    {
+      "id": "soulseek",
+      "label": "Soulseek",
+      "apiBase": "https://api.clevertree.chat/soulseek",
+      "kind": "soulseek",
+      "auth": "soulseek",
+      "tipRepo": "soulseek-network",
+      "notes": "External P2P network — not Ergo. Rooms/users/files via Soulseek gateway adapter. SI tip: soulseek-network."
+    }
+  ]
+}

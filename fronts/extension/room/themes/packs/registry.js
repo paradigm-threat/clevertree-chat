@@ -6,7 +6,7 @@
  * The registry only sets attributes and loads CSS; light/dark stays with the host
  * (room `data-theme`, ClevOS `data-theme`), so pack CSS keys on both:
  *   data-ct-theme="<pack>"  -> <pack>.css   (absent = Living Commons from light.css/dark.css)
- *   data-ct-style="<style>" -> styles.css   (absent = base.css metrics)
+ *   data-ct-style="<style>" -> styles.css + fonts.css   (absent = base.css metrics)
  * Targets: <html> and every .room / .ct-room / .ct-room-host (also ones added later).
  * Pickers render into [data-ct-theme-picker]; rooms get a palette button next to their
  * light/dark toggle.
@@ -81,7 +81,10 @@
   function apply() {
     var sel = get();
     if (sel.theme !== MANIFEST.default) css(sel.theme);
-    if (effectiveStyle(sel) !== BASE_STYLE) css("styles");
+    if (effectiveStyle(sel) !== BASE_STYLE) {
+      css("fonts");
+      css("styles");
+    }
     mark(document.documentElement, sel);
     var roots = document.querySelectorAll(ROOTS);
     for (var i = 0; i < roots.length; i++) {
