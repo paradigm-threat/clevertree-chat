@@ -1,6 +1,32 @@
 # Cleverchat API + MyProblem Intake chat paths on Linode pub1.
 # Imported from /etc/caddy/Caddyfile after deploy-chat-host.sh.
 
+# Marketing apex (Relay park tip clevertree-chat-site). Clean directory
+# routes must map to tip index.html — Relay trees otherwise return JSON listings.
+clevertree.chat, www.clevertree.chat {
+	encode zstd gzip
+	redir /forest /forest/index.html 308
+	redir /forest/ /forest/index.html 308
+	redir /extension /extension/index.html 308
+	redir /extension/ /extension/index.html 308
+	redir /dev /dev/index.html 308
+	redir /dev/ /dev/index.html 308
+	redir /chat / 308
+	redir /chat/ / 308
+	redir /try / 308
+	redir /try/ / 308
+	redir /w / 308
+	redir /w/ / 308
+	redir /trees /forest/index.html 308
+	redir /trees/ /forest/index.html 308
+	reverse_proxy 127.0.0.1:8080 {
+		transport http {
+			dial_timeout 2s
+			response_header_timeout 35s
+		}
+	}
+}
+
 api.clevertree.chat {
 	encode zstd gzip
 	# API + embed host is not the SEO surface (clevertree.chat is).
