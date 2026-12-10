@@ -32,6 +32,9 @@ FILES=(
   music-library.js
   watch-together.js
   network-library.js
+  known-servers.js
+  soulseek-adapter.js
+  external-networks.json
   ct-geo.js
   guest-nicks.js
   guest-nicks.json

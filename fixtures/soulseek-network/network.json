@@ -1,0 +1,9 @@
+{
+  "id": "soulseek-network",
+  "label": "Soulseek",
+  "kind": "soulseek",
+  "auth": "soulseek",
+  "default_channel": "#soulseek",
+  "si_markdown_path": "hooks/client/si/panel.md",
+  "notes": "Tip SoT for the Soulseek external network. Not a Clevertree home network_channels entry."
+}

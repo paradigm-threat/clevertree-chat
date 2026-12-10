@@ -252,4 +252,28 @@ assert.ok(
   "nick input persists on change/blur; send also persists; lock badge aria-hidden"
 );
 
+assert.ok(
+  /nick-row/.test(roomJs) &&
+    /nick-conn-dot/.test(roomJs) &&
+    /nick-conn-action/.test(roomJs) &&
+    /function syncNickConnUi\s*\(/.test(roomJs) &&
+    /nick\.actionFinishLogin/.test(roomJs) &&
+    /nick\.actionRetry/.test(roomJs),
+  "composer nick-row status dot + action + syncNickConnUi"
+);
+const nickRowCss = fs.readFileSync(
+  path.join(root, "fronts/room/clevertree-room.css"),
+  "utf8"
+);
+assert.ok(
+  /\.nick-row/.test(nickRowCss) &&
+    /\.nick-conn-dot/.test(nickRowCss) &&
+    /data-state="connected"/.test(nickRowCss),
+  "composer nick-row CSS states"
+);
+assert.ok(
+  /syncNickConnUi\(\)/.test(roomJs) && /setConnUi\s*\(/.test(roomJs),
+  "setConnUi and refreshIdentityUi refresh nick-row status"
+);
+
 console.log("test_room_composer_chrome.js: ok");
