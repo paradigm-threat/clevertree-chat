@@ -7,10 +7,10 @@ Standalone **weather** unit (not the maps pin browser). **Single location only.*
 | Config | Behavior |
 |---|---|
 | Fixed `place` and/or `lat`+`lon` | No location UI; weather locked to that place |
-| No attrs and no prefs | Enable UI: enter location and/or use my location |
+| No attrs and no prefs | Enable UI: enter city and/or **Use approximate location** (Android: one-shot COARSE) |
 | Prefs only (`clevertree.weather.v1`) | Auto-show until cleared |
 
-Prefs shape: `{ place, lat, lon, units, provider, view }`.
+Prefs shape: `{ place, lat, lon, units, provider, view }`. **Android native:** lat/lon always **snapped to 0.1°** (~11 km) before prefs and forecast; never FINE / continuous. Denial → manual city.
 
 ## Modes
 

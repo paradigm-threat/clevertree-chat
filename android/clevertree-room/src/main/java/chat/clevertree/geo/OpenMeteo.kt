@@ -99,6 +99,24 @@ object OpenMeteo {
         return out
     }
 
+    /** Nearest place label for snapped coords (city-scale). Null if reverse fails. */
+    fun reverseLabel(lat: Double, lon: Double, lang: String = "en"): String? {
+        val url =
+            "https://geocoding-api.open-meteo.com/v1/reverse?latitude=$lat&longitude=$lon" +
+                "&language=" +
+                URLEncoder.encode(lang, StandardCharsets.UTF_8) +
+                "&format=json"
+        val body = httpGet(url) ?: return null
+        val results = JSONObject(body).optJSONArray("results") ?: return null
+        if (results.length() == 0) return null
+        val row = results.optJSONObject(0) ?: return null
+        return listOfNotNull(
+            row.optString("name").takeIf { it.isNotBlank() },
+            row.optString("admin1").takeIf { it.isNotBlank() },
+            row.optString("country").takeIf { it.isNotBlank() },
+        ).joinToString(", ").ifBlank { null }
+    }
+
     fun forecast(lat: Double, lon: Double, units: String = "metric"): WeatherForecast {
         val metric = units != "us"
         val tempUnit = if (metric) "celsius" else "fahrenheit"

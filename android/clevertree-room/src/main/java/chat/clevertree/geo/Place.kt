@@ -17,6 +17,9 @@ data class Place(
     }
 
     companion object {
+        /** City-scale grid (~11 km). Used before prefs and forecast API. */
+        const val SNAP_DEG = 0.1
+
         fun normalize(
             lat: Double?,
             lon: Double?,
@@ -34,8 +37,35 @@ data class Place(
                 href = href?.trim().orEmpty(),
             )
         }
+
+        fun snapCoord(value: Double, step: Double = SNAP_DEG): Double {
+            if (step <= 0.0) return value
+            return kotlin.math.round(value / step) * step
+        }
+
+        /**
+         * Quantize to [SNAP_DEG] so stored / requested coords stay city-scale,
+         * never raw GPS. Label falls back to "Approximate location".
+         */
+        fun snap(
+            lat: Double,
+            lon: Double,
+            label: String? = null,
+            id: String? = null,
+        ): Place? {
+            val sLat = snapCoord(lat).coerceIn(-90.0, 90.0)
+            val sLon = snapCoord(lon).coerceIn(-180.0, 180.0)
+            val lbl =
+                label?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: "Approximate location"
+            return normalize(sLat, sLon, lbl, id)
+        }
     }
 }
+
+/** Prefer [Place.snap]; keeps call sites readable for weather prefs. */
+fun snapPlace(lat: Double, lon: Double, label: String? = null): Place? =
+    Place.snap(lat, lon, label)
 
 enum class MapSize { S, M, FULL }
 

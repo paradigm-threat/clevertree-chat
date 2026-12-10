@@ -1,5 +1,7 @@
 package chat.clevertree.geo
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -25,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,6 +43,7 @@ import kotlinx.coroutines.withContext
 /**
  * Native Compose weather unit — **no WebView**. Single location only.
  * Fixed place skips enable UI; otherwise prefs / enable form.
+ * Approximate location = one-shot COARSE + 0.1° snap; denial → manual city.
  * Default auto-refresh every [WeatherConfig.refreshSec] (900s); 0 disables.
  */
 @Composable
@@ -50,6 +54,7 @@ fun WeatherView(
     savedPrefs: WeatherPrefs? = null,
     onPrefsChange: (WeatherPrefs?) -> Unit = {},
 ) {
+    val context = LocalContext.current
     var place by remember { mutableStateOf<Place?>(config.place) }
     var forecast by remember { mutableStateOf<WeatherForecast?>(null) }
     var mode by remember { mutableStateOf(config.view) }
@@ -80,19 +85,100 @@ fun WeatherView(
         }
     }
 
+    fun persistAndLoad(p: Place) {
+        val snapped = Place.snap(p.lat, p.lon, p.label.ifBlank { null }) ?: p
+        onPrefsChange(
+            WeatherPrefs(
+                place = snapped.label,
+                lat = snapped.lat,
+                lon = snapped.lon,
+                units = config.units,
+                provider = config.provider,
+                view = mode.name.lowercase(),
+            ),
+        )
+        load(snapped)
+    }
+
+    fun applyCoarseFix(lat: Double, lon: Double) {
+        scope.launch {
+            loading = true
+            error = null
+            val label =
+                withContext(Dispatchers.IO) {
+                    val snappedLat = Place.snapCoord(lat)
+                    val snappedLon = Place.snapCoord(lon)
+                    OpenMeteo.reverseLabel(snappedLat, snappedLon, lang)
+                        ?: "Approximate location"
+                }
+            val snapped = Place.snap(lat, lon, label)
+            loading = false
+            if (snapped == null) {
+                error = "Could not use approximate location. Enter a city."
+            } else {
+                persistAndLoad(snapped)
+            }
+        }
+    }
+
+    val permissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            if (!granted) {
+                error = "Location denied — enter a city instead."
+                return@rememberLauncherForActivityResult
+            }
+            scope.launch {
+                loading = true
+                error = null
+                val fix = withContext(Dispatchers.IO) { CoarseLocation.fetchOnce(context) }
+                loading = false
+                if (fix == null) {
+                    error = "Could not get approximate location. Enter a city."
+                } else {
+                    applyCoarseFix(fix.first, fix.second)
+                }
+            }
+        }
+
+    fun requestApproximateLocation() {
+        if (CoarseLocation.hasPermission(context)) {
+            scope.launch {
+                loading = true
+                error = null
+                val fix = withContext(Dispatchers.IO) { CoarseLocation.fetchOnce(context) }
+                loading = false
+                if (fix == null) {
+                    error = "Could not get approximate location. Enter a city."
+                } else {
+                    applyCoarseFix(fix.first, fix.second)
+                }
+            }
+        } else {
+            permissionLauncher.launch(CoarseLocation.PERMISSION)
+        }
+    }
+
     LaunchedEffect(config.place, config.placeQuery, savedPrefs) {
         when {
-            config.place != null -> load(config.place)
+            config.place != null -> {
+                Place.snap(config.place.lat, config.place.lon, config.place.label)?.let { load(it) }
+            }
             !config.placeQuery.isNullOrBlank() -> {
                 val hits =
                     withContext(Dispatchers.IO) {
                         OpenMeteo.geocode(config.placeQuery!!, lang)
                     }
                 val hit = hits.firstOrNull()
-                if (hit != null) load(hit) else error = "Could not find that place."
+                if (hit != null) {
+                    Place.snap(hit.lat, hit.lon, hit.label)?.let { load(it) }
+                } else {
+                    error = "Could not find that place."
+                }
             }
-            savedPrefs?.lat != null && savedPrefs.lon != null -> {
-                Place.normalize(savedPrefs.lat, savedPrefs.lon, savedPrefs.place)?.let { load(it) }
+            savedPrefs != null -> {
+                Place.snap(savedPrefs.lat, savedPrefs.lon, savedPrefs.place)?.let { load(it) }
             }
         }
     }
@@ -117,7 +203,10 @@ fun WeatherView(
         when {
             loading -> BasicText("Loading…", style = TextStyle(fontSize = 13.sp))
             place == null && !locked -> {
-                BasicText("Enable weather — enter a location", style = TextStyle(fontSize = 13.sp))
+                BasicText(
+                    "Enable weather — city or approximate location",
+                    style = TextStyle(fontSize = 13.sp),
+                )
                 if (error != null) {
                     BasicText(error!!, style = TextStyle(color = Color(0xFFAA4400), fontSize = 12.sp))
                 }
@@ -156,17 +245,7 @@ fun WeatherView(
                                     if (hit == null) {
                                         error = "No matches."
                                     } else {
-                                        onPrefsChange(
-                                            WeatherPrefs(
-                                                place = hit.label,
-                                                lat = hit.lat,
-                                                lon = hit.lon,
-                                                units = config.units,
-                                                provider = config.provider,
-                                                view = mode.name.lowercase(),
-                                            ),
-                                        )
-                                        load(hit)
+                                        persistAndLoad(hit)
                                     }
                                 }
                             }
@@ -176,6 +255,23 @@ fun WeatherView(
                         BasicText("Save", style = TextStyle(color = Color.White, fontSize = 13.sp))
                     }
                 }
+                Box(
+                    Modifier
+                        .padding(top = 8.dp)
+                        .clickable { requestApproximateLocation() }
+                        .background(Color(0xFF1E3A5F))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    BasicText(
+                        "Use approximate location",
+                        style = TextStyle(color = Color.White, fontSize = 13.sp),
+                    )
+                }
+                BasicText(
+                    "Uses coarse location once; coords snapped to ~11 km. Denial keeps city entry.",
+                    modifier = Modifier.padding(top = 4.dp),
+                    style = TextStyle(fontSize = 11.sp, color = Color.Gray),
+                )
             }
             error != null && forecast == null ->
                 BasicText(error!!, style = TextStyle(color = Color(0xFFAA4400), fontSize = 13.sp))
