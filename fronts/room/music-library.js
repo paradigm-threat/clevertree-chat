@@ -13,6 +13,10 @@
  *   onClose(),
  *   onResetLobby()
  * }
+ *
+ * ClevertreeMusicLibrary.browse — pure grouping (artists / albums / genres /
+ * playlists / search / applyPath). Must match the reference implementation in
+ * clevertree-components/tools/music/gen_browse_fixtures.py.
  */
 (function (root) {
   "use strict";
@@ -31,6 +35,19 @@
     ".ct-music-pane-tools{display:flex;gap:6px;padding:6px 8px;flex-wrap:wrap;border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent)}" +
     ".ct-music-pane-tools input[type=search]{flex:1;min-width:120px;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;border-radius:6px;padding:5px 8px;font:inherit}" +
     ".ct-music-pane-tools select,.ct-music-pane-tools button{appearance:none;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;border-radius:6px;padding:4px 8px;font:inherit;cursor:pointer}" +
+    ".ct-music-nav{display:flex;align-items:center;gap:6px;padding:4px 8px;flex-wrap:wrap;font-size:0.8rem;border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent)}" +
+    ".ct-music-nav[hidden],.ct-music-group-head[hidden]{display:none}" +
+    ".ct-music-nav button{appearance:none;border:1px solid color-mix(in srgb,currentColor 20%,transparent);background:transparent;color:inherit;border-radius:6px;padding:2px 8px;font:inherit;cursor:pointer}" +
+    ".ct-music-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;list-style:none;margin:0;padding:0;min-width:0}" +
+    ".ct-music-crumbs li+li::before{content:'›';opacity:0.6;padding:0 4px}" +
+    ".ct-music-crumbs button{border:0;padding:1px 4px;text-decoration:underline}" +
+    ".ct-music-crumbs [aria-current]{font-weight:600}" +
+    ".ct-music-group-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 8px;border-bottom:1px solid color-mix(in srgb,currentColor 10%,transparent)}" +
+    ".ct-music-group-head .ct-music-meta{flex:1;min-width:0}" +
+    ".ct-music-group-head strong{display:block;font-size:0.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+    ".ct-music-group-head .ct-music-sub{font-size:0.75rem;opacity:0.75}" +
+    ".ct-music-acts{display:flex;gap:4px;flex-shrink:0;flex-wrap:wrap}" +
+    ".ct-music-acts button{appearance:none;border:0;background:color-mix(in srgb,currentColor 10%,transparent);color:inherit;border-radius:4px;padding:2px 6px;font-size:0.75rem;cursor:pointer}" +
     ".ct-music-list{list-style:none;margin:0;padding:0;overflow:auto;flex:1}" +
     ".ct-music-list li{display:flex;align-items:flex-start;gap:6px;padding:6px 8px;border-bottom:1px solid color-mix(in srgb,currentColor 8%,transparent);cursor:pointer}" +
     ".ct-music-list li:hover{background:color-mix(in srgb,currentColor 7%,transparent)}" +
@@ -39,11 +56,250 @@
     ".ct-music-list .ct-music-meta{flex:1;min-width:0}" +
     ".ct-music-list .ct-music-title{display:block;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
     ".ct-music-list .ct-music-sub{display:block;font-size:0.75rem;opacity:0.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
-    ".ct-music-list .ct-music-acts{display:flex;gap:4px;flex-shrink:0}" +
-    ".ct-music-list .ct-music-acts button{appearance:none;border:0;background:color-mix(in srgb,currentColor 10%,transparent);color:inherit;border-radius:4px;padding:2px 6px;font-size:0.75rem;cursor:pointer}" +
+    ".ct-music-open{appearance:none;border:0;background:none;color:inherit;font:inherit;text-align:start;padding:0;cursor:pointer;flex:1;min-width:0;display:flex;gap:6px;align-items:flex-start}" +
+    ".ct-music-sheet button:focus-visible,.ct-music-sheet select:focus-visible,.ct-music-sheet input:focus-visible{outline:2px solid #39855e;outline-offset:1px}" +
     ".ct-music-status{padding:6px 10px;font-size:0.8rem;opacity:0.8}" +
     ".ct-music-detail{padding:8px 10px;font-size:0.8rem;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);max-height:120px;overflow:auto}" +
     ".ct-music-cover{width:48px;height:48px;border-radius:4px;background:color-mix(in srgb,currentColor 12%,transparent);flex-shrink:0}";
+
+  /* ---------- Pure browse grouping (shared with Rust / Kotlin fixtures) ---------- */
+
+  var UNKNOWN_ARTIST = "Unknown artist";
+  var UNKNOWN_ALBUM = "Unknown album";
+  var UNKNOWN_GENRE = "Unknown genre";
+
+  function str(v) {
+    return v == null ? "" : String(v);
+  }
+
+  function sortKey(name) {
+    var low = str(name).toLowerCase();
+    if (low.indexOf("the ") === 0 && low.length > 4) low = low.slice(4);
+    return low;
+  }
+
+  /** Case-insensitive, leading "The " ignored, ties by raw string (code-unit order). */
+  function compareNames(a, b) {
+    var ka = sortKey(a);
+    var kb = sortKey(b);
+    if (ka < kb) return -1;
+    if (ka > kb) return 1;
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+  }
+
+  function ordered(names, unknown) {
+    var known = names.filter(function (n) {
+      return n !== unknown;
+    });
+    known.sort(compareNames);
+    if (names.indexOf(unknown) >= 0) known.push(unknown);
+    return known;
+  }
+
+  function artistKey(t) {
+    return str(t && t.album_artist).trim() || str(t && t.artist).trim() || UNKNOWN_ARTIST;
+  }
+
+  function albumName(t) {
+    return str(t && t.album).trim() || UNKNOWN_ALBUM;
+  }
+
+  function genresOf(t) {
+    var out = ((t && t.genres) || []).filter(function (g) {
+      return str(g).trim() !== "";
+    });
+    return out.length ? out : [UNKNOWN_GENRE];
+  }
+
+  function groupInto(map, order, key, make) {
+    if (!Object.prototype.hasOwnProperty.call(map, key)) {
+      map[key] = make();
+      order.push(key);
+    }
+    return map[key];
+  }
+
+  /** → [{ name, albums: count, tracks: [row] }] */
+  function artists(rows) {
+    var map = {};
+    var names = [];
+    rows.forEach(function (t) {
+      var g = groupInto(map, names, artistKey(t), function () {
+        return { albums: [], tracks: [] };
+      });
+      g.tracks.push(t);
+      var al = albumName(t);
+      if (g.albums.indexOf(al) < 0) g.albums.push(al);
+    });
+    return ordered(names, UNKNOWN_ARTIST).map(function (n) {
+      return { name: n, albums: map[n].albums.length, tracks: map[n].tracks };
+    });
+  }
+
+  /** → [{ album, artist, tracks: [row] }] grouped by (album, artist key). */
+  function albums(rows) {
+    var map = {};
+    var keys = [];
+    rows.forEach(function (t) {
+      var a = albumName(t);
+      var ar = artistKey(t);
+      var g = groupInto(map, keys, a + "\u0000" + ar, function () {
+        return { album: a, artist: ar, tracks: [] };
+      });
+      g.tracks.push(t);
+    });
+    var groups = keys.map(function (k) {
+      return map[k];
+    });
+    groups.sort(function (x, y) {
+      var ux = x.album === UNKNOWN_ALBUM;
+      var uy = y.album === UNKNOWN_ALBUM;
+      if (ux !== uy) return ux ? 1 : -1;
+      var c = compareNames(x.album, y.album);
+      if (c) return c;
+      ux = x.artist === UNKNOWN_ARTIST;
+      uy = y.artist === UNKNOWN_ARTIST;
+      if (ux !== uy) return ux ? 1 : -1;
+      return compareNames(x.artist, y.artist);
+    });
+    return groups;
+  }
+
+  /** → [{ name, artists: count, tracks: [row] }]; multi-genre tracks appear in each. */
+  function genres(rows) {
+    var map = {};
+    var names = [];
+    rows.forEach(function (t) {
+      var ak = artistKey(t);
+      genresOf(t).forEach(function (gn) {
+        var g = groupInto(map, names, gn, function () {
+          return { artists: [], tracks: [] };
+        });
+        g.tracks.push(t);
+        if (g.artists.indexOf(ak) < 0) g.artists.push(ak);
+      });
+    });
+    return ordered(names, UNKNOWN_GENRE).map(function (n) {
+      return { name: n, artists: map[n].artists.length, tracks: map[n].tracks };
+    });
+  }
+
+  /** → [{ name, tracks: [row] }] sorted by track count desc, then name. */
+  function playlists(rows) {
+    var map = {};
+    var names = [];
+    rows.forEach(function (t) {
+      ((t && t.playlists) || []).forEach(function (p) {
+        if (!str(p).trim()) return;
+        var g = groupInto(map, names, p, function () {
+          return { tracks: [] };
+        });
+        if (g.tracks[g.tracks.length - 1] !== t) g.tracks.push(t);
+      });
+    });
+    return names
+      .map(function (n) {
+        return { name: n, tracks: map[n].tracks };
+      })
+      .sort(function (a, b) {
+        return b.tracks.length - a.tracks.length || compareNames(a.name, b.name);
+      });
+  }
+
+  var hayCache = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+
+  function haystack(t) {
+    if (hayCache && hayCache.has(t)) return hayCache.get(t);
+    var h = [
+      str(t.title),
+      str(t.artist),
+      str(t.album),
+      str(t.album_artist),
+      (t.genres || []).join(" "),
+      (t.playlists || []).join(" "),
+    ]
+      .join(" ")
+      .toLowerCase();
+    if (hayCache) hayCache.set(t, h);
+    return h;
+  }
+
+  function search(rows, q) {
+    var terms = str(q).toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return rows.slice();
+    return rows.filter(function (t) {
+      var h = haystack(t);
+      for (var i = 0; i < terms.length; i++) {
+        if (h.indexOf(terms[i]) < 0) return false;
+      }
+      return true;
+    });
+  }
+
+  function byGenre(rows, g) {
+    return rows.filter(function (t) {
+      return genresOf(t).indexOf(g) >= 0;
+    });
+  }
+
+  function byArtist(rows, a) {
+    return rows.filter(function (t) {
+      return artistKey(t) === a;
+    });
+  }
+
+  function byAlbum(rows, album, artist) {
+    return rows.filter(function (t) {
+      return albumName(t) === album && artistKey(t) === artist;
+    });
+  }
+
+  function byPlaylist(rows, p) {
+    return rows.filter(function (t) {
+      return ((t && t.playlists) || []).indexOf(p) >= 0;
+    });
+  }
+
+  /**
+   * Stack of drill filters, applied in order. Steps:
+   * {search}, {playlist}, {genre}, {artist}, {album, artist}.
+   */
+  function applyPath(rows, path) {
+    var out = rows;
+    (path || []).forEach(function (s) {
+      if (!s) return;
+      if (s.search != null) out = search(out, s.search);
+      else if (s.playlist != null) out = byPlaylist(out, s.playlist);
+      else if (s.genre != null) out = byGenre(out, s.genre);
+      else if (s.album != null) out = byAlbum(out, s.album, s.artist);
+      else if (s.artist != null) out = byArtist(out, s.artist);
+    });
+    return out;
+  }
+
+  var browse = {
+    UNKNOWN_ARTIST: UNKNOWN_ARTIST,
+    UNKNOWN_ALBUM: UNKNOWN_ALBUM,
+    UNKNOWN_GENRE: UNKNOWN_GENRE,
+    compareNames: compareNames,
+    artistKey: artistKey,
+    albumName: albumName,
+    genresOf: genresOf,
+    artists: artists,
+    albums: albums,
+    genres: genres,
+    playlists: playlists,
+    search: search,
+    byGenre: byGenre,
+    byArtist: byArtist,
+    byAlbum: byAlbum,
+    byPlaylist: byPlaylist,
+    applyPath: applyPath,
+  };
+
+  /* ---------- DOM ---------- */
 
   function ensureStyle() {
     if (typeof document === "undefined") return;
@@ -77,10 +333,19 @@
     return !!(t && (t.url || t.youtube_id));
   }
 
-  function norm(s) {
-    return String(s || "")
-      .toLowerCase()
-      .trim();
+  function plural(n, one, many) {
+    return n + " " + (n === 1 ? one : many);
+  }
+
+  function shuffled(list) {
+    var a = list.slice();
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = a[i];
+      a[i] = a[j];
+      a[j] = tmp;
+    }
+    return a;
   }
 
   function loadCatalog(url) {
@@ -125,6 +390,41 @@
       });
   }
 
+  var MODE_LABELS = {
+    songs: "Songs",
+    artists: "Artists",
+    albums: "Albums",
+    genres: "Genres",
+    playlists: "Playlists",
+  };
+  var MAX_GROUP_ROWS = 300;
+  var MAX_TRACK_ROWS = 250;
+  var MAX_GROUP_QUEUE = 1000;
+
+  function stepLabel(s) {
+    if (s.genre != null) return s.genre;
+    if (s.album != null) return s.album;
+    if (s.artist != null) return s.artist;
+    if (s.playlist != null) return s.playlist;
+    return "";
+  }
+
+  function stepKind(s) {
+    if (s.genre != null) return "Genre";
+    if (s.album != null) return "Album";
+    if (s.artist != null) return "Artist";
+    if (s.playlist != null) return "Playlist";
+    return "";
+  }
+
+  function stepId(s) {
+    if (s.genre != null) return "g:" + s.genre;
+    if (s.album != null) return "al:" + JSON.stringify([s.album, s.artist]);
+    if (s.artist != null) return "ar:" + s.artist;
+    if (s.playlist != null) return "p:" + s.playlist;
+    return "";
+  }
+
   function mount(el, opts) {
     ensureStyle();
     opts = opts || {};
@@ -138,10 +438,12 @@
     var allTracks = [];
     var facets = [];
     var filterPl = "";
-    var filterMode = "songs"; // songs | albums | playlists
+    var filterMode = "songs"; // songs | artists | albums | genres | playlists
+    var drill = []; // stacked steps below the mode root
     var query = "";
     var selected = null;
     var destroyed = false;
+    var loaded = false;
 
     el.className = (el.className ? el.className + " " : "") + "ct-music-sheet";
     el.innerHTML =
@@ -156,21 +458,28 @@
       '<div class="ct-music-pane-tools">' +
       '<button type="button" data-act="clear-queue">Clear</button>' +
       "</div>" +
-      '<ul class="ct-music-list" data-role="queue-list"></ul>' +
+      '<ul class="ct-music-list" data-role="queue-list" aria-label="Current playlist"></ul>' +
       "</section>" +
-      '<section class="ct-music-pane" data-pane="browser">' +
+      '<section class="ct-music-pane" data-pane="browser" aria-label="Music browser">' +
       "<h4>Browser</h4>" +
       '<div class="ct-music-pane-tools">' +
-      '<input type="search" data-role="search" placeholder="Search title, artist, album…" autocomplete="off">' +
-      '<select data-role="mode">' +
+      '<input type="search" data-role="search" placeholder="Search title, artist, album, genre…" aria-label="Search catalog" autocomplete="off">' +
+      '<select data-role="mode" aria-label="Browse by">' +
       '<option value="songs">Songs</option>' +
+      '<option value="artists">Artists</option>' +
       '<option value="albums">Albums</option>' +
+      '<option value="genres">Genres</option>' +
       '<option value="playlists">Playlists</option>' +
       "</select>" +
-      '<select data-role="facet"><option value="">All playlists</option></select>' +
+      '<select data-role="facet" aria-label="Filter by playlist"><option value="">All playlists</option></select>' +
       "</div>" +
-      '<ul class="ct-music-list" data-role="browser-list"></ul>' +
-      '<div class="ct-music-status" data-role="status">Loading catalog…</div>' +
+      '<nav class="ct-music-nav" data-role="nav" aria-label="Library location" hidden>' +
+      '<button type="button" data-act="back" aria-label="Back one level">← Back</button>' +
+      '<ol class="ct-music-crumbs" data-role="crumbs"></ol>' +
+      "</nav>" +
+      '<div class="ct-music-group-head" data-role="group-head" hidden></div>' +
+      '<ul class="ct-music-list" data-role="browser-list" aria-label="Catalog results"></ul>' +
+      '<div class="ct-music-status" data-role="status" role="status" aria-live="polite">Loading catalog…</div>' +
       '<div class="ct-music-detail" data-role="detail" hidden></div>' +
       "</section>" +
       "</div>";
@@ -182,6 +491,10 @@
     var searchEl = el.querySelector('[data-role="search"]');
     var modeEl = el.querySelector('[data-role="mode"]');
     var facetEl = el.querySelector('[data-role="facet"]');
+    var navEl = el.querySelector('[data-role="nav"]');
+    var crumbsEl = el.querySelector('[data-role="crumbs"]');
+    var backEl = el.querySelector('[data-act="back"]');
+    var groupHeadEl = el.querySelector('[data-role="group-head"]');
 
     function emitQueue() {
       if (typeof opts.onQueueChange === "function") opts.onQueueChange(queue.slice(), index);
@@ -239,28 +552,15 @@
       });
     }
 
+    function basePath() {
+      var p = [];
+      if (query.trim()) p.push({ search: query });
+      if (filterPl) p.push({ playlist: filterPl });
+      return p;
+    }
+
     function filteredTracks() {
-      var q = norm(query);
-      return allTracks.filter(function (t) {
-        if (filterPl) {
-          var pls = t.playlists || [];
-          var hit = false;
-          for (var i = 0; i < pls.length; i++) {
-            if (pls[i] === filterPl) {
-              hit = true;
-              break;
-            }
-          }
-          if (!hit) return false;
-        }
-        if (!q) return true;
-        return (
-          norm(t.title).indexOf(q) >= 0 ||
-          norm(t.artist).indexOf(q) >= 0 ||
-          norm(t.album).indexOf(q) >= 0 ||
-          norm((t.playlists || []).join(" ")).indexOf(q) >= 0
-        );
-      });
+      return applyPath(allTracks, basePath().concat(drill));
     }
 
     function addTrack(t, andPlay) {
@@ -275,65 +575,173 @@
       }
     }
 
-    function renderBrowser() {
-      browserList.textContent = "";
-      var rows = filteredTracks();
-      if (filterMode === "albums") {
-        var albums = {};
-        rows.forEach(function (t) {
-          var key = (t.album || "(No album)") + "\0" + (t.artist || "");
-          if (!albums[key]) albums[key] = { album: t.album || "(No album)", artist: t.artist || "", tracks: [] };
-          albums[key].tracks.push(t);
-        });
-        Object.keys(albums)
-          .sort()
-          .slice(0, 200)
-          .forEach(function (key) {
-            var a = albums[key];
-            var li = document.createElement("li");
-            li.innerHTML =
-              '<span class="ct-music-cover" aria-hidden="true"></span>' +
-              '<span class="ct-music-meta"><span class="ct-music-title">' +
-              esc(a.album) +
-              '</span><span class="ct-music-sub">' +
-              esc(a.artist + " · " + a.tracks.length + " tracks") +
-              "</span></span>" +
-              '<span class="ct-music-acts"><button type="button" data-a="add">Add all</button></span>';
-            li.querySelector("button").onclick = function (ev) {
-              ev.stopPropagation();
-              a.tracks.forEach(function (t) {
-                addTrack(t, false);
-              });
-            };
-            browserList.appendChild(li);
-          });
-        statusEl.textContent = Object.keys(albums).length + " albums";
+    /** action: "play" (replace + play) | "shuffle" (replace shuffled + play) | "add" (append). */
+    function groupAction(tracks, action, label) {
+      var list = action === "shuffle" ? shuffled(tracks) : tracks.slice();
+      var capped = list.length > MAX_GROUP_QUEUE;
+      if (capped) list = list.slice(0, MAX_GROUP_QUEUE);
+      var copies = list.map(function (t) {
+        return Object.assign({}, t);
+      });
+      if (!copies.length) return;
+      if (action === "add") {
+        queue = queue.concat(copies);
+        emitQueue();
+        renderQueue();
+      } else {
+        queue = copies;
+        index = 0;
+        for (var i = 0; i < queue.length; i++) {
+          if (canPlay(queue[i])) {
+            index = i;
+            break;
+          }
+        }
+        emitQueue();
+        renderQueue();
+        if (typeof opts.onPlayTrack === "function") opts.onPlayTrack(queue[index], index);
+      }
+      statusEl.textContent =
+        (action === "add" ? "Added " : "Queued ") +
+        plural(copies.length, "track", "tracks") +
+        (label ? " from " + label : "") +
+        (capped ? " (first " + MAX_GROUP_QUEUE + ")" : "");
+    }
+
+    function groupActsHtml(label) {
+      var l = esc(label);
+      return (
+        '<span class="ct-music-acts">' +
+        '<button type="button" data-g="play" aria-label="Play all ' + l + '">Play all</button>' +
+        '<button type="button" data-g="shuffle" aria-label="Shuffle ' + l + '">Shuffle</button>' +
+        '<button type="button" data-g="add" aria-label="Add ' + l + ' to queue">Add to queue</button>' +
+        "</span>"
+      );
+    }
+
+    function wireGroupActs(scope, tracks, label) {
+      ["play", "shuffle", "add"].forEach(function (act) {
+        var b = scope.querySelector('[data-g="' + act + '"]');
+        if (!b) return;
+        b.onclick = function (ev) {
+          ev.stopPropagation();
+          groupAction(tracks, act, label);
+        };
+      });
+    }
+
+    /** What the current level lists: "tracks" | "artists" | "albums" | "genres" | "playlists". */
+    function levelKind() {
+      var last = drill[drill.length - 1];
+      if (!last) return filterMode === "songs" ? "tracks" : filterMode;
+      if (last.genre != null) return "artists";
+      if (last.album != null) return "tracks";
+      if (last.artist != null) return "albums";
+      return "tracks";
+    }
+
+    function drillInto(step) {
+      drill.push(step);
+      selected = null;
+      renderDetail();
+      renderBrowser();
+      backEl.focus();
+    }
+
+    function goUp(levels) {
+      if (!drill.length) return false;
+      var popped = drill.splice(Math.max(0, drill.length - (levels || 1)));
+      renderBrowser();
+      var id = stepId(popped[0]);
+      var btns = browserList.querySelectorAll("[data-open]");
+      for (var i = 0; i < btns.length; i++) {
+        if (btns[i].getAttribute("data-open") === id) {
+          btns[i].focus();
+          return true;
+        }
+      }
+      (drill.length ? backEl : modeEl).focus();
+      return true;
+    }
+
+    function renderNav() {
+      groupHeadEl.textContent = "";
+      crumbsEl.textContent = "";
+      if (!drill.length) {
+        navEl.hidden = true;
+        groupHeadEl.hidden = true;
         return;
       }
-      if (filterMode === "playlists") {
-        (facets.length ? facets : []).forEach(function (f) {
-          var li = document.createElement("li");
-          li.innerHTML =
-            '<span class="ct-music-meta"><span class="ct-music-title">' +
-            esc(f.name) +
-            '</span><span class="ct-music-sub">' +
-            esc(String(f.count) + " tracks") +
-            "</span></span>" +
-            '<span class="ct-music-acts"><button type="button" data-a="open">Open</button></span>';
-          li.querySelector("button").onclick = function (ev) {
-            ev.stopPropagation();
-            filterPl = f.name;
-            filterMode = "songs";
-            modeEl.value = "songs";
-            facetEl.value = f.name;
-            renderBrowser();
+      navEl.hidden = false;
+      var crumbs = [{ label: MODE_LABELS[filterMode] || "Library" }].concat(
+        drill.map(function (s) {
+          return { label: stepLabel(s) };
+        })
+      );
+      crumbs.forEach(function (c, i) {
+        var li = document.createElement("li");
+        if (i === crumbs.length - 1) {
+          var cur = document.createElement("span");
+          cur.setAttribute("aria-current", "location");
+          cur.textContent = c.label;
+          li.appendChild(cur);
+        } else {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.textContent = c.label;
+          b.setAttribute("aria-label", "Go to " + c.label);
+          b.onclick = function () {
+            goUp(drill.length - i);
           };
-          browserList.appendChild(li);
-        });
-        statusEl.textContent = facets.length + " playlists";
-        return;
-      }
-      var slice = rows.slice(0, 250);
+          li.appendChild(b);
+        }
+        crumbsEl.appendChild(li);
+      });
+
+      var last = drill[drill.length - 1];
+      var rows = filteredTracks();
+      var sub = stepKind(last);
+      if (last.album != null) sub += " · " + last.artist;
+      sub += " · " + plural(rows.length, "track", "tracks");
+      groupHeadEl.hidden = false;
+      groupHeadEl.innerHTML =
+        '<span class="ct-music-meta"><strong>' +
+        esc(stepLabel(last)) +
+        '</strong><span class="ct-music-sub">' +
+        esc(sub) +
+        "</span></span>" +
+        groupActsHtml(stepLabel(last));
+      wireGroupActs(groupHeadEl, rows, stepLabel(last));
+    }
+
+    function renderGroupRow(title, sub, tracks, step, cover) {
+      var li = document.createElement("li");
+      li.innerHTML =
+        '<button type="button" class="ct-music-open" data-open="' +
+        esc(stepId(step)) +
+        '" aria-label="' +
+        esc("Open " + title + ", " + sub) +
+        '">' +
+        (cover ? '<span class="ct-music-cover" aria-hidden="true"></span>' : "") +
+        '<span class="ct-music-meta"><span class="ct-music-title">' +
+        esc(title) +
+        '</span><span class="ct-music-sub">' +
+        esc(sub) +
+        "</span></span></button>" +
+        groupActsHtml(title);
+      li.querySelector(".ct-music-open").onclick = function (ev) {
+        ev.stopPropagation();
+        drillInto(step);
+      };
+      li.onclick = function () {
+        drillInto(step);
+      };
+      wireGroupActs(li, tracks, title);
+      browserList.appendChild(li);
+    }
+
+    function renderTracks(rows) {
+      var slice = rows.slice(0, MAX_TRACK_ROWS);
       slice.forEach(function (t) {
         var li = document.createElement("li");
         if (!canPlay(t)) li.classList.add("is-unavailable");
@@ -345,8 +753,8 @@
           esc(trackSub(t) + (canPlay(t) ? "" : " · unavailable on web")) +
           "</span></span>" +
           '<span class="ct-music-acts">' +
-          '<button type="button" data-a="add">Add</button>' +
-          '<button type="button" data-a="play">Play</button>' +
+          '<button type="button" data-a="add" aria-label="Add ' + esc(trackLabel(t)) + ' to queue">Add</button>' +
+          '<button type="button" data-a="play" aria-label="Play ' + esc(trackLabel(t)) + '">Play</button>' +
           "</span>";
         li.querySelector('[data-a="add"]').onclick = function (ev) {
           ev.stopPropagation();
@@ -366,12 +774,90 @@
         "Showing " + slice.length + " of " + rows.length + " · " + allTracks.length + " in catalog";
     }
 
+    function groupStatus(shown, total, noun) {
+      statusEl.textContent =
+        (shown < total ? "Showing " + shown + " of " : "") +
+        total +
+        " " +
+        noun +
+        (shown < total ? " — search to narrow" : "");
+    }
+
+    function renderBrowser() {
+      browserList.textContent = "";
+      renderNav();
+      if (!loaded) return;
+      var rows = filteredTracks();
+      var kind = levelKind();
+      var groups;
+      if (kind === "artists") {
+        groups = artists(rows);
+        groups.slice(0, MAX_GROUP_ROWS).forEach(function (g) {
+          renderGroupRow(
+            g.name,
+            plural(g.albums, "album", "albums") + " · " + plural(g.tracks.length, "track", "tracks"),
+            g.tracks,
+            { artist: g.name },
+            false
+          );
+        });
+        groupStatus(Math.min(groups.length, MAX_GROUP_ROWS), groups.length, "artists");
+        return;
+      }
+      if (kind === "albums") {
+        groups = albums(rows);
+        groups.slice(0, MAX_GROUP_ROWS).forEach(function (g) {
+          renderGroupRow(
+            g.album,
+            g.artist + " · " + plural(g.tracks.length, "track", "tracks"),
+            g.tracks,
+            { album: g.album, artist: g.artist },
+            true
+          );
+        });
+        groupStatus(Math.min(groups.length, MAX_GROUP_ROWS), groups.length, "albums");
+        return;
+      }
+      if (kind === "genres") {
+        groups = genres(rows);
+        groups.slice(0, MAX_GROUP_ROWS).forEach(function (g) {
+          renderGroupRow(
+            g.name,
+            plural(g.artists, "artist", "artists") + " · " + plural(g.tracks.length, "track", "tracks"),
+            g.tracks,
+            { genre: g.name },
+            false
+          );
+        });
+        groupStatus(Math.min(groups.length, MAX_GROUP_ROWS), groups.length, "genres");
+        return;
+      }
+      if (kind === "playlists") {
+        groups = playlists(rows);
+        groups.slice(0, MAX_GROUP_ROWS).forEach(function (g) {
+          renderGroupRow(
+            g.name,
+            plural(g.tracks.length, "track", "tracks"),
+            g.tracks,
+            { playlist: g.name },
+            false
+          );
+        });
+        groupStatus(Math.min(groups.length, MAX_GROUP_ROWS), groups.length, "playlists");
+        return;
+      }
+      renderTracks(rows);
+    }
+
     function renderDetail() {
       if (!selected) {
         detailEl.hidden = true;
         return;
       }
       detailEl.hidden = false;
+      var gs = (selected.genres || []).filter(function (g) {
+        return str(g).trim();
+      });
       detailEl.innerHTML =
         "<strong>" +
         esc(trackLabel(selected)) +
@@ -380,6 +866,8 @@
         "<br>" +
         "id: " +
         esc(selected.id || "") +
+        (selected.album_artist ? "<br>album artist: " + esc(selected.album_artist) : "") +
+        (gs.length ? "<br>genres: " + esc(gs.join(" · ")) : "") +
         (selected.youtube_id ? "<br>youtube: " + esc(selected.youtube_id) : "") +
         (selected.url ? "<br>url: " + esc(selected.url) : "") +
         (selected.playlists && selected.playlists.length
@@ -409,18 +897,31 @@
       emitQueue();
       renderQueue();
     };
+    backEl.onclick = function () {
+      goUp(1);
+    };
+    el.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape" || !drill.length) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      goUp(1);
+    });
     searchEl.oninput = function () {
       query = searchEl.value || "";
       renderBrowser();
     };
     modeEl.onchange = function () {
       filterMode = modeEl.value || "songs";
+      drill = [];
       renderBrowser();
     };
     facetEl.onchange = function () {
       filterPl = facetEl.value || "";
-      filterMode = "songs";
-      modeEl.value = "songs";
+      if (filterMode === "playlists") {
+        filterMode = "songs";
+        modeEl.value = "songs";
+        drill = [];
+      }
       renderBrowser();
     };
 
@@ -430,6 +931,7 @@
         if (destroyed) return;
         allTracks = pair[0].tracks || [];
         facets = pair[1] || [];
+        loaded = true;
         fillFacets();
         renderBrowser();
       },
@@ -461,5 +963,7 @@
     };
   }
 
-  root.ClevertreeMusicLibrary = { mount: mount, loadCatalog: loadCatalog };
+  var api = { mount: mount, loadCatalog: loadCatalog, browse: browse };
+  root.ClevertreeMusicLibrary = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);
