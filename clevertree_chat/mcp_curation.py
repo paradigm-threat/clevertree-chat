@@ -1221,7 +1221,11 @@ def fleet_drift() -> dict[str, Any]:
 
 
 def mesh_log(*, limit: int = 40) -> dict[str, Any]:
-    """Read recent #relay mesh lines from fleet snapshot (POST /api/irc/log is append-only)."""
+    """IRC-backed only: recent #relay lines (cache mirror of the sole mesh-log channel).
+
+    Prefer joining IRC ``#relay`` in ClevOS for live view. ``POST /api/irc/log``
+    appends into that channel — it is not a separate log store.
+    """
     snap = fleet_snapshot()
     if not snap.get("ok"):
         return snap
@@ -1230,10 +1234,14 @@ def mesh_log(*, limit: int = 40) -> dict[str, Any]:
     if not isinstance(lines, list):
         lines = []
     n = max(1, min(int(limit or 40), 400))
-    return mcp_acl.redact_obj({"ok": True, "log": lines[-n:], "mesh_log_meta": {
-        k: raw.get(k) for k in ("connected", "account", "channel", "last_error")
+    meta = {
+        k: raw.get(k)
+        for k in ("connected", "account", "channel", "last_error")
         if isinstance(raw, dict) and k in raw
-    }})
+    }
+    meta["source"] = "irc"
+    meta.setdefault("channel", "#relay")
+    return mcp_acl.redact_obj({"ok": True, "log": lines[-n:], "mesh_log_meta": meta})
 
 
 def mesh_repo_status(*, repo: str = DEFAULT_REPO) -> dict[str, Any]:
@@ -1632,17 +1640,17 @@ def tool_schemas() -> list[dict[str, Any]]:
         "fleet_snapshot": "[admin] Sanitized relay-ops snapshot (observer; may be unreachable).",
         "fleet_drift": "[admin] Tip drift / heads (prefer before irc_resync).",
         "ops_drift": "[admin] Alias of fleet_drift.",
-        "mesh_log": "[admin] Recent #relay mesh lines from snapshot.",
+        "mesh_log": "[admin] Recent IRC #relay lines (sole realtime mesh log; IRC-backed cache only).",
         "mesh_repo_status": "[admin] Per-repo tip status across nodes.",
-        "ops_sync": "[admin][ssh-advanced] SSH ensure-bare + peer-fetch — not default sync.",
+        "ops_sync": "[admin][ssh-dev-only] SSH ensure-bare + peer-fetch — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "ops_index_warm": "[write] Warm search indexes (reviewer scoped / admin).",
-        "ops_point_dns": "[admin][ssh-advanced] Point DNS to node.",
-        "fleet_dns": "[admin][ssh-advanced] Fleet DNS reconcile.",
-        "ops_update": "[admin][ssh-advanced] Repair/update seed.",
-        "ops_repair": "[admin][ssh-advanced] Repair alias.",
-        "ops_fix_repo_ownership": "[admin][ssh-advanced] chown relay repos.",
-        "ops_known_hosts_reset": "[admin][ssh-advanced] Reset known_hosts.",
-        "irc_resync": "[admin] IRC mesh RESYNC (default tip catch-up; no SSH).",
+        "ops_point_dns": "[admin][ssh-dev-only] Point DNS to node — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "fleet_dns": "[admin][ssh-dev-only] Fleet DNS reconcile — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "ops_update": "[admin][ssh-dev-only] Repair/update seed — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "ops_repair": "[admin][ssh-dev-only] Repair alias — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "ops_fix_repo_ownership": "[admin][ssh-dev-only] chown relay repos — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "ops_known_hosts_reset": "[admin][ssh-dev-only] Reset known_hosts — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "irc_resync": "[admin] IRC mesh RESYNC on #relay (default tip catch-up; no SSH).",
         "mail_list": "[admin] Email inbox list.",
         "mail_read": "[admin] Read one mail.",
         "mail_mark_read": "[admin] Mark mail read.",

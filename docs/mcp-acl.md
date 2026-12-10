@@ -108,23 +108,25 @@ After admin Bearer, the common Fleet UI failure mode (tip drift) is:
 3. `irc_resync` with `{"node":"*"}` (IRC `RESYNC` → nodes `git fetch`; **no SSH**)
 4. `fleet_drift` again
 
-**Do not** use `ops_sync` / `ops_repair` / `ops_update` for the common case — those are SSH-advanced.
+**Do not** use `ops_sync` / `ops_repair` / `ops_update` for the common case — those are **SSH development-only** (`CLEVERTREE_MCP_ALLOW_SSH=1` / `RELAY_OPS_ALLOW_SSH=1`). Production default: IRC-only.
+
+**Mesh log SoT:** IRC **`#relay`** — every pub/mesh node reports into that one channel. MCP `mesh_log` is an IRC-backed cache mirror only (not a second log store). Fleet HTML UI is **retired**.
 
 Chat-host reaches colocated `relay-ops` via `RELAY_OPS_URL=http://127.0.0.1:7780` on pub1 ([`infra/deploy-relay-ops-pub1.sh`](../infra/deploy-relay-ops-pub1.sh)). No laptop reverse tunnel.
 
-### Browser SI (same MCP — no mail REST)
+### Browser SI + ClevOS desktop (same MCP)
 
-Room SI widgets (`ct-health`, `ct-mail`) call **`POST /mcp` only** — same tools as Grok. No parallel `/api/mail`.
+Room SI widgets (`ct-health`, `ct-mail`) and the native **Inbox** app call **`POST /mcp`** (mail_*) — same tools as Grok. Prefer the **Inbox** app over SI `ct-mail` for day-to-day mail.
 
-**Automatic Bearer:** unlocking administrator Identity (`nick_reclaim` / `nick_unlock_session`) mints `mcp_access_token` in the JSON response. Room JS caches it in memory. Soft-claim never gets a token. External agents still use `!mcp allow` + code.
+**Automatic Bearer:** unlocking administrator Identity (`nick_reclaim` / `nick_unlock_session`) mints `mcp_access_token` in the JSON response. Room JS caches it in memory; Profile C host bridge paints **remote logged-in** chrome via `POST /remote-login` (no Bearer on the bridge). Soft-claim never gets a token. External agents still use `!mcp allow` + code.
 
 - `#staff` panel embeds `<ct-health>` (fleet_drift / irc_resync) and `<ct-mcp-auth>` (pending codes; visitor-gated `mcp_auth_codes` action — **not** public `/api/mcp-auth/fleet`)
-- `#inbox` (moderated speak `+m`, admin/bridge only) embeds `<ct-mail>` (mail_*)
-- Fleet UI is optional; operator path = SI + IRC + MCP
+- `#inbox` (moderated speak `+m`, admin/bridge only) embeds `<ct-mail>` as SI fallback; primary surface = ClevOS Inbox
+- Operator path = **ClevOS** + IRC `#relay` + MCP (Fleet HTML gone)
 
-### Staff MCP Auth panel (room) / optional Fleet banner
+### Staff MCP Auth panel (room)
 
-Unlocked administrators poll pending challenges via room `/api/chat` action **`mcp_auth_codes`** (visitor + locked admin claim → allowlisted `room_auth_codes_snapshot()`). Codes appear only while `code_issued`; challenge internals (`code_hash`, epochs) are never returned. Soft-claim / wrong visitor → `403 unlock_required`. Optional Fleet UI still uses relay-ops `GET /api/mcp-auth` → chat-host `GET /api/mcp-auth/fleet` (**not** public: loopback or `X-Clevertree-Fleet-Auth` / `CLEVERTREE_MCP_AUTH_FLEET_SECRET`). Grok uses web MCP only.
+Unlocked administrators poll pending challenges via room `/api/chat` action **`mcp_auth_codes`** (visitor + locked admin claim → allowlisted `room_auth_codes_snapshot()`). Codes appear only while `code_issued`; challenge internals (`code_hash`, epochs) are never returned. Soft-claim / wrong visitor → `403 unlock_required`. relay-ops `GET /api/mcp-auth` → chat-host `GET /api/mcp-auth/fleet` remains for MCP tooling (**not** a public Fleet UI). Grok uses web MCP only.
 
 ## Redaction
 

@@ -78,7 +78,11 @@ class AclTests(unittest.TestCase):
             p = mcp_acl.resolve_principal("Bearer secret-write")
             self.assertTrue(p["authenticated"])
             self.assertEqual(p["role"], "admin")
-            self.assertTrue(mcp_acl.authorize_tool("ops_sync", p)["ok"])
+            denied = mcp_acl.authorize_tool("ops_sync", p)
+            self.assertFalse(denied["ok"])
+            self.assertEqual(denied["error"], "ssh_ops_disabled")
+            with mock.patch.dict(os.environ, {"CLEVERTREE_MCP_ALLOW_SSH": "1"}):
+                self.assertTrue(mcp_acl.authorize_tool("ops_sync", p)["ok"])
             self.assertTrue(mcp_acl.authorize_tool("mail_list", p)["ok"])
             # Subject only narrows after token verifies
             reviewer = mcp_acl.resolve_principal(

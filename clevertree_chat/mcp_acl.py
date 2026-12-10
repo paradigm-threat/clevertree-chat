@@ -372,7 +372,8 @@ def authorize_tool(
             return {"ok": False, "error": "admin_required_for_approve"}
         return {"ok": True, "error": ""}
 
-    if name in {
+    # SSH-backed fleet mutate — development-only unless CLEVERTREE_MCP_ALLOW_SSH=1.
+    _SSH_TOOLS = {
         "ops_sync",
         "ops_point_dns",
         "fleet_dns",
@@ -380,6 +381,28 @@ def authorize_tool(
         "ops_repair",
         "ops_fix_repo_ownership",
         "ops_known_hosts_reset",
+    }
+    if name in _SSH_TOOLS:
+        if role != "admin":
+            return {"ok": False, "error": "admin_required_for_fleet_mutate"}
+        allow_ssh = (os.environ.get("CLEVERTREE_MCP_ALLOW_SSH") or "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        if not allow_ssh:
+            return {
+                "ok": False,
+                "error": "ssh_ops_disabled",
+                "hint": (
+                    "SSH MCP ops are development-only. Prefer irc_resync (IRC #relay). "
+                    "Set CLEVERTREE_MCP_ALLOW_SSH=1 to enable."
+                ),
+            }
+        return {"ok": True, "error": ""}
+
+    if name in {
         "irc_resync",
         "drain_ready",
     }:
