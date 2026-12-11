@@ -2556,6 +2556,8 @@
     /* ---------- ct-music (minimal bar + library sheet) ---------- */
     var MUSIC_QUEUE_KEY = "clevertree.music.queue.v1";
     var MUSIC_PLAYLISTS_KEY = "clevertree.music.playlists.v1";
+    /** Playlist facet names this device pinned to the library's Featured section. */
+    var MUSIC_PINS_KEY = "clevertree.music.pins.v1";
     var MUSIC_SHUFFLE_KEY = "clevertree.music.shuffle.v1";
     var MUSIC_XFADE_KEY = "clevertree.music.crossfade.v1";
     /** Fade button cycle: off (each playlist's #EXT-CROSSFADE) → crossfade every song by N s. */
@@ -3170,6 +3172,10 @@
                 index: self._index,
                 catalogUrl: self.getAttribute("catalog") || MUSIC_DEFAULT_CATALOG,
                 savedPlaylists: musicReadJson(MUSIC_PLAYLISTS_KEY, []),
+                pins: musicReadJson(MUSIC_PINS_KEY, []),
+                onPinsChange: function (list) {
+                  musicWriteJson(MUSIC_PINS_KEY, list || []);
+                },
                 onQueueChange: function (q, idx) {
                   var resized = q.length !== self._queue.length;
                   self._queue = q;

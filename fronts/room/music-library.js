@@ -5,10 +5,12 @@
  * ClevertreeMusicLibrary.mount(el, opts) → { destroy, render, setQueue, setIndex }
  * opts: {
  *   queue, index,
- *   catalogUrl, facetsUrl,
+ *   catalogUrl, facetsUrl, featuredUrl,
  *   savedPlaylists: [{id,name,tracks:[]}],
+ *   pins: ["playlist facet", …],
  *   onQueueChange(queue, index),
  *   onPlaylistsChange(list),
+ *   onPinsChange(pins),
  *   onPlayTrack(track, index),
  *   onClose(),
  *   onResetLobby()
@@ -66,7 +68,10 @@
     ".ct-music-slot-at{font-family:ui-monospace,monospace;font-size:0.95rem}" +
     ".ct-music-list li.ct-music-sched-item{padding-inline-start:28px;align-items:center}" +
     ".ct-music-tag{display:inline-block;border:1px solid color-mix(in srgb,currentColor 30%,transparent);border-radius:999px;padding:0 6px;margin-inline-start:6px;font-size:0.7rem;font-weight:500}" +
-    ".ct-music-tag.is-now{background:#39855e;border-color:#39855e;color:#fff}";
+    ".ct-music-tag.is-now{background:#39855e;border-color:#39855e;color:#fff}" +
+    ".ct-music-list li.ct-music-section{cursor:default;padding:8px 8px 4px;font-size:0.75rem;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;opacity:0.8}" +
+    ".ct-music-list li.ct-music-section:hover{background:none}" +
+    ".ct-music-acts button[aria-pressed=true]{background:#39855e;color:#fff}";
 
   /* ---------- Pure browse grouping (shared with Rust / Kotlin fixtures) ---------- */
 
@@ -465,6 +470,104 @@
     var l = b.playlists;
     return b.random ? l[Math.floor(Math.random() * l.length)] : l[0];
   }
+
+  /* ---------- Featured + local pins (same rules as music-core Featured.kt) ---------- */
+
+  /** `.../catalog/browse.jsonl` → `.../catalog/featured.json`. */
+  function featuredUrlFor(catalogUrl) {
+    var u = str(catalogUrl);
+    var i = u.lastIndexOf("/");
+    return i >= 0 ? u.slice(0, i) + "/featured.json" : "featured.json";
+  }
+
+  /** `featured.json` v1 → [{id,title,kind,facet,m3u,count,crossfade}]; bad rows dropped. */
+  function parseFeatured(j) {
+    var list = (j && Array.isArray(j.featured) && j.featured) || [];
+    var out = [];
+    var seen = {};
+    list.forEach(function (e) {
+      if (!e || typeof e !== "object") return;
+      var facet = str(e.facet).trim();
+      var m3u = str(e.m3u).trim();
+      var id = str(e.id).trim();
+      if (!id || seen[id] || (!facet && !m3u)) return;
+      seen[id] = true;
+      out.push({
+        id: id,
+        title: str(e.title).trim() || facet || id,
+        kind: facet ? "facet" : "m3u",
+        facet: facet,
+        m3u: m3u,
+        count: +e.count > 0 ? +e.count : 0,
+        crossfade: +e.crossfade > 0 ? +e.crossfade : 0,
+      });
+    });
+    return out;
+  }
+
+  /** Stored pins (playlist facet names, oldest first): strings only, trimmed, no repeats. */
+  function cleanPins(pins) {
+    var out = [];
+    (Array.isArray(pins) ? pins : []).forEach(function (p) {
+      p = str(p).trim();
+      if (p && out.indexOf(p) < 0) out.push(p);
+    });
+    return out;
+  }
+
+  function isFeaturedFacet(featured, name) {
+    for (var i = 0; i < featured.length; i++) if (featured[i].facet === name) return true;
+    return false;
+  }
+
+  /**
+   * The Featured section: repo entries in repo order, then local pins in pin order. A pin of a
+   * facet that is already featured is not repeated. Rows: entry + {featured, pinned}.
+   */
+  function mergeFeatured(featured, pins) {
+    var rows = (featured || []).map(function (e) {
+      return Object.assign({}, e, { featured: true, pinned: false });
+    });
+    cleanPins(pins).forEach(function (name) {
+      if (isFeaturedFacet(featured || [], name)) return;
+      rows.push({ id: "pin:" + name, title: name, kind: "facet", facet: name, m3u: "", count: 0, crossfade: 0, featured: false, pinned: true });
+    });
+    return rows;
+  }
+
+  /** Pin [name] (appended) or unpin it; featured facets can't be pinned or unpinned locally. */
+  function togglePin(pins, name, featured) {
+    var list = cleanPins(pins);
+    name = str(name).trim();
+    if (!name || isFeaturedFacet(featured || [], name)) return list;
+    var at = list.indexOf(name);
+    if (at >= 0) list.splice(at, 1);
+    else list.push(name);
+    return list;
+  }
+
+  var featuredApi = {
+    PINS_KEY: "clevertree.music.pins.v1",
+    featuredUrlFor: featuredUrlFor,
+    parseFeatured: parseFeatured,
+    cleanPins: cleanPins,
+    mergeFeatured: mergeFeatured,
+    togglePin: togglePin,
+  };
+
+  function loadFeatured(url) {
+    if (!url) return Promise.resolve([]);
+    return fetch(url, { credentials: "omit" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("featured " + r.status);
+        return r.json();
+      })
+      .then(parseFeatured)
+      .catch(function () {
+        return [];
+      });
+  }
+
   var MAX_TRACK_ROWS = 250;
   var MAX_GROUP_QUEUE = 1000;
 
@@ -502,6 +605,9 @@
       opts.catalogUrl || "https://clevos-music.b-cdn.net/catalog/browse.jsonl";
     var facetsUrl =
       opts.facetsUrl || "https://clevos-music.b-cdn.net/catalog/playlists.json";
+    var featuredUrl = opts.featuredUrl || featuredUrlFor(catalogUrl);
+    var featured = [];
+    var pins = cleanPins(opts.pins);
     var scheduleUrl = opts.scheduleUrl || DEFAULT_SCHEDULE;
     var schedule = null; // null = not fetched yet; { blocks } | { error }
     var schedulePlaying = "";
@@ -574,6 +680,14 @@
 
     function emitPlaylists() {
       if (typeof opts.onPlaylistsChange === "function") opts.onPlaylistsChange(saved.slice());
+    }
+
+    function setPin(name) {
+      var was = pins.indexOf(name) >= 0;
+      pins = togglePin(pins, name, featured);
+      if (typeof opts.onPinsChange === "function") opts.onPinsChange(pins.slice());
+      renderBrowser();
+      statusEl.textContent = (was ? "Unpinned " : "Pinned ") + name + (was ? "" : " to Featured");
     }
 
     function renderQueue() {
@@ -786,8 +900,11 @@
       wireGroupActs(groupHeadEl, rows, stepLabel(last));
     }
 
-    function renderGroupRow(title, sub, tracks, step, cover) {
+    /** extra: { tag: "Featured" | "Pinned", pin: facet name offered a Pin/Unpin toggle }. */
+    function renderGroupRow(title, sub, tracks, step, cover, extra) {
+      extra = extra || {};
       var li = document.createElement("li");
+      var pinned = extra.pin != null && pins.indexOf(extra.pin) >= 0;
       li.innerHTML =
         '<button type="button" class="ct-music-open" data-open="' +
         esc(stepId(step)) +
@@ -797,10 +914,24 @@
         (cover ? '<span class="ct-music-cover" aria-hidden="true"></span>' : "") +
         '<span class="ct-music-meta"><span class="ct-music-title">' +
         esc(title) +
+        (extra.tag ? '<span class="ct-music-tag">' + esc(extra.tag) + "</span>" : "") +
         '</span><span class="ct-music-sub">' +
         esc(sub) +
         "</span></span></button>" +
         groupActsHtml(title);
+      if (extra.pin != null) {
+        var pb = document.createElement("button");
+        pb.type = "button";
+        pb.setAttribute("data-pin", extra.pin);
+        pb.setAttribute("aria-pressed", pinned ? "true" : "false");
+        pb.setAttribute("aria-label", (pinned ? "Unpin " : "Pin ") + title);
+        pb.textContent = pinned ? "Unpin" : "Pin";
+        pb.onclick = function (ev) {
+          ev.stopPropagation();
+          setPin(extra.pin);
+        };
+        li.querySelector(".ct-music-acts").appendChild(pb);
+      }
       li.querySelector(".ct-music-open").onclick = function (ev) {
         ev.stopPropagation();
         drillInto(step);
@@ -810,6 +941,74 @@
       };
       wireGroupActs(li, tracks, title);
       browserList.appendChild(li);
+    }
+
+    function renderSection(label) {
+      var li = document.createElement("li");
+      li.className = "ct-music-section";
+      li.setAttribute("role", "presentation");
+      li.textContent = label;
+      browserList.appendChild(li);
+    }
+
+    function playFeaturedM3u(e) {
+      statusEl.textContent = "Starting " + e.title + "…";
+      if (typeof opts.onPlaySource !== "function") {
+        statusEl.textContent = "This player can't start playlists";
+        return;
+      }
+      Promise.resolve(opts.onPlaySource({ src: e.m3u, title: e.title })).then(
+        function (n) {
+          if (destroyed) return;
+          statusEl.textContent =
+            "Playing " + e.title + (typeof n === "number" && n > 0 ? " · " + plural(n, "track", "tracks") : "");
+        },
+        function (err) {
+          if (destroyed) return;
+          statusEl.textContent = "Couldn't play " + e.title + ((err && err.message) ? " (" + err.message + ")" : "");
+        }
+      );
+    }
+
+    function renderM3uRow(e) {
+      var li = document.createElement("li");
+      var radio = /somafm/i.test(e.m3u);
+      var sub = radio
+        ? "SomaFM radio" + (e.count ? " · " + plural(e.count, "station", "stations") : "")
+        : "Playlist" + (e.count ? " · " + plural(e.count, "track", "tracks") : "");
+      li.innerHTML =
+        '<span class="ct-music-meta"><span class="ct-music-title">' +
+        esc(e.title) +
+        '<span class="ct-music-tag">Featured</span></span><span class="ct-music-sub">' +
+        esc(sub) +
+        "</span></span>" +
+        '<span class="ct-music-acts"><button type="button" data-f="play" aria-label="' +
+        esc("Play " + e.title) +
+        '">Play</button></span>';
+      li.onclick = function () {
+        playFeaturedM3u(e);
+      };
+      li.querySelector('[data-f="play"]').onclick = function (ev) {
+        ev.stopPropagation();
+        playFeaturedM3u(e);
+      };
+      browserList.appendChild(li);
+    }
+
+    /** Playlists root: Featured (repo list, then this device's pins), then every playlist. */
+    function renderFeatured(rows) {
+      var list = mergeFeatured(featured, pins);
+      if (!list.length) return;
+      renderSection("Featured");
+      list.forEach(function (e) {
+        if (e.kind === "m3u") return renderM3uRow(e);
+        var tracks = byPlaylist(rows, e.facet);
+        renderGroupRow(e.title, plural(tracks.length, "track", "tracks"), tracks, { playlist: e.facet }, false, {
+          tag: e.featured ? "Featured" : "Pinned",
+          pin: e.pinned ? e.facet : null,
+        });
+      });
+      renderSection("All playlists");
     }
 
     function renderTracks(rows) {
@@ -1022,14 +1221,17 @@
         return;
       }
       if (kind === "playlists") {
+        if (!drill.length && !query.trim() && !filterPl) renderFeatured(rows);
         groups = playlists(rows);
         groups.slice(0, MAX_GROUP_ROWS).forEach(function (g) {
+          var feat = isFeaturedFacet(featured, g.name);
           renderGroupRow(
             g.name,
             plural(g.tracks.length, "track", "tracks"),
             g.tracks,
             { playlist: g.name },
-            false
+            false,
+            feat ? { tag: "Featured" } : { pin: g.name }
           );
         });
         groupStatus(Math.min(groups.length, MAX_GROUP_ROWS), groups.length, "playlists");
@@ -1115,11 +1317,12 @@
     };
 
     renderQueue();
-    Promise.all([loadCatalog(catalogUrl), loadFacets(facetsUrl)]).then(
+    Promise.all([loadCatalog(catalogUrl), loadFacets(facetsUrl), loadFeatured(featuredUrl)]).then(
       function (pair) {
         if (destroyed) return;
         allTracks = pair[0].tracks || [];
         facets = pair[1] || [];
+        featured = pair[2] || [];
         loaded = true;
         fillFacets();
         renderBrowser();
@@ -1157,6 +1360,7 @@
     mount: mount,
     loadCatalog: loadCatalog,
     browse: browse,
+    featured: featuredApi,
     parseSchedule: parseSchedule,
     liveSlot: liveSlot,
   };
