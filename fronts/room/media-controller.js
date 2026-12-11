@@ -8,6 +8,8 @@
  *     poster, volume, fadeInMs, fadeOutMs, crossfadeMs, role, tracks, onended })
  *     → Promise<{ ok, needsPlay, error? }>
  *     crossfadeMs: audio → audio overlaps the outgoing track instead of fade-out-then-in.
+ *   ClevertreeMediaController.preload(url) / cancelPreload()  // buffer the next audio track;
+ *     the next play(url) adopts it
  *   ClevertreeMediaController.resume()   // call from a click handler when needsPlay
  *   ClevertreeMediaController.pause() / stop() / fullscreen()
  *   ClevertreeMediaController.stopWithin(rootEl)  // stop if owner lives in rootEl
@@ -40,6 +42,10 @@
 
   var active = null; // { el, kind, url, owner, ownsEl, opts, backend }
   var suspended = null; // lobby audio parked under video
+  var preloaded = null; // { url, el, crossOrigin }: hidden Audio buffering the next track
+  var playSeq = 0;
+  /* A crossfade into a still-buffering preload holds the outgoing track this long at most. */
+  var PRELOAD_WAIT_MAX_MS = 1500;
   var listeners = [];
   var nativeClock = {
     positionMs: 0,
@@ -1135,7 +1141,8 @@
     });
   }
 
-  function playWebView(url, opts) {
+  /** [pre]: an Audio already buffering [url] (see preload), adopted instead of a new one. */
+  function playWebView(url, opts, pre) {
     var kind = detectKind(url, opts.kind);
     opts.kind = kind;
     var el;
@@ -1181,6 +1188,8 @@
           false
         );
       }
+    } else if (pre) {
+      el = pre;
     } else {
       el = new Audio();
       el.preload = "auto";
@@ -1199,7 +1208,8 @@
     try {
       el.volume = fadeIn > 0 && kind === "audio" ? 0 : targetVol;
     } catch (eVol) {}
-    el.src = url;
+    /* Re-assigning src would restart a preload's buffering. */
+    if (el !== pre) el.src = url;
 
     var cur = {
       el: el,
@@ -1236,6 +1246,85 @@
           return res;
         });
       });
+    });
+  }
+
+  function audioReady(el) {
+    return !!el && el.readyState >= 3; /* HAVE_FUTURE_DATA */
+  }
+
+  function releaseAudio(el) {
+    try {
+      el.pause();
+      el.removeAttribute("src");
+      if (typeof el.load === "function") el.load();
+    } catch (e) {}
+  }
+
+  /**
+   * Start buffering [url] in a hidden Audio so the next play(url) (crossfade or not) starts
+   * without a network gap. One preload at a time: another url replaces and releases it.
+   */
+  function preload(url, opts) {
+    url = String(url || "").trim();
+    var co = (opts && opts.crossOrigin) || "";
+    if (!url || typeof Audio === "undefined") return false;
+    if (preloaded && preloaded.url === url && preloaded.crossOrigin === co && !preloaded.el.error) return true;
+    cancelPreload();
+    var el;
+    try {
+      el = new Audio();
+      el.preload = "auto";
+      if (co) el.crossOrigin = co;
+      el.src = url;
+      if (typeof el.load === "function") el.load();
+    } catch (e) {
+      return false;
+    }
+    preloaded = { url: url, el: el, crossOrigin: co };
+    return true;
+  }
+
+  function cancelPreload() {
+    var p = preloaded;
+    preloaded = null;
+    if (p) releaseAudio(p.el);
+  }
+
+  function preloadedUrl() {
+    return preloaded ? preloaded.url : "";
+  }
+
+  /** The preloaded element for [url], now owned by the caller; any other (or failed) preload is released. */
+  function takePreload(url, opts) {
+    var p = preloaded;
+    preloaded = null;
+    if (!p) return null;
+    if (p.url === url && p.crossOrigin === ((opts && opts.crossOrigin) || "") && !p.el.error) return p.el;
+    releaseAudio(p.el);
+    return null;
+  }
+
+  /** Resolves once [el] can play (or errors), or after [ms] regardless. */
+  function waitAudioReady(el, ms) {
+    return new Promise(function (resolve) {
+      if (audioReady(el) || !(ms > 0)) return resolve();
+      var done = false;
+      var timer = setTimeout(finish, ms);
+      function finish() {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try {
+          el.removeEventListener("canplay", finish);
+          el.removeEventListener("error", finish);
+        } catch (e) {}
+        resolve();
+      }
+      try {
+        el.addEventListener("canplay", finish);
+        el.addEventListener("error", finish);
+      } catch (e1) {}
     });
   }
 
@@ -1408,7 +1497,30 @@
 
     var kind = detectKind(url, opts.kind);
     opts.kind = kind;
+    var seq = ++playSeq;
+    var pre = takePreload(url, opts);
+    if (kind !== "audio" && pre) {
+      releaseAudio(pre);
+      pre = null;
+    }
 
+    /* The outgoing track plays on (at full volume) while the preload catches up, then the fade
+     * runs over what is left. A newer play()/stop() in the meantime wins. */
+    if (pre && !audioReady(pre) && canCrossfade(active, opts, kind)) {
+      var t0 = nowMs();
+      return waitAudioReady(pre, Math.min(PRELOAD_WAIT_MAX_MS, opts.crossfadeMs / 2)).then(function () {
+        if (seq !== playSeq) {
+          releaseAudio(pre);
+          return { ok: false, superseded: true };
+        }
+        opts.crossfadeMs = Math.max(250, opts.crossfadeMs - (nowMs() - t0));
+        return startPlay(url, opts, kind, pre);
+      });
+    }
+    return startPlay(url, opts, kind, pre);
+  }
+
+  function startPlay(url, opts, kind, pre) {
     var prep = Promise.resolve();
     if (canCrossfade(active, opts, kind)) {
       var outgoing = active;
@@ -1454,7 +1566,7 @@
       if (/^rtp:\/\//i.test(url) && nativePlayerReady()) backend = "native";
       if (backend === "native") return playNative(url, opts);
       if (backend === "external") return playExternal(url, opts);
-      return playWebView(url, opts);
+      return playWebView(url, opts, pre);
     });
   }
 
@@ -1570,6 +1682,8 @@
   }
 
   function stop() {
+    playSeq++;
+    cancelPreload();
     return teardown("stop");
   }
 
@@ -1583,6 +1697,8 @@
         (active.el && rootEl.contains(active.el));
     } catch (e) {}
     if (inside) {
+      playSeq++;
+      cancelPreload();
       teardown("closed");
       return true;
     }
@@ -1806,6 +1922,9 @@
 
   return {
     play: play,
+    preload: preload,
+    cancelPreload: cancelPreload,
+    preloadedUrl: preloadedUrl,
     resume: resume,
     pause: pause,
     seek: seek,

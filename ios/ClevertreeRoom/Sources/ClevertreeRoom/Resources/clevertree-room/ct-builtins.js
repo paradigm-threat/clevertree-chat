@@ -844,6 +844,16 @@
     return Math.max(250, left);
   }
 
+  /** Buffer the next track this many seconds (plus the fade) before the current one ends. */
+  var MUSIC_PRELOAD_LEAD_S = 20;
+
+  /** Whether to start buffering the next track [curS] seconds into a [durS] track with a [secs] fade. */
+  function musicPreloadDue(secs, durS, curS) {
+    if (!isFinite(durS) || !(durS > 0) || !isFinite(curS)) return false;
+    var lead = MUSIC_PRELOAD_LEAD_S + Math.min(M3U_MAX_CROSSFADE_S, Math.max(0, Number(secs) || 0));
+    return durS - curS <= lead;
+  }
+
   /**
    * Parse extended M3U. Header `#EXT-RANDOM` shuffles when the frame is entered;
    * `#EXT-CROSSFADE:<seconds>` crossfades its tracks (`crossfade` is null when absent).
@@ -2794,6 +2804,7 @@
           this._built = false;
           var mc = MC();
           if (mc && mc.isActiveFor(this)) mc.stop();
+          else if (mc && typeof mc.cancelPreload === "function") mc.cancelPreload();
         }
         _persist() {
           musicWriteJson(MUSIC_QUEUE_KEY, {
@@ -2923,14 +2934,23 @@
           b.setAttribute("aria-label", label);
           b.title = label + " (click: off, 3, 6, 10, 15 s)";
         }
-        /** Near the end of a finite track, start the next one overlapping (`crossfadeMs`). */
+        /**
+         * Near the end of a finite track, buffer the next one, then start it overlapping
+         * (`crossfadeMs`). Nothing runs while a play is starting: the outgoing track may still
+         * be the active element then.
+         */
         _crossfadeCheck() {
-          var secs = this._crossfadeSeconds();
-          if (!secs || this._queue.length < 2) return;
+          if (this._busy || this._queue.length < 2) return;
           var mc = MC();
           if (!mc || !mc.isActiveFor(this) || !mc.getState().playing) return;
           var el = mc.getElement && mc.getElement();
           if (!el || el.paused) return;
+          var secs = this._crossfadeSeconds();
+          if (musicPreloadDue(secs, el.duration, el.currentTime) && typeof mc.preload === "function") {
+            var nx = this._queue[this._peekNext()];
+            if (nx && nx.url) mc.preload(nx.url);
+          }
+          if (!secs) return;
           var ms = musicCrossfadeDue(secs, this._queue.length, el.duration, el.currentTime);
           var key = this._index + "|" + el.currentSrc;
           if (!ms || this._xfKey === key) return;
@@ -2999,6 +3019,15 @@
           this._persist();
           this._playIndex(this._index);
           if (this._sheet && this._sheet.setIndex) this._sheet.setIndex(this._index);
+        }
+        /** Queue index _next() will play, or -1 when unknown (a shuffle cycle reseeds at its end). */
+        _peekNext() {
+          var n = this._queue.length;
+          if (n < 2) return -1;
+          var order = this._shuffleOrder();
+          if (!order) return (this._index + 1) % n;
+          var pos = (this._shuf.pos | 0) + 1;
+          return pos < order.length ? order[pos] : -1;
         }
         _next(playOpts) {
           if (!this._queue.length) return;
@@ -3751,6 +3780,7 @@
       parse: parseM3u,
       parseCrossfade: parseCrossfade,
       crossfadeDue: musicCrossfadeDue,
+      preloadDue: musicPreloadDue,
       DEFAULT_CROSSFADE_S: M3U_DEFAULT_CROSSFADE_S,
       MAX_CROSSFADE_S: M3U_MAX_CROSSFADE_S,
     },

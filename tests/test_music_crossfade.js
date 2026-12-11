@@ -56,13 +56,27 @@ function loadMc() {
     constructor() {
       this.volume = 1;
       this.paused = true;
-      this.src = "";
+      this._src = "";
+      this.srcSets = 0;
+      this.readyState = 4;
+      this.error = null;
+      this.listeners = {};
       this.currentTime = 0;
       this.duration = 20;
       this.style = {};
       this.firstChild = null;
       this.parentNode = null;
       audios.push(this);
+    }
+    get src() {
+      return this._src;
+    }
+    set src(v) {
+      this._src = v;
+      if (v) this.srcSets++;
+    }
+    fire(type) {
+      (this.listeners[type] || []).slice().forEach((fn) => fn());
     }
     play() {
       this.paused = false;
@@ -76,8 +90,12 @@ function loadMc() {
       if (n === "src") this.src = "";
     }
     setAttribute() {}
-    addEventListener() {}
-    removeEventListener() {}
+    addEventListener(type, fn) {
+      (this.listeners[type] = this.listeners[type] || []).push(fn);
+    }
+    removeEventListener(type, fn) {
+      this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn);
+    }
   }
   const store = {};
   const sandbox = {
@@ -223,11 +241,180 @@ async function fadesOnDifferentElementsRunTogether() {
   assert.strictEqual(mc.getElement(), C);
 }
 
+/* ---------- preloading the next track ---------- */
+
+const preloadDue = m3u.preloadDue;
+assert.strictEqual(preloadDue(0, 200, 100), false, "mid-track: not yet");
+assert.strictEqual(preloadDue(0, 200, 180), true, "20 s before the end even without a fade");
+assert.strictEqual(preloadDue(6, 200, 173.9), false, "just outside lead + fade");
+assert.strictEqual(preloadDue(6, 200, 174), true, "lead + fade before the end");
+assert.strictEqual(preloadDue(6, Infinity, 1000), false, "never for streams");
+assert.strictEqual(preloadDue(6, NaN, 10), false, "unknown duration");
+
+async function startA(env, opts) {
+  const owner = {};
+  env.mc.play("https://cdn/a.mp3", Object.assign({ kind: "audio", role: "lobby", owner, fadeInMs: 0 }, opts));
+  await advance(env, 10);
+  return owner;
+}
+
+async function preloadIsAdoptedByCrossfade() {
+  const env = loadMc();
+  const { mc, audios } = env;
+  const owner = await startA(env);
+  const A = audios[0];
+  assert.strictEqual(mc.preload("https://cdn/b.mp3"), true);
+  const B = audios[1];
+  assert.strictEqual(B.src, "https://cdn/b.mp3", "preload starts buffering");
+  assert.strictEqual(B.preload, "auto");
+  assert.strictEqual(B.paused, true, "preload stays silent");
+  assert.strictEqual(mc.getElement(), A, "preload is not the active element");
+  assert.strictEqual(mc.preload("https://cdn/b.mp3"), true, "same url again is a no-op");
+  assert.strictEqual(audios.length, 2);
+
+  const pb = mc.play("https://cdn/b.mp3", { kind: "audio", role: "lobby", owner, crossfadeMs: 1000 });
+  await tick();
+  assert.strictEqual(audios.length, 2, "no new element: the preload is reused");
+  assert.strictEqual(mc.getElement(), B, "preloaded element is now active");
+  assert.strictEqual(B.srcSets, 1, "src not re-assigned (would restart buffering)");
+  assert.strictEqual(mc.preloadedUrl(), "", "preload slot consumed");
+  assert.strictEqual(A.paused, false, "outgoing overlaps");
+  await advance(env, 500);
+  near(B.volume, Math.sin(Math.PI / 4), 0.06, "incoming at half time");
+  await advance(env, 600);
+  assert.strictEqual(A.src, "", "outgoing released");
+  assert.strictEqual(B.volume, 1);
+  assert.ok((await pb).ok);
+}
+
+async function preloadIsAdoptedWithoutCrossfade() {
+  const env = loadMc();
+  const { mc, audios } = env;
+  const owner = await startA(env, { fadeOutMs: 0 });
+  mc.preload("https://cdn/b.mp3");
+  const B = audios[1];
+  const pb = mc.play("https://cdn/b.mp3", { kind: "audio", role: "lobby", owner, fadeInMs: 0 });
+  await advance(env, 50);
+  assert.ok((await pb).ok);
+  assert.strictEqual(audios.length, 2, "plain next also reuses the preload");
+  assert.strictEqual(mc.getElement(), B);
+  assert.strictEqual(B.paused, false);
+}
+
+async function stalePreloadsAreReleased() {
+  const env = loadMc();
+  const { mc, audios } = env;
+  const owner = await startA(env);
+  mc.preload("https://cdn/b.mp3");
+  const B = audios[1];
+  mc.preload("https://cdn/c.mp3");
+  const C = audios[2];
+  assert.strictEqual(B.src, "", "queue/shuffle change: old preload released");
+  assert.strictEqual(mc.preloadedUrl(), "https://cdn/c.mp3");
+
+  mc.play("https://cdn/d.mp3", { kind: "audio", role: "lobby", owner, crossfadeMs: 600 });
+  await tick();
+  assert.strictEqual(C.src, "", "playing another track releases the stale preload");
+  assert.strictEqual(audios.length, 4, "fresh element for the unpreloaded track");
+  assert.strictEqual(mc.getElement(), audios[3]);
+  assert.strictEqual(mc.preloadedUrl(), "");
+
+  mc.preload("https://cdn/e.mp3");
+  const E = audios[4];
+  mc.stop();
+  assert.strictEqual(E.src, "", "stop releases the preload");
+  assert.strictEqual(mc.preloadedUrl(), "");
+}
+
+async function failedPreloadIsNotReused() {
+  const env = loadMc();
+  const { mc, audios } = env;
+  const owner = await startA(env);
+  mc.preload("https://cdn/b.mp3");
+  const B = audios[1];
+  B.error = { code: 2 };
+  mc.play("https://cdn/b.mp3", { kind: "audio", role: "lobby", owner, crossfadeMs: 600 });
+  await tick();
+  assert.strictEqual(B.src, "", "errored preload released");
+  assert.strictEqual(mc.getElement(), audios[2], "fresh element retries the url");
+  assert.strictEqual(audios[2].src, "https://cdn/b.mp3");
+}
+
+async function unreadyPreloadHoldsTheOutgoingThenStartsAnyway() {
+  const env = loadMc();
+  const { mc, audios } = env;
+  const owner = await startA(env);
+  const A = audios[0];
+  mc.preload("https://cdn/b.mp3");
+  const B = audios[1];
+  B.readyState = 1;
+  const pb = mc.play("https://cdn/b.mp3", { kind: "audio", role: "lobby", owner, crossfadeMs: 2000 });
+  await advance(env, 500);
+  assert.strictEqual(mc.getElement(), A, "still buffering: outgoing stays active");
+  assert.strictEqual(A.volume, 1, "outgoing not fading yet");
+  assert.strictEqual(B.paused, true);
+  await advance(env, 510);
+  assert.strictEqual(mc.getElement(), B, "gives up waiting at half the fade");
+  assert.strictEqual(B.paused, false);
+  await advance(env, 200);
+  assert.ok(A.volume < 1 && A.paused === false, "fade runs over what is left");
+  await advance(env, 900);
+  assert.strictEqual(A.src, "", "outgoing released by the end of the track");
+  assert.ok((await pb).ok);
+  assert.strictEqual(B.listeners.canplay.length, 0, "no listener left behind");
+}
+
+async function readyPreloadStartsAsSoonAsItCanPlay() {
+  const env = loadMc();
+  const { mc, audios } = env;
+  const owner = await startA(env);
+  const A = audios[0];
+  mc.preload("https://cdn/b.mp3");
+  const B = audios[1];
+  B.readyState = 2;
+  mc.play("https://cdn/b.mp3", { kind: "audio", role: "lobby", owner, crossfadeMs: 2000 });
+  await advance(env, 300);
+  assert.strictEqual(mc.getElement(), A);
+  B.readyState = 3;
+  B.fire("canplay");
+  await tick();
+  assert.strictEqual(mc.getElement(), B, "starts on canplay");
+  await advance(env, 1750);
+  assert.strictEqual(A.src, "", "fade shortened by the wait (2000 - 300 ms)");
+  assert.strictEqual(B.volume, 1);
+}
+
+async function newerPlayWinsOverAWaitingPreload() {
+  const env = loadMc();
+  const { mc, audios } = env;
+  const owner = await startA(env);
+  mc.preload("https://cdn/b.mp3");
+  const B = audios[1];
+  B.readyState = 0;
+  const pb = mc.play("https://cdn/b.mp3", { kind: "audio", role: "lobby", owner, crossfadeMs: 2000 });
+  await advance(env, 100);
+  mc.play("https://cdn/c.mp3", { kind: "audio", role: "lobby", owner, crossfadeMs: 600 });
+  await advance(env, 1500);
+  const res = await pb;
+  assert.strictEqual(res.superseded, true, "user skipped while it buffered");
+  assert.strictEqual(B.src, "", "abandoned preload released");
+  assert.strictEqual(B.paused, true);
+  assert.strictEqual(mc.getElement(), audios[2]);
+  assert.strictEqual(audios[2].src, "https://cdn/c.mp3");
+}
+
 (async () => {
   await crossfadeOverlaps();
   await withoutCrossfadeIsSequential();
   await pausedOutgoingIsNotCrossfaded();
   await fadesOnDifferentElementsRunTogether();
+  await preloadIsAdoptedByCrossfade();
+  await preloadIsAdoptedWithoutCrossfade();
+  await stalePreloadsAreReleased();
+  await failedPreloadIsNotReused();
+  await unreadyPreloadHoldsTheOutgoingThenStartsAnyway();
+  await readyPreloadStartsAsSoonAsItCanPlay();
+  await newerPlayWinsOverAWaitingPreload();
   console.log("test_music_crossfade: ok");
 })().catch((e) => {
   console.error(e);
