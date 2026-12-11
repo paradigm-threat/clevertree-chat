@@ -40,6 +40,10 @@ assert.ok(/data-ct="play"/.test(builtins), "play/pause on minimal bar");
 assert.ok(/data-ct="next"/.test(builtins), "next on minimal bar");
 assert.ok(/open=\"popup\"|mode !== \"embed\"/.test(builtins), "popup/embed modes");
 assert.ok(/musicFlattenM3u/.test(builtins), "seeds queue from lobby M3U");
+assert.ok(/#EXT-CROSSFADE/.test(builtins), "parses #EXT-CROSSFADE");
+assert.ok(/crossfade_s: xf/.test(builtins), "tracks carry their playlist's crossfade");
+assert.ok(/data-ct="xfade"/.test(builtins), "crossfade override next to shuffle");
+assert.ok(/crossfadeMs: playOpts && playOpts\.crossfadeMs/.test(builtins), "next track overlaps the outgoing one");
 assert.ok(/_resetLobby/.test(builtins), "reset to lobby");
 
 assert.ok(

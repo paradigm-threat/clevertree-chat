@@ -439,6 +439,8 @@
     "background:color-mix(in srgb,#39855e 18%,transparent);font-weight:600}" +
     "ct-music .ct-music-bar button.ct-btn.ct-icon[aria-pressed=\"false\"]{opacity:0.55}" +
     "ct-music .ct-music-bar button.ct-btn.ct-icon[aria-pressed=\"true\"]{background:#39855e;color:#fff}" +
+    "ct-music .ct-music-bar button.ct-btn.ct-icon[data-ct=\"xfade\"]{width:auto;padding:0 10px;font-size:12px;white-space:nowrap}" +
+    "ct-music .ct-music-bar button.ct-btn.ct-icon[data-ct=\"xfade\"].is-playlist{opacity:1}" +
     "ct-music .ct-music-now{flex:1;min-width:0;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
     "ct-music .ct-music-now.is-idle,ct-music .ct-music-now.is-status{opacity:0.7}" +
     "ct-music .ct-music-now.is-error{color:#b42318}" +
@@ -814,13 +816,28 @@
     return arr;
   }
 
+  var M3U_DEFAULT_CROSSFADE_S = 6;
+  var M3U_MAX_CROSSFADE_S = 30;
+
+  /** `#EXT-CROSSFADE` value: "" = default, "off"/"0" = 0, else rounded seconds (capped). */
+  function parseCrossfade(value) {
+    var v = String(value || "").trim().toLowerCase().replace(/s$/, "").trim();
+    if (!v) return M3U_DEFAULT_CROSSFADE_S;
+    if (v === "off" || v === "no" || v === "false") return 0;
+    var s = Number(v);
+    if (!isFinite(s)) return M3U_DEFAULT_CROSSFADE_S;
+    return Math.max(0, Math.min(M3U_MAX_CROSSFADE_S, Math.round(s)));
+  }
+
   /**
-   * Parse extended M3U. Header `#EXT-RANDOM` shuffles when the frame is entered.
+   * Parse extended M3U. Header `#EXT-RANDOM` shuffles when the frame is entered;
+   * `#EXT-CROSSFADE:<seconds>` crossfades its tracks (`crossfade` is null when absent).
    * Nested playlists: `type="playlist"` on #EXTINF and/or URL ending in .m3u/.m3u8.
    */
   function parseM3u(text) {
     var lines = String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/);
     var random = false;
+    var crossfade = null;
     var entries = [];
     var pendingTitle = "";
     var pendingPlaylist = false;
@@ -836,6 +853,10 @@
         }
         if (upper === "#EXT-RANDOM" || upper.indexOf("#EXT-RANDOM:") === 0) {
           random = true;
+          continue;
+        }
+        if (upper === "#EXT-CROSSFADE" || upper.indexOf("#EXT-CROSSFADE:") === 0) {
+          crossfade = parseCrossfade(line.slice(15));
           continue;
         }
         if (upper.indexOf("#EXTINF:") === 0) {
@@ -863,7 +884,7 @@
       pendingTitle = "";
       pendingPlaylist = false;
     }
-    return { random: random, entries: entries, headerDone: headerDone };
+    return { random: random, crossfade: crossfade, entries: entries, headerDone: headerDone };
   }
 
   /* ------------------------------------------------------------------ */
@@ -2500,6 +2521,9 @@
     var MUSIC_QUEUE_KEY = "clevertree.music.queue.v1";
     var MUSIC_PLAYLISTS_KEY = "clevertree.music.playlists.v1";
     var MUSIC_SHUFFLE_KEY = "clevertree.music.shuffle.v1";
+    var MUSIC_XFADE_KEY = "clevertree.music.crossfade.v1";
+    /** Fade button cycle: off (each playlist's #EXT-CROSSFADE) → crossfade every song by N s. */
+    var MUSIC_XFADE_STEPS = [0, 3, 6, 10, 15];
 
     function musicNewSeed() {
       return (Math.random() * 4294967296) >>> 0;
@@ -2591,8 +2615,10 @@
       });
     }
 
-    function musicFlattenM3u(rootUrl, baseEl, depth) {
+    /** Tracks carry `crossfade_s` from their list's `#EXT-CROSSFADE` (inherited by nested lists). */
+    function musicFlattenM3u(rootUrl, baseEl, depth, crossfadeS) {
       depth = depth || 0;
+      crossfadeS = crossfadeS | 0;
       if (depth > 6 || !rootUrl) return Promise.resolve([]);
       var abs = resolveUrl(rootUrl, baseEl);
       return fetch(abs, { credentials: "omit" })
@@ -2604,9 +2630,10 @@
           var parsed = parseM3u(text);
           var entries = parsed.entries || [];
           if (parsed.random) shuffleInPlace(entries);
+          var xf = parsed.crossfade == null ? crossfadeS : parsed.crossfade;
           var jobs = entries.map(function (ent) {
             if (ent.kind === "playlist") {
-              return musicFlattenM3u(ent.url, baseEl, depth + 1);
+              return musicFlattenM3u(ent.url, baseEl, depth + 1, xf);
             }
             return Promise.resolve([
               {
@@ -2618,6 +2645,7 @@
                 youtube_id: "",
                 path: "",
                 playlists: [],
+                crossfade_s: xf,
               },
             ]);
           });
@@ -2689,6 +2717,7 @@
             '<button type="button" class="ct-btn ct-icon" data-ct="play" aria-label="Play" title="Play">▶</button>' +
             '<button type="button" class="ct-btn ct-icon" data-ct="next" aria-label="Next" title="Next">⏭</button>' +
             '<button type="button" class="ct-btn ct-icon" data-ct="shuffle" aria-label="Shuffle" title="Shuffle" aria-pressed="false">🔀</button>' +
+            '<button type="button" class="ct-btn ct-icon" data-ct="xfade" aria-pressed="false">Fade</button>' +
             '<button type="button" class="ct-btn ct-icon" data-ct="expand" aria-label="Expand library" title="Library">▦</button>' +
             "</div>" +
             '<span class="ct-music-now is-idle" data-ct="now">Nothing playing</span>' +
@@ -2718,6 +2747,14 @@
             self._setShuffle(!self._shuf.on);
           };
           this._paintShuffle();
+          this._xfBtn = this.querySelector('[data-ct="xfade"]');
+          this._xf = musicReadJson(MUSIC_XFADE_KEY, null) || {};
+          this._xfBtn.onclick = function () {
+            self._cycleCrossfade();
+          };
+          this._xfTimer = setInterval(function () {
+            self._crossfadeCheck();
+          }, 250);
           var mc = MC();
           this._unsub = mc
             ? mc.subscribe(function () {
@@ -2737,6 +2774,7 @@
         disconnectedCallback() {
           if (this._unsub) this._unsub();
           this._unsub = null;
+          clearInterval(this._xfTimer);
           this._closeSheet(true);
           this._built = false;
           var mc = MC();
@@ -2804,6 +2842,7 @@
           return this._queue[this._index] || null;
         }
         _sync() {
+          this._paintCrossfade();
           var t = this._cur();
           var mc = MC();
           var st = mc && mc.getState ? mc.getState() : null;
@@ -2837,6 +2876,52 @@
             return;
           }
           this._playIndex(this._index);
+        }
+        _cycleCrossfade() {
+          var cur = this._xf.all ? this._xf.s | 0 : 0;
+          var at = MUSIC_XFADE_STEPS.indexOf(cur);
+          var next = MUSIC_XFADE_STEPS[(at + 1) % MUSIC_XFADE_STEPS.length];
+          this._xf = next ? { v: 1, all: true, s: next } : { v: 1, all: false, s: this._xf.s | 0 };
+          musicWriteJson(MUSIC_XFADE_KEY, this._xf);
+          this._xfKey = "";
+          this._paintCrossfade();
+        }
+        /** Seconds for the current track: the player override, else its playlist's #EXT-CROSSFADE. */
+        _crossfadeSeconds() {
+          if (this._xf.all) return this._xf.s | 0;
+          var t = this._cur();
+          return t ? t.crossfade_s | 0 : 0;
+        }
+        _paintCrossfade() {
+          var b = this._xfBtn;
+          if (!b) return;
+          var all = !!this._xf.all;
+          var s = this._crossfadeSeconds();
+          b.textContent = s ? "Fade " + s + "s" : "Fade";
+          b.setAttribute("aria-pressed", all ? "true" : "false");
+          b.classList.toggle("is-playlist", !all && s > 0);
+          var label = all
+            ? "Crossfade every song: " + s + " s"
+            : s
+              ? "Crossfade from playlist: " + s + " s"
+              : "Crossfade off";
+          b.setAttribute("aria-label", label);
+          b.title = label + " (click: off, 3, 6, 10, 15 s)";
+        }
+        /** Near the end of a finite track, start the next one overlapping (`crossfadeMs`). */
+        _crossfadeCheck() {
+          var secs = this._crossfadeSeconds();
+          if (!secs || this._queue.length < 2) return;
+          var mc = MC();
+          if (!mc || !mc.isActiveFor(this) || !mc.getState().playing) return;
+          var el = mc.getElement && mc.getElement();
+          if (!el || el.paused || !isFinite(el.duration) || !(el.duration > 0)) return;
+          var fadeMs = Math.min(secs * 1000, (el.duration * 1000) / 3);
+          var left = (el.duration - el.currentTime) * 1000;
+          var key = this._index + "|" + el.currentSrc;
+          if (left > fadeMs || this._xfKey === key) return;
+          this._xfKey = key;
+          this._next({ crossfadeMs: Math.max(250, left) });
         }
         _paintShuffle() {
           var on = !!this._shuf.on;
@@ -2901,7 +2986,7 @@
           this._playIndex(this._index);
           if (this._sheet && this._sheet.setIndex) this._sheet.setIndex(this._index);
         }
-        _next() {
+        _next(playOpts) {
           if (!this._queue.length) return;
           var order = this._shuffleOrder();
           if (order && this._shuf.pos + 1 >= order.length) {
@@ -2921,10 +3006,10 @@
             this._index = (this._index + 1) % this._queue.length;
           }
           this._persist();
-          this._playIndex(this._index);
+          this._playIndex(this._index, playOpts);
           if (this._sheet && this._sheet.setIndex) this._sheet.setIndex(this._index);
         }
-        _playIndex(i) {
+        _playIndex(i, playOpts) {
           var self = this;
           if (!this._queue.length) return;
           this._index = Math.max(0, Math.min(i | 0, this._queue.length - 1));
@@ -2957,6 +3042,7 @@
             owner: this,
             kind: "audio",
             role: "lobby",
+            crossfadeMs: playOpts && playOpts.crossfadeMs,
             onended: function () {
               self._next();
             },
