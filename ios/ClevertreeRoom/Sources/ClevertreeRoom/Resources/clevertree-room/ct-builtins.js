@@ -855,6 +855,17 @@
   }
 
   /**
+   * YouTube / YouTube Music `/playlist?list=ID` opens the list page and waits for a tap;
+   * `/watch?list=ID` starts the first track. Anything else is returned unchanged.
+   */
+  function youtubeAutoplayUrl(src) {
+    var s = String(src || "");
+    var m = /^(https?:\/\/(?:[\w-]+\.)*youtube\.com)\/playlist\/?\?([^#]*)(#.*)?$/i.exec(s.trim());
+    if (!m || !/(^|&)list=[^&]/.test(m[2])) return s;
+    return m[1] + "/watch?" + m[2] + (m[3] || "");
+  }
+
+  /**
    * Parse extended M3U. Header `#EXT-RANDOM` shuffles when the frame is entered;
    * `#EXT-CROSSFADE:<seconds>` crossfades its tracks (`crossfade` is null when absent).
    * Nested playlists: `type="playlist"` on #EXTINF and/or URL ending in .m3u/.m3u8.
@@ -3111,6 +3122,7 @@
           var self = this;
           var mc = MC();
           if (/^https?:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(src)) {
+            src = youtubeAutoplayUrl(src);
             if (mc && typeof mc.playExternal === "function") {
               mc.playExternal(src, { owner: this, title: title || src });
             } else if (root.open) {
@@ -3802,6 +3814,7 @@
       assess: extAssess,
       vlcUrl: extVlcUrl,
       intentUrl: extIntentUrl,
+      youtubeAutoplayUrl: youtubeAutoplayUrl,
       absolute: extAbsolute,
       readPref: extReadPref,
       writePref: extWritePref,
