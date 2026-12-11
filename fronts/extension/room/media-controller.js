@@ -5,8 +5,9 @@
  * Chat messages must never call play() without a user gesture.
  *
  *   ClevertreeMediaController.play(url, { kind, owner, container, loop, muted,
- *     poster, volume, fadeInMs, fadeOutMs, role, tracks, onended })
+ *     poster, volume, fadeInMs, fadeOutMs, crossfadeMs, role, tracks, onended })
  *     → Promise<{ ok, needsPlay, error? }>
+ *     crossfadeMs: audio → audio overlaps the outgoing track instead of fade-out-then-in.
  *   ClevertreeMediaController.resume()   // call from a click handler when needsPlay
  *   ClevertreeMediaController.pause() / stop() / fullscreen()
  *   ClevertreeMediaController.stopWithin(rootEl)  // stop if owner lives in rootEl
@@ -40,7 +41,6 @@
   var active = null; // { el, kind, url, owner, ownsEl, opts, backend }
   var suspended = null; // lobby audio parked under video
   var listeners = [];
-  var fadeToken = 0;
   var nativeClock = {
     positionMs: 0,
     durationMs: 0,
@@ -345,8 +345,21 @@
     return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
   }
 
-  /** Smooth HTMLMediaElement.volume ramp (works without Web Audio graph). */
-  function fadeVolume(el, from, to, ms) {
+  function nowMs() {
+    return root.performance && performance.now ? performance.now() : Date.now();
+  }
+
+  /** Volume steps run on timers: rAF stalls in hidden, occluded or off-screen views and a fade would freeze. */
+  function nextFrame(cb) {
+    setTimeout(cb, 30);
+  }
+
+  /**
+   * Smooth HTMLMediaElement.volume ramp (works without Web Audio graph). A newer fade on the
+   * same element cancels this one; fades on different elements (a crossfade) run together.
+   * `curve` "in"/"out" = equal-power crossfade halves; default ease-in-out.
+   */
+  function fadeVolume(el, from, to, ms, curve) {
     from = clamp01(from);
     to = clamp01(to);
     ms = Math.max(0, Number(ms) || 0);
@@ -355,7 +368,7 @@
         resolve();
         return;
       }
-      var token = ++fadeToken;
+      var token = (el.__ctFadeToken = (el.__ctFadeToken | 0) + 1);
       try {
         el.volume = from;
       } catch (e0) {}
@@ -366,35 +379,26 @@
         resolve();
         return;
       }
-      var t0 =
-        root.performance && performance.now
-          ? performance.now()
-          : Date.now();
-      function frame(now) {
-        if (token !== fadeToken) {
+      var t0 = nowMs();
+      function shape(t) {
+        if (curve === "in") return Math.sin((t * Math.PI) / 2);
+        if (curve === "out") return 1 - Math.cos((t * Math.PI) / 2);
+        return easeInOut(t);
+      }
+      function frame() {
+        if (token !== el.__ctFadeToken) {
           resolve();
           return;
         }
-        var t = Math.min(1, (now - t0) / ms);
-        var v = from + (to - from) * easeInOut(t);
+        var t = Math.min(1, (nowMs() - t0) / ms);
+        var v = from + (to - from) * shape(t);
         try {
-          el.volume = v;
+          el.volume = clamp01(v);
         } catch (e2) {}
-        if (t < 1) {
-          (root.requestAnimationFrame || function (cb) {
-            return setTimeout(function () {
-              cb(Date.now());
-            }, 16);
-          })(frame);
-        } else {
-          resolve();
-        }
+        if (t < 1) nextFrame(frame);
+        else resolve();
       }
-      (root.requestAnimationFrame || function (cb) {
-        return setTimeout(function () {
-          cb(Date.now());
-        }, 16);
-      })(frame);
+      nextFrame(frame);
     });
   }
 
@@ -1228,10 +1232,45 @@
     return tracksReady.then(function () {
       return tryPlay(cur).then(function (res) {
         if (!res || !res.ok || !(fadeIn > 0) || kind !== "audio") return res;
-        return fadeVolume(el, 0, targetVol, fadeIn).then(function () {
+        return fadeVolume(el, 0, targetVol, fadeIn, opts.crossfadeMs > 0 ? "in" : null).then(function () {
           return res;
         });
       });
+    });
+  }
+
+  /** Audio → audio with `crossfadeMs`: the outgoing in-page track keeps playing while it fades. */
+  function canCrossfade(cur, opts, kind) {
+    return (
+      opts.crossfadeMs > 0 &&
+      kind === "audio" &&
+      !!cur &&
+      cur.backend === "webview" &&
+      cur.kind === "audio" &&
+      !!cur.el &&
+      !cur.el.paused
+    );
+  }
+
+  /**
+   * Detach [cur] without the stop/teardown path: it no longer drives state or `onended`, fades
+   * out over [ms] on its own, then is destroyed. Its owner gets no "stop" (it is starting the
+   * next track itself).
+   */
+  function fadeAwayDetached(cur, ms) {
+    try {
+      cur.el.onended = null;
+      cur.el.onpause = null;
+      cur.el.onplay = null;
+      cur.el.onerror = null;
+      cur.el.onloadedmetadata = null;
+    } catch (e) {}
+    var from = 1;
+    try {
+      from = typeof cur.el.volume === "number" ? cur.el.volume : 1;
+    } catch (e1) {}
+    fadeVolume(cur.el, from, 0, ms, "out").then(function () {
+      destroyEl(cur);
     });
   }
 
@@ -1371,7 +1410,12 @@
     opts.kind = kind;
 
     var prep = Promise.resolve();
-    if (active) {
+    if (canCrossfade(active, opts, kind)) {
+      var outgoing = active;
+      active = null;
+      fadeAwayDetached(outgoing, opts.crossfadeMs);
+      if (opts.fadeInMs == null) opts.fadeInMs = opts.crossfadeMs;
+    } else if (active) {
       if (shouldSuspendForVideo(active, opts)) {
         var parking = active;
         active = null;

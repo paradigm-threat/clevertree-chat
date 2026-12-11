@@ -830,6 +830,21 @@
   }
 
   /**
+   * Crossfade to start now for a track [curS] seconds into [durS], or 0 = not (yet). Streams
+   * (non-finite duration), one-track queues and secs 0 never fade; a fade takes at most a third
+   * of the track and never less than 250 ms.
+   */
+  function musicCrossfadeDue(secs, queueLen, durS, curS) {
+    secs = Math.min(M3U_MAX_CROSSFADE_S, Number(secs) || 0);
+    if (!(secs > 0) || !(queueLen >= 2)) return 0;
+    if (!isFinite(durS) || !(durS > 0) || !isFinite(curS)) return 0;
+    var fadeMs = Math.min(secs * 1000, (durS * 1000) / 3);
+    var left = (durS - curS) * 1000;
+    if (left > fadeMs) return 0;
+    return Math.max(250, left);
+  }
+
+  /**
    * Parse extended M3U. Header `#EXT-RANDOM` shuffles when the frame is entered;
    * `#EXT-CROSSFADE:<seconds>` crossfades its tracks (`crossfade` is null when absent).
    * Nested playlists: `type="playlist"` on #EXTINF and/or URL ending in .m3u/.m3u8.
@@ -2915,13 +2930,12 @@
           var mc = MC();
           if (!mc || !mc.isActiveFor(this) || !mc.getState().playing) return;
           var el = mc.getElement && mc.getElement();
-          if (!el || el.paused || !isFinite(el.duration) || !(el.duration > 0)) return;
-          var fadeMs = Math.min(secs * 1000, (el.duration * 1000) / 3);
-          var left = (el.duration - el.currentTime) * 1000;
+          if (!el || el.paused) return;
+          var ms = musicCrossfadeDue(secs, this._queue.length, el.duration, el.currentTime);
           var key = this._index + "|" + el.currentSrc;
-          if (left > fadeMs || this._xfKey === key) return;
+          if (!ms || this._xfKey === key) return;
           this._xfKey = key;
-          this._next({ crossfadeMs: Math.max(250, left) });
+          this._next({ crossfadeMs: ms });
         }
         _paintShuffle() {
           var on = !!this._shuf.on;
@@ -3733,6 +3747,13 @@
     upgrade: upgrade,
     setSiteOrigin: setSiteOrigin,
     resolveUrl: resolveUrl,
+    m3u: {
+      parse: parseM3u,
+      parseCrossfade: parseCrossfade,
+      crossfadeDue: musicCrossfadeDue,
+      DEFAULT_CROSSFADE_S: M3U_DEFAULT_CROSSFADE_S,
+      MAX_CROSSFADE_S: M3U_MAX_CROSSFADE_S,
+    },
     ctAffirmDisabled: ctAffirmDisabled,
     setCtAffirmDisabled: setCtAffirmDisabled,
     affirm: {
