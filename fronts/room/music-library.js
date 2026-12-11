@@ -761,7 +761,11 @@
       }
     }
 
-    /** action: "play" (replace + play) | "shuffle" (replace shuffled + play) | "add" (append). */
+    /**
+     * action: "play" (replace + catalog order; player shuffle toggle untouched) |
+     * "shuffle" / play-randomized (forced random queue order; independent of player toggle) |
+     * "add" (append).
+     */
     function groupAction(tracks, action, label) {
       var list = action === "shuffle" ? shuffled(tracks) : tracks.slice();
       var capped = list.length > MAX_GROUP_QUEUE;
@@ -799,7 +803,7 @@
       return (
         '<span class="ct-music-acts">' +
         '<button type="button" data-g="play" aria-label="Play all ' + l + '">Play all</button>' +
-        '<button type="button" data-g="shuffle" aria-label="Shuffle ' + l + '">Shuffle</button>' +
+        '<button type="button" data-g="shuffle" aria-label="Play playlist randomized ' + l + '" title="Play playlist randomized">Play randomized</button>' +
         '<button type="button" data-g="add" aria-label="Add ' + l + ' to queue">Add to queue</button>' +
         "</span>"
       );
