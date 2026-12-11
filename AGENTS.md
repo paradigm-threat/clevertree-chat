@@ -24,7 +24,7 @@ Policy detail: [`docs/intake-queue.md`](docs/intake-queue.md).
 
 | Piece | Location |
 |---|---|
-| Marketing + extension page | This repo → Vercel → `clevertree.chat` (Store install + optional load-unpacked zip) |
+| Marketing + extension page | This repo → Relay park tip `clevertree-chat-site` (branch `park`) on Linode **pub1** → `clevertree.chat` — publish steps in [`docs/infra.md`](docs/infra.md#marketing-site-clevertreechat). No Vercel deploy (project paused). |
 | Chat host (IRC+SI debate board, WS, demos) | `scripts/chat_host.py` on Linode **pub1** → `api.clevertree.chat` |
 | Debate record / SI panel SoT | [`clevertree-chat-comments`](https://github.com/paradigm-threat/clevertree-chat-comments) / [GitLab](https://gitlab.com/clevertree/clevertree-chat-comments) branch `comments` |
 | Intake queue (ephemeral, not git) | Host disk `var/clevertree-live/queue/` on Linode pub1 (policy; cutover pending) |

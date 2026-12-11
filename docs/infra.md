@@ -39,3 +39,19 @@ Sampled 2026-11-15: `example.com`, `api.github.com`, RFC editor, httpbin, Wikipe
 ## Mesh persistence
 
 Catalog repo `clevertree-chat-comments` (`publish_branch: comments`, forge GitLab `clevertree/clevertree-chat-comments`). Host env `CLEVERTREE_PUBLISH_REMOTES=git://pub1.relaygateway.net:9418/clevertree-chat-comments.git` pushes the comments tip after persist. Peers (`mesh1`/`mesh2`) accept peer-notify when authorized from catalog.
+
+## Marketing site (clevertree.chat)
+
+One deployment: the Relay park on Linode **pub1** serves the apex from tip repo `clevertree-chat-site`, branch `park` (forge `gitlab.com/clevertree/clevertree-chat-site`). Caddy proxies `clevertree.chat` to the gateway on `127.0.0.1:8080` ([`infra/linode/Caddyfile.clevertree`](../infra/linode/Caddyfile.clevertree)). The Vercel project is paused; do not deploy there.
+
+The tip is a copy of this repo's static site files (`index.html`, `dev/`, `forest/`, `extension/`, `assets/`, `images/`, icons, `sw.js`, …) plus its own `.relay.yaml` and `hooks/`. Room JS/CSS load from `https://api.clevertree.chat/fronts/…` (deployed by `infra/deploy-chat-host.sh`), so only page changes need a tip publish:
+
+```bash
+git clone -b park git@gitlab.com:clevertree/clevertree-chat-site.git /tmp/ctc-site
+cp index.html /tmp/ctc-site/            # plus any other changed site files
+git -C /tmp/ctc-site commit -am "feat(site): …" && git -C /tmp/ctc-site push origin park
+ssh -i ~/.ssh/id_ed25519_relay_gateway -o IdentitiesOnly=yes root@pub1.relaygateway.net \
+  'cd /tmp && sudo -u relay git --git-dir=/opt/relay/data/clevertree-chat-site.git fetch origin "refs/heads/*:refs/heads/*" --prune'
+```
+
+If the fetch fails with `failed to write object`, objects were written as root: `chown -R relay:relay /opt/relay/data/clevertree-chat-site.git` and retry.
