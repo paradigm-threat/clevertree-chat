@@ -29,24 +29,40 @@ class AclTests(unittest.TestCase):
         admin = {"role": "admin", "repos": ["*"], "authenticated": True, "subject": "a"}
         self.assertTrue(mcp_acl.authorize_tool("mail_list", admin)["ok"])
 
-    def test_fleet_observe_admin_only(self):
-        p = mcp_acl.resolve_principal(None)
-        for tool in (
-            "fleet_snapshot",
-            "fleet_drift",
-            "mesh_log",
-            "mesh_repo_status",
-        ):
-            self.assertFalse(mcp_acl.authorize_tool(tool, p)["ok"], tool)
-        admin = {"role": "admin", "repos": ["*"], "authenticated": True, "subject": "a"}
-        for tool in (
-            "fleet_snapshot",
-            "fleet_drift",
-            "mesh_log",
-            "mesh_repo_status",
-            "irc_resync",
-        ):
-            self.assertTrue(mcp_acl.authorize_tool(tool, admin)["ok"], tool)
+    def test_fleet_observe_public_manage_granted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            perms = Path(tmp) / "permissions.json"
+            perms.write_text(
+                '{"schema":"relay.permissions.v1","users":{'
+                '"manager":{"grants":["fleet.manage"],"mcp_role":"admin"},'
+                '"plainadmin":{"mcp_role":"admin"}}}',
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {"RELAY_PERMISSIONS_PATH": str(perms)}):
+                anon = mcp_acl.resolve_principal(None)
+                for tool in (
+                    "fleet_snapshot",
+                    "fleet_drift",
+                    "mesh_log",
+                    "mesh_repo_status",
+                    "fleet_services",
+                ):
+                    self.assertTrue(mcp_acl.authorize_tool(tool, anon)["ok"], tool)
+                self.assertFalse(mcp_acl.authorize_tool("irc_resync", anon)["ok"])
+
+                plain = {"role": "admin", "repos": ["*"], "authenticated": True, "subject": "plainadmin"}
+                gate = mcp_acl.authorize_tool("irc_resync", plain)
+                self.assertFalse(gate["ok"])
+                self.assertEqual(gate["error"], "fleet_manage_required")
+
+                mgr = {"role": "admin", "repos": ["*"], "authenticated": True, "subject": "manager"}
+                self.assertTrue(mcp_acl.authorize_tool("irc_resync", mgr)["ok"])
+
+                aud = {"role": "auditor", "repos": [], "authenticated": True, "subject": "manager"}
+                self.assertFalse(mcp_acl.authorize_tool("irc_resync", aud)["ok"])
+
+                acl = mcp_acl.load_acl()
+                self.assertEqual(acl["subjects"]["manager"]["role"], "admin")
         fleet = mcp_curation.list_fleet_tasks()
         self.assertIn("mesh_sync_loop", fleet)
         self.assertIn("irc_resync", fleet["admin_write_mesh"])

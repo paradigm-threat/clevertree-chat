@@ -1,7 +1,7 @@
 # Inbox
 
-Private admin mailbox. Channel speak is **moderated** (`+m`) — only administrators and the SI bridge can talk here; everyone else may still open the room. This panel talks to Clevertree **MCP** only (`mail_list` / `mail_read` / `mail_mark_*`) — the same tools Grok uses. Unlock administrator Identity (`clevertree`) to load mail. Guests see nothing useful.
+Personal mailbox scoped to your assigned IRC account inboxes (`relay-master/catalog/repos/*.json`). Sign in with your ClevOS account (Passkey, TOTP, or IRC DM approval) to load mail.
 
 <ct-mail></ct-mail>
 
-Headless fallback: IRC DM `!mail list` / `read` / `mark` / `markall` to nick `relay-ops` (SASL account gated).
+Headless fallback & automatic notifications: IRC DM `!mail list` / `latest` / `read` / `mark` / `markall` to nick `relay-ops` (scoped to your SASL account's assigned inboxes).

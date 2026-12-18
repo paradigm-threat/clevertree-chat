@@ -20,6 +20,7 @@ class McpAuthFlowTests(unittest.TestCase):
             os.environ,
             {
                 "CLEVERTREE_LIVE_ROOT": str(root / "live"),
+                "RELAY_PERMISSIONS_PATH": str(root / "permissions.json"),
                 "CLEVERTREE_MCP_WRITE_TOKEN": "",
                 "CLEVERTREE_IRC_OPS_TOKEN": "",
                 "CLEVERTREE_MCP_AUTO_AUTH": "0",
@@ -28,6 +29,11 @@ class McpAuthFlowTests(unittest.TestCase):
         )
         self.env.start()
         self.addCleanup(self.env.stop)
+        (root / "permissions.json").write_text(
+            '{"schema":"relay.permissions.v1","users":{'
+            '"clevertree":{"mcp_role":"admin","grants":["fleet.manage"]}}}\n',
+            encoding="utf-8",
+        )
 
     def test_begin_allow_complete_authorizes_write(self):
         begin = mcp_curation.call_tool(
@@ -85,12 +91,8 @@ class McpAuthFlowTests(unittest.TestCase):
         drift = mcp_curation.call_tool(
             "fleet_drift", {}, authorization=f"Bearer {token}"
         )
-        # May be unreachable in unit env, but must not be admin_only error
-        self.assertNotEqual(
-            drift.get("error"),
-            "admin_only: fleet status and inbox require admin Bearer",
-            drift,
-        )
+        # Public read: may be unreachable in unit env, but never an auth error
+        self.assertNotIn("admin_only", str(drift.get("error") or ""), drift)
 
         # Write tool with session Bearer
         out = mcp_curation.call_tool(

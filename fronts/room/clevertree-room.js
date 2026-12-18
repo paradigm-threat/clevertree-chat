@@ -3388,27 +3388,38 @@
       return mcpAccessToken ? "Bearer " + mcpAccessToken : "";
     }
 
+    /** MCP tools the host serves without a Bearer (mcp_acl PUBLIC_READ_TOOLS subset). */
+    var MCP_PUBLIC_READ = {
+      fleet_snapshot: 1,
+      fleet_drift: 1,
+      ops_drift: 1,
+      mesh_log: 1,
+      mesh_repo_status: 1,
+      fleet_services: 1,
+      list_fleet_tasks: 1,
+      read_irc_history: 1,
+    };
+
     /** Shared MCP client for SI widgets (same POST /mcp as Grok). */
     async function mcpCall(tool, args) {
       var name = String(tool || "").trim();
       if (!name) return { ok: false, error: "tool_required" };
       var auth = mcpBearer();
-      if (!auth) {
+      if (!auth && !MCP_PUBLIC_READ[name]) {
         return {
           ok: false,
           error: "authentication_required",
-          hint: "Unlock administrator Identity to use this panel.",
+          hint: "Sign in with your ClevOS account to use this panel.",
         };
       }
+      var headers = { "Content-Type": "application/json" };
+      if (auth) headers.Authorization = auth;
       var res;
       try {
         res = await fetch(apiBase() + "/mcp", {
           method: "POST",
           credentials: "omit",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: auth,
-          },
+          headers: headers,
           body: JSON.stringify({ tool: name, arguments: args || {} }),
         });
       } catch (eNet) {

@@ -1,10 +1,9 @@
-"""MCP ACL: public read / authenticated write (+ admin-only fleet/inbox).
+"""MCP ACL: public read / authenticated write (+ admin-only inbox).
 
-Posted ACL: comments SoT ``staff/mcp-acl.md`` or host ``var/…/mcp-acl.json``.
-
-Fleet mesh heads/drift/resync and email inbox are **admin-only** (Grok/Cursor
-Bearer). SSH-backed ops (``ops_sync`` / repair / deploy) stay admin write tools
-but are advanced — prefer ``irc_resync`` for tip catch-up.
+Roles and grants come from ``relay-master/catalog/permissions.json`` (single
+source for all users). Fleet observe tools are public read (sanitized); fleet
+mutation (``irc_resync``, SSH ``ops_*``) requires the ``fleet.manage`` grant.
+Prefer ``irc_resync`` over SSH ops for tip catch-up.
 """
 
 from __future__ import annotations
@@ -44,6 +43,13 @@ PUBLIC_READ_TOOLS = frozenset(
         "mcp_auth_begin",
         "mcp_auth_status",
         "mcp_auth_complete",
+        # Fleet observe (sanitized for anonymous callers).
+        "fleet_snapshot",
+        "fleet_drift",
+        "ops_drift",
+        "mesh_log",
+        "mesh_repo_status",
+        "fleet_services",
     }
 )
 
@@ -78,14 +84,9 @@ WRITE_TOOLS = frozenset(
     }
 )
 
-# Never public; never reviewer — admin only (fleet observe + inbox).
+# Never public; never reviewer — admin only (inbox).
 ADMIN_ONLY_TOOLS = frozenset(
     {
-        "fleet_snapshot",
-        "fleet_drift",
-        "ops_drift",
-        "mesh_log",
-        "mesh_repo_status",
         "mail_list",
         "mail_read",
         "mail_mark_read",
@@ -139,43 +140,71 @@ def live_root() -> Path:
     return Path(__file__).resolve().parents[1] / "var" / "clevertree-live"
 
 
-def default_acl() -> dict[str, Any]:
-    """Bootstrap ACL — admin maps to nick clevertree / env override."""
-    admin_subjects = [
-        s.strip()
-        for s in (
-            os.environ.get("CLEVERTREE_MCP_ADMIN_SUBJECTS")
-            or "clevertree,admin@clevertree.chat"
-        ).split(",")
-        if s.strip()
-    ]
-    return {
-        "version": 1,
-        "subjects": {
-            sub: {"role": "admin", "repos": ["*"]} for sub in admin_subjects
-        },
-    }
+GRANT_FLEET_READ = "fleet.read"
+GRANT_FLEET_MANAGE = "fleet.manage"
+
+
+def permissions_path() -> Path | None:
+    """``relay-master/catalog/permissions.json`` — single source of user grants."""
+    explicit = (os.environ.get("RELAY_PERMISSIONS_PATH") or "").strip()
+    if explicit:
+        return Path(explicit)
+    candidates = []
+    master = (os.environ.get("RELAY_MASTER_DIR") or "").strip()
+    if master:
+        candidates.append(Path(master) / "catalog" / "permissions.json")
+    candidates.append(Path("/opt/relay/relay-master/catalog/permissions.json"))
+    candidates.append(
+        Path(__file__).resolve().parents[2] / "relay" / "relay-master" / "catalog" / "permissions.json"
+    )
+    for c in candidates:
+        if c.is_file():
+            return c
+    return None
+
+
+def load_permissions() -> dict[str, Any]:
+    path = permissions_path()
+    if not path or not path.is_file():
+        return {"users": {}}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {"users": {}}
+    users = data.get("users") if isinstance(data, dict) else None
+    if not isinstance(users, dict):
+        return {"users": {}}
+    norm = {str(k).strip().lower(): v for k, v in users.items() if isinstance(v, dict)}
+    return {"users": norm}
 
 
 def load_acl() -> dict[str, Any]:
-    host = live_root() / "mcp-acl.json"
-    if host.is_file():
-        try:
-            data = json.loads(host.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
-    posted = comments_root() / "staff" / "mcp-acl.json"
-    if posted.is_file():
-        try:
-            data = json.loads(posted.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except Exception:
-            pass
-    # Optional markdown front table is ignored for MVP; JSON only
-    return default_acl()
+    """MCP role subjects derived from ``permissions.json`` ``users.*.mcp_role``."""
+    subjects: dict[str, Any] = {}
+    for acct, row in load_permissions()["users"].items():
+        role = str(row.get("mcp_role") or "").strip().lower()
+        if role in ROLES and role != "anonymous":
+            subjects[acct] = {"role": role, "repos": list(row.get("repos") or ["*"])}
+    return {"version": 1, "subjects": subjects}
+
+
+def has_grant(principal: dict[str, Any], grant: str) -> bool:
+    """True when the principal's account holds ``grant`` in ``permissions.json``.
+
+    ``fleet.read`` is implied for everyone. Auditors never hold write grants; the
+    break-glass ops token holds every grant.
+    """
+    g = (grant or "").strip().lower()
+    if g == GRANT_FLEET_READ:
+        return True
+    if principal.get("auth_via") == "ops_token":
+        return True
+    if not principal.get("authenticated") or principal.get("role") == "auditor":
+        return False
+    sub = str(principal.get("subject") or "").strip().lower()
+    row = load_permissions()["users"].get(sub) or {}
+    grants = {str(x).strip().lower() for x in (row.get("grants") or [])}
+    return g in grants
 
 
 def resolve_principal(authorization: str | None = None, subject: str | None = None) -> dict[str, Any]:
@@ -319,11 +348,10 @@ def authorize_tool(
         if role != "admin":
             return {
                 "ok": False,
-                "error": "admin_only: fleet status and inbox require admin Bearer",
+                "error": "admin_only: inbox requires admin Bearer",
                 "hint": (
-                    "Use case 2: Authorization Bearer from mcp_auth_complete "
-                    "(or CLEVERTREE_MCP_WRITE_TOKEN). Mesh loop: fleet_drift → "
-                    "irc_resync → fleet_drift."
+                    "Authorization Bearer from mcp_auth_complete "
+                    "(or CLEVERTREE_MCP_WRITE_TOKEN)."
                 ),
             }
         return {"ok": True, "error": ""}
@@ -383,8 +411,12 @@ def authorize_tool(
         "ops_known_hosts_reset",
     }
     if name in _SSH_TOOLS:
-        if role != "admin":
-            return {"ok": False, "error": "admin_required_for_fleet_mutate"}
+        if not has_grant(principal, GRANT_FLEET_MANAGE):
+            return {
+                "ok": False,
+                "error": "fleet_manage_required",
+                "hint": "Grant fleet.manage in relay-master/catalog/permissions.json",
+            }
         allow_ssh = (os.environ.get("CLEVERTREE_MCP_ALLOW_SSH") or "").strip().lower() in {
             "1",
             "true",
@@ -402,10 +434,16 @@ def authorize_tool(
             }
         return {"ok": True, "error": ""}
 
-    if name in {
-        "irc_resync",
-        "drain_ready",
-    }:
+    if name == "irc_resync":
+        if not has_grant(principal, GRANT_FLEET_MANAGE):
+            return {
+                "ok": False,
+                "error": "fleet_manage_required",
+                "hint": "Grant fleet.manage in relay-master/catalog/permissions.json",
+            }
+        return {"ok": True, "error": ""}
+
+    if name == "drain_ready":
         if role != "admin":
             return {"ok": False, "error": "admin_required_for_fleet_mutate"}
         return {"ok": True, "error": ""}

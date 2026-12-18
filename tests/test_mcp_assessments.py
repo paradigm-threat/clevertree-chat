@@ -40,11 +40,16 @@ class McpAssessmentTests(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self.live.mkdir(parents=True)
-        (self.live / "mcp-acl.json").write_text(
-            '{"version":1,"subjects":{"grok-auditor":{"role":"auditor","repos":[]},'
-            '"clevertree":{"role":"admin","repos":["*"]}}}\n',
+        perms = root / "permissions.json"
+        perms.write_text(
+            '{"schema":"relay.permissions.v1","users":{'
+            '"grok-auditor":{"mcp_role":"auditor"},'
+            '"clevertree":{"mcp_role":"admin","grants":["fleet.manage"]}}}\n',
             encoding="utf-8",
         )
+        self.perms_env = mock.patch.dict(os.environ, {"RELAY_PERMISSIONS_PATH": str(perms)})
+        self.perms_env.start()
+        self.addCleanup(self.perms_env.stop)
 
     def _auditor_bearer(self) -> str:
         begin = mcp_auth.begin_challenge(
@@ -78,9 +83,9 @@ class McpAssessmentTests(unittest.TestCase):
 
     def test_auditor_cannot_fleet(self) -> None:
         auth = self._auditor_bearer()
-        out = mcp_curation.call_tool("fleet_drift", {}, authorization=auth)
+        out = mcp_curation.call_tool("irc_resync", {"node": "*"}, authorization=auth)
         self.assertFalse(out.get("ok"))
-        self.assertIn("admin_only", str(out.get("error") or ""))
+        self.assertIn(out.get("error"), {"write_denied", "fleet_manage_required"})
 
     def test_submit_list_get(self) -> None:
         auth = self._auditor_bearer()

@@ -311,11 +311,12 @@ def list_fleet_tasks() -> dict[str, Any]:
             ],
             "do_not_why": "SSH-backed; use only when IRC resync cannot clear drift",
         },
-        "admin_read": [
+        "public_read": [
             "fleet_snapshot",
             "fleet_drift",
             "mesh_log",
             "mesh_repo_status",
+            "fleet_services",
         ],
         "admin_write_mesh": ["irc_resync"],
         "admin_write_ssh_advanced": [
@@ -335,7 +336,8 @@ def list_fleet_tasks() -> dict[str, Any]:
             "mail_mark_all_read",
         ],
         "note": (
-            "Fleet observe + irc_resync + inbox need admin Bearer. "
+            "Fleet observe is public read. irc_resync and ops_* need the fleet.manage "
+            "grant (relay-master/catalog/permissions.json); inbox needs admin Bearer. "
             "Default sync path is IRC (irc_resync), not SSH ops_sync. "
             "Host uses RELAY_OPS_URL (colocated relay-ops on pub1; no laptop tunnel)."
         ),
@@ -1182,6 +1184,19 @@ def _relay_ops_url() -> str:
     return (os.environ.get("RELAY_OPS_URL") or "http://127.0.0.1:7780").rstrip("/")
 
 
+def _relay_ops_headers() -> dict[str, str]:
+    """JSON headers plus the relay-ops service token for fleet write routes.
+
+    relay-ops trusts ``X-Relay-Ops-Service`` because this host has already checked
+    the caller's ``fleet.manage`` grant in ``mcp_acl.authorize_tool``.
+    """
+    headers = {"Content-Type": "application/json"}
+    token = (os.environ.get("RELAY_OPS_SERVICE_TOKEN") or "").strip()
+    if token:
+        headers["X-Relay-Ops-Service"] = token
+    return headers
+
+
 def _relay_ops_unreachable(exc: BaseException) -> dict[str, Any]:
     return {
         "ok": False,
@@ -1202,14 +1217,62 @@ def fleet_snapshot() -> dict[str, Any]:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
         return _relay_ops_unreachable(exc)
-    # Sanitize: drop mail, tokens, known_hosts
-    if isinstance(data, dict):
-        data = dict(data)
-        data.pop("mail", None)
-        data.pop("inbox", None)
-        data.pop("known_hosts", None)
-        data.pop("admin_ready", None)
-    return mcp_acl.redact_obj({"ok": True, "snapshot": data})
+    return mcp_acl.redact_obj({"ok": True, "snapshot": _public_snapshot(data)})
+
+
+# Public fleet read: operator-only detail never leaves the host.
+_PUBLIC_SNAPSHOT_DROP = (
+    "mail",
+    "inbox",
+    "known_hosts",
+    "admin_ready",
+    "inventory",
+    "credit",
+    "jobs",
+    "job",
+    "gitlab_url",
+)
+_PUBLIC_NODE_DROP = (
+    "tcp22",
+    "ssh_ok",
+    "host_key_changed",
+    "install_present",
+    "recommendation",
+    "visible_actions",
+    "deploy_target",
+    "ownership_bad_repos",
+    "rum",
+)
+
+
+def _public_snapshot(data: Any) -> Any:
+    if not isinstance(data, dict):
+        return data
+    out = {k: v for k, v in data.items() if k not in _PUBLIC_SNAPSHOT_DROP}
+    nodes = out.get("nodes")
+    if isinstance(nodes, list):
+        out["nodes"] = [
+            {k: v for k, v in n.items() if k not in _PUBLIC_NODE_DROP}
+            if isinstance(n, dict)
+            else n
+            for n in nodes
+        ]
+    return out
+
+
+def fleet_services() -> dict[str, Any]:
+    """Public service health (Ergo IRC, chat API, MCP, gateways, MX) from relay-ops."""
+    snap = fleet_snapshot()
+    if not snap.get("ok"):
+        return snap
+    services = (snap.get("snapshot") or {}).get("services") or []
+    if not isinstance(services, list):
+        services = []
+    return {
+        "ok": True,
+        "services": services,
+        "all_ok": all(bool(s.get("ok")) for s in services if isinstance(s, dict)),
+    }
 
 
 def fleet_drift() -> dict[str, Any]:
@@ -1261,7 +1324,7 @@ def _ops_job(kind: str, **payload: Any) -> dict[str, Any]:
     url = _relay_ops_url() + "/api/job"
     body = json.dumps({"kind": kind, **payload}).encode("utf-8")
     req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+        url, data=body, headers=_relay_ops_headers(), method="POST"
     )
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
@@ -1283,7 +1346,7 @@ def ops_index_warm(*, fqdn: str | None = None, repo: str = "") -> dict[str, Any]
 def ops_point_dns(*, fqdn: str) -> dict[str, Any]:
     url = _relay_ops_url() + "/api/point-dns"
     body = json.dumps({"fqdn": fqdn}).encode()
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    req = urllib.request.Request(url, data=body, headers=_relay_ops_headers(), method="POST")
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             return {"ok": True, "result": json.loads(resp.read().decode())}
@@ -1309,7 +1372,7 @@ def ops_fix_repo_ownership(*, fqdn: str | None = None) -> dict[str, Any]:
 
 def ops_known_hosts_reset() -> dict[str, Any]:
     url = _relay_ops_url() + "/api/known-hosts-reset"
-    req = urllib.request.Request(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+    req = urllib.request.Request(url, data=b"{}", headers=_relay_ops_headers(), method="POST")
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return {"ok": True, "result": json.loads(resp.read().decode())}
@@ -1321,7 +1384,7 @@ def irc_resync(*, node: str = "*") -> dict[str, Any]:
     url = _relay_ops_url() + "/api/irc/resync"
     body = json.dumps({"node": node or "*"}).encode()
     req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+        url, data=body, headers=_relay_ops_headers(), method="POST"
     )
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
@@ -1365,7 +1428,7 @@ def mail_mark_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
     url = _relay_ops_url() + "/api/mail/mark-read"
     body = json.dumps({"id": id}).encode()
     req = urllib.request.Request(
-        url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+        url, data=body, headers=_relay_ops_headers(), method="POST"
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -1376,7 +1439,7 @@ def mail_mark_read(*, id: str = "", **_kwargs: Any) -> dict[str, Any]:
 
 def mail_mark_all_read(**_kwargs: Any) -> dict[str, Any]:
     url = _relay_ops_url() + "/api/mail/mark-read-all"
-    req = urllib.request.Request(url, data=b"{}", headers={"Content-Type": "application/json"}, method="POST")
+    req = urllib.request.Request(url, data=b"{}", headers=_relay_ops_headers(), method="POST")
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             return {"ok": True, "result": json.loads(resp.read().decode())}
@@ -1553,6 +1616,7 @@ TOOL_DISPATCH: dict[str, Any] = {
     "ops_drift": lambda **a: fleet_drift(),
     "mesh_log": mesh_log,
     "mesh_repo_status": mesh_repo_status,
+    "fleet_services": lambda **a: fleet_services(),
     "ops_sync": ops_sync,
     "ops_index_warm": ops_index_warm,
     "ops_point_dns": ops_point_dns,
@@ -1637,20 +1701,21 @@ def tool_schemas() -> list[dict[str, Any]]:
         "decide_approval": "[admin] Approve/deny → host commit.",
         "submit_claim": "[write] Enqueue a claim.",
         "drain_ready": "[admin] Drain accepted claims on host.",
-        "fleet_snapshot": "[admin] Sanitized relay-ops snapshot (observer; may be unreachable).",
-        "fleet_drift": "[admin] Tip drift / heads (prefer before irc_resync).",
-        "ops_drift": "[admin] Alias of fleet_drift.",
-        "mesh_log": "[admin] Recent IRC #relay lines (sole realtime mesh log; IRC-backed cache only).",
-        "mesh_repo_status": "[admin] Per-repo tip status across nodes.",
-        "ops_sync": "[admin][ssh-dev-only] SSH ensure-bare + peer-fetch — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "fleet_snapshot": "Sanitized relay-ops snapshot (public; may be unreachable).",
+        "fleet_services": "Service health: Ergo IRC, chat API, MCP, gateways, MX (public).",
+        "fleet_drift": "Tip drift / heads (prefer before irc_resync).",
+        "ops_drift": "Alias of fleet_drift (public).",
+        "mesh_log": "Recent IRC #relay lines (sole realtime mesh log; IRC-backed cache only).",
+        "mesh_repo_status": "Per-repo tip status across nodes (public).",
+        "ops_sync": "[fleet.manage][ssh-dev-only] SSH ensure-bare + peer-fetch — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "ops_index_warm": "[write] Warm search indexes (reviewer scoped / admin).",
-        "ops_point_dns": "[admin][ssh-dev-only] Point DNS to node — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
-        "fleet_dns": "[admin][ssh-dev-only] Fleet DNS reconcile — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
-        "ops_update": "[admin][ssh-dev-only] Repair/update seed — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
-        "ops_repair": "[admin][ssh-dev-only] Repair alias — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
-        "ops_fix_repo_ownership": "[admin][ssh-dev-only] chown relay repos — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
-        "ops_known_hosts_reset": "[admin][ssh-dev-only] Reset known_hosts — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
-        "irc_resync": "[admin] IRC mesh RESYNC on #relay (default tip catch-up; no SSH).",
+        "ops_point_dns": "[fleet.manage][ssh-dev-only] Point DNS to node — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "fleet_dns": "[fleet.manage][ssh-dev-only] Fleet DNS reconcile — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "ops_update": "[fleet.manage][ssh-dev-only] Repair/update seed — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "ops_repair": "[fleet.manage][ssh-dev-only] Repair alias — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "ops_fix_repo_ownership": "[fleet.manage][ssh-dev-only] chown relay repos — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "ops_known_hosts_reset": "[fleet.manage][ssh-dev-only] Reset known_hosts — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
+        "irc_resync": "[fleet.manage] IRC mesh RESYNC on #relay (default tip catch-up; no SSH).",
         "mail_list": "[admin] Email inbox list.",
         "mail_read": "[admin] Read one mail.",
         "mail_mark_read": "[admin] Mark mail read.",
