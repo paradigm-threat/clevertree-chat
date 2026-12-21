@@ -46,4 +46,9 @@ SCOPED_SERVICES = (INBOX_SERVICE, *MAIL_SERVICES)
 
 
 def list_mcp_services() -> dict:
-    return {"ok": True, "services": [{"id": key, **entry} for key, entry in SERVICES.items()]}
+    from clevertree_chat.mcp_auth import inbox_cutover
+
+    entries = [{"id": key, **entry} for key, entry in SERVICES.items()]
+    if inbox_cutover():
+        next(entry for entry in entries if entry["id"] == INBOX_SERVICE)["authentication"] = "passkey-approval"
+    return {"ok": True, "services": entries}

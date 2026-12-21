@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import time
+import uuid
 from pathlib import Path
 
 from clevertree_chat import inbox_mailbox, mcp_auth, service_registry, staff_roles
@@ -33,6 +34,29 @@ def _credential(id: str) -> Path:
     return _state() / f"credential-{mcp_auth._hash(id)}.json"
 
 
+def _principal(account: str) -> str:
+    path = _state() / f"administrator-{mcp_auth._hash(account)}.json"
+    data = mcp_auth._read_json(path)
+    if data is None:
+        data = {"principal_id": uuid.uuid4().hex, "account": account}
+        mcp_auth._write_json(path, data)
+    return data["principal_id"]
+
+
+def active_credential(key: str | None) -> bool:
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}", key):
+        return False
+    enrolled = mcp_auth._read_json(_state() / f"credential-{key}.json") or {}
+    return _administrator(enrolled.get("account", ""))
+
+
+def initialize_cutover() -> None:
+    with mcp_auth._lock():
+        # Also recognizes passkeys created by the previous release.
+        if mcp_auth.inbox_cutover() or any(_state().glob("credential-*.json")):
+            mcp_auth.enforce_inbox_cutover()
+
+
 def _enrollment(token: str) -> Path:
     if not isinstance(token, str) or not ENROLLMENT.fullmatch(token):
         raise PasskeyError("invalid_enrollment")
@@ -53,17 +77,37 @@ def enabled() -> bool:
     return True
 
 
-def issue_enrollment(account: str) -> str:
+def issue_enrollment(account: str, *, recovery: bool = False) -> str:
     account = account.strip().lower()
     if not enabled() or not _administrator(account):
         raise PasskeyError("enrollment_unavailable")
-    token = secrets.token_urlsafe(32)
-    mcp_auth._write_json(_enrollment(token), {
-        "account": account,
-        "user_handle": secrets.token_urlsafe(32),
-        "challenge": secrets.token_urlsafe(32),
-        "expires": time.time() + ENROLLMENT_TTL,
-    })
+    with mcp_auth._lock():
+        if recovery:
+            # Remove the credentials first so that tokens bound to them fail closed.
+            keys = set()
+            for path in _state().glob("credential-*.json"):
+                if (mcp_auth._read_json(path) or {}).get("account") == account:
+                    keys.add(path.stem.removeprefix("credential-"))
+                    path.unlink()
+            for path in (mcp_auth.auth_root() / "challenges").glob("*.json"):
+                ch = mcp_auth._expire_challenge(mcp_auth._read_json(path) or {})
+                if ch.get("status") == mcp_auth.STATUS_PASSKEY_APPROVED and ch.get("allowed_by") == account:
+                    mcp_auth._cancel(path, ch)
+            for path in (mcp_auth.auth_root() / "sessions").glob("*.json"):
+                row = mcp_auth._read_json(path) or {}
+                if not row.get("revoked") and row.get("approver_credential") in keys:
+                    mcp_auth._revoke_session(path, row)
+        for path in _state().glob("enroll-*.json"):
+            if (mcp_auth._read_json(path) or {}).get("account") == account:
+                path.unlink()
+        token = secrets.token_urlsafe(32)
+        mcp_auth._write_json(_enrollment(token), {
+            "account": account,
+            "principal_id": _principal(account),
+            "user_handle": secrets.token_urlsafe(32),
+            "challenge": secrets.token_urlsafe(32),
+            "expires": time.time() + ENROLLMENT_TTL,
+        })
     return f"{PAGE_URL}#enroll={token}"
 
 
@@ -92,6 +136,103 @@ def _pending(cid: str) -> dict:
     return record
 
 
+def _verify(credential, challenge: bytes) -> tuple[str, str, str]:
+    import webauthn
+
+    if not isinstance(credential, dict) or not isinstance(credential.get("id"), str):
+        raise PasskeyError("invalid_credential")
+    key = mcp_auth._hash(credential["id"])
+    path = _credential(credential["id"])
+    enrolled = mcp_auth._read_json(path) or {}
+    account = enrolled.get("account", "")
+    response = credential.get("response")
+    if (
+        not _administrator(account) or not isinstance(response, dict)
+        or response.get("userHandle") != enrolled.get("user_handle")
+    ):
+        raise PasskeyError("invalid_credential")
+    verified = webauthn.verify_authentication_response(
+        credential=credential, expected_challenge=challenge, expected_rp_id=RP_ID,
+        expected_origin=ORIGIN,
+        credential_public_key=webauthn.base64url_to_bytes(enrolled["public_key"]),
+        credential_current_sign_count=enrolled["sign_count"], require_user_verification=True,
+    )
+    principal_id = enrolled.get("principal_id") or _principal(account)
+    mcp_auth._write_json(path, {**enrolled, "principal_id": principal_id, "sign_count": verified.new_sign_count})
+    return account, principal_id, key
+
+
+def _grant_summary() -> list[dict]:
+    rows = {}
+    for service in service_registry.SCOPED_SERVICES:
+        profile = service_registry.SERVICES[service]
+        rows[service] = {
+            "id": service, "label": profile.get("label", "Grokbot Inbox"),
+            "scope": profile["scope"], "active": 0, "pending": 0,
+        }
+    subjects = {service_registry.SERVICES[id]["subject"]: id for id in rows}
+    for path in (mcp_auth.auth_root() / "sessions").glob("*.json"):
+        row = mcp_auth._read_json(path) or {}
+        service = subjects.get(row.get("subject"))
+        if service and not row.get("revoked") and row.get("expires_epoch", 0) > time.time():
+            if active_credential(row.get("approver_credential")):
+                rows[service]["active"] += 1
+    for path in (mcp_auth.auth_root() / "challenges").glob("*.json"):
+        row = mcp_auth._expire_challenge(mcp_auth._read_json(path) or {})
+        service = row.get("service_id")
+        if service in rows and row.get("status") in {mcp_auth.STATUS_PASSKEY_PENDING, mcp_auth.STATUS_PASSKEY_APPROVED}:
+            rows[service]["pending"] += 1
+    return list(rows.values())
+
+
+def _manage(action: str, data: dict) -> dict:
+    import webauthn
+    from webauthn.helpers.structs import UserVerificationRequirement
+
+    if action == "manage-options":
+        operation = data.get("operation")
+        service = data.get("service_id", "")
+        if (operation, service) != ("list", "") and (
+            operation != "revoke" or service not in service_registry.SCOPED_SERVICES
+        ):
+            raise PasskeyError("invalid_request")
+        now = time.time()
+        pending = 0
+        for path in _state().glob("manage-*.json"):
+            if (mcp_auth._read_json(path) or {}).get("expires", 0) <= now:
+                path.unlink()
+            else:
+                pending += 1
+        if pending >= 64:
+            raise PasskeyError("rate_limited")
+        ticket = secrets.token_urlsafe(32)
+        challenge = secrets.token_bytes(32)
+        mcp_auth._write_json(_state() / f"manage-{mcp_auth._hash(ticket)}.json", {
+            "operation": operation, "service_id": service, "challenge": mcp_auth._base64url(challenge),
+            "expires": now + 120,
+        })
+        options = webauthn.generate_authentication_options(
+            rp_id=RP_ID, challenge=challenge, user_verification=UserVerificationRequirement.REQUIRED,
+        )
+        return {"ok": True, "ticket": ticket, "options": json.loads(webauthn.options_to_json(options))}
+
+    ticket = data.get("ticket")
+    if not isinstance(ticket, str) or not ENROLLMENT.fullmatch(ticket):
+        raise PasskeyError("invalid_request")
+    path = _state() / f"manage-{mcp_auth._hash(ticket)}.json"
+    row = mcp_auth._read_json(path) or {}
+    if row.get("expires", 0) <= time.time():
+        raise PasskeyError("request_unavailable")
+    _verify(data.get("credential"), webauthn.base64url_to_bytes(row["challenge"]))
+    if row["expires"] <= time.time():
+        raise PasskeyError("request_unavailable")
+    path.unlink()
+    if row["operation"] == "revoke":
+        revoked = mcp_auth.revoke_inbox_service(row["service_id"])
+        return {**revoked, "services": _grant_summary()}
+    return {"ok": True, "services": _grant_summary()}
+
+
 def handle(action: str, data: dict) -> dict:
     if not enabled():
         raise PasskeyError("passkeys_unavailable")
@@ -101,7 +242,9 @@ def handle(action: str, data: dict) -> dict:
     )
 
     uv = UserVerificationRequirement.REQUIRED
-    with mcp_auth._lock:
+    with mcp_auth._lock():
+        if action in {"manage-options", "manage-complete"}:
+            return _manage(action, data)
         if action in {"enroll-options", "enroll-complete"}:
             path, record = _registration(data.get("enrollment", ""))
             challenge = webauthn.base64url_to_bytes(record["challenge"])
@@ -127,10 +270,12 @@ def handle(action: str, data: dict) -> dict:
                 raise PasskeyError("credential_already_registered")
             mcp_auth._write_json(target, {
                 "account": record["account"],
+                "principal_id": record.get("principal_id") or _principal(record["account"]),
                 "user_handle": record["user_handle"],
                 "public_key": mcp_auth._base64url(verified.credential_public_key),
                 "sign_count": verified.sign_count,
             })
+            mcp_auth.enforce_inbox_cutover()
             path.unlink()
             return {"ok": True}
 
@@ -148,31 +293,13 @@ def handle(action: str, data: dict) -> dict:
                           else "List and preview one triage inbox"),
                 "options": json.loads(webauthn.options_to_json(opts)),
             }
-        credential = data.get("credential")
-        if not isinstance(credential, dict) or not isinstance(credential.get("id"), str):
-            raise PasskeyError("invalid_credential")
-        path = _credential(credential["id"])
-        enrolled = mcp_auth._read_json(path) or {}
-        approver = enrolled.get("account", "")
-        response = credential.get("response")
-        if (
-            not _administrator(approver) or not isinstance(response, dict)
-            or response.get("userHandle") != enrolled.get("user_handle")
-        ):
-            raise PasskeyError("invalid_credential")
-        verified = webauthn.verify_authentication_response(
-            credential=credential, expected_challenge=challenge,
-            expected_rp_id=RP_ID, expected_origin=ORIGIN,
-            credential_public_key=webauthn.base64url_to_bytes(enrolled["public_key"]),
-            credential_current_sign_count=enrolled["sign_count"],
-            require_user_verification=True,
+        account, principal_id, key = _verify(data.get("credential"), challenge)
+        record = _pending(cid)  # Recheck expiry after signature verification.
+        record.update(
+            status=mcp_auth.STATUS_PASSKEY_APPROVED, allowed_by=account,
+            approver_principal=principal_id, approver_credential=key, passkey_challenge=None,
         )
-        # Recheck expiry after signature verification before committing the approval.
-        record = _pending(cid)
-        mcp_auth._write_json(path, {**enrolled, "sign_count": verified.new_sign_count})
-        record.update(status=mcp_auth.STATUS_PASSKEY_APPROVED, allowed_by=approver, passkey_challenge=None)
-        mcp_auth._write_json(mcp_auth._challenge_path(cid), record)
-        mcp_auth._announce_public_auth(record, "approved")
+        mcp_auth._store_challenge(mcp_auth._challenge_path(cid), record, "approved")
     return {"ok": True, "challenge_id": cid, "status": mcp_auth.STATUS_PASSKEY_APPROVED}
 
 
@@ -181,11 +308,12 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Create a private, single-use Relay administrator enrollment link.")
     parser.add_argument("administrator")
+    parser.add_argument("--recover", action="store_true", help="Revoke this administrator’s lost credentials and grants.")
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.exit(2, "Run this on the Relay host as the service administrator.\n")
     try:
-        print(issue_enrollment(args.administrator))
+        print(issue_enrollment(args.administrator, recovery=args.recover))
     except PasskeyError as exc:
         parser.exit(2, f"{exc}\n")
 

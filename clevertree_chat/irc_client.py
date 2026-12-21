@@ -275,6 +275,8 @@ class IrcClient:
                 time.sleep(0.5)
                 break
 
+        self._ready.clear()
+
     def _handle_line(self, line: str) -> None:
         if not line:
             return

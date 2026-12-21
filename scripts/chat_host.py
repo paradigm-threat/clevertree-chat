@@ -1068,6 +1068,10 @@ def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     live.open_service()
     live.start_drain_worker()
+    from clevertree_chat import mcp_auth, mcp_passkeys
+
+    mcp_passkeys.initialize_cutover()
+    mcp_auth.start_audit_worker()
     try:
         from clevertree_chat.irc_bridge import enabled, start_bridge
 

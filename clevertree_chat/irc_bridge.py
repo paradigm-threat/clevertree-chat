@@ -109,6 +109,10 @@ class IrcBridge:
         if self._client:
             self._client.close()
 
+    def can_publish_auth_receipt(self) -> bool:
+        client = self._client
+        return bool(client and client.ready and "#staff" in self._joined and "echo-message" in client.caps)
+
     def ensure_channel(self, topic: str) -> str:
         ch = channel_for_topic(self.prefix, topic)
         client = self._client
@@ -339,9 +343,12 @@ class IrcBridge:
             say(f"deny: ok={out.get('ok')} error={out.get('error')}")
             return True
         if cmd in {"revoke", "r"}:
-            if arg == "grokbot-inbox":
-                out = mcp_auth.revoke_inbox_service()
-                say(f"revoked {out['revoked']} Grokbot Inbox session(s), canceled {out['canceled']} request(s)")
+            if arg in mcp_auth.service_registry.SCOPED_SERVICES:
+                if mcp_auth.inbox_cutover():
+                    say("Use Relay passkey grant management.")
+                    return True
+                out = mcp_auth.revoke_inbox_service(arg)
+                say(f"revoked {out['revoked']} Inbox session(s), canceled {out['canceled']} request(s)")
                 return True
             if arg in {"auditor", "durable", "pair"}:
                 out = mcp_auth.revoke_durable_auditor()
@@ -422,6 +429,16 @@ class IrcBridge:
         self._ensure_moderated_admin_speak("#inbox", label="inbox")
 
     def _on_privmsg(self, msg: dict[str, Any]) -> None:
+        if (
+            self._client
+            and str(msg.get("nick", "")).casefold() == self._client.nick.casefold()
+            and str(msg.get("target", "")).casefold() == "#staff"
+            and str(msg.get("text", "")).startswith("MCP auth ")
+        ):
+            from clevertree_chat.mcp_auth import acknowledge_receipt
+
+            acknowledge_receipt(msg["text"])
+            return
         nick = (msg.get("nick") or "").strip()
         target = msg.get("target") or ""
         text = (msg.get("text") or "").strip()

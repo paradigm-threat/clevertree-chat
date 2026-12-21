@@ -367,6 +367,10 @@ def authorize_tool(
         return {"ok": False, "error": "unknown_tool"}
 
     if name in ADMIN_ONLY_TOOLS:
+        from clevertree_chat.mcp_auth import inbox_cutover
+
+        if inbox_cutover() and principal.get("auth_via") in {"irc_session", "browser_unlock"}:
+            return {"ok": False, "error": "passkey_required"}
         if role != "admin":
             return {
                 "ok": False,

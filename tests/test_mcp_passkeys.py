@@ -149,9 +149,7 @@ class PasskeyApprovalTests(unittest.TestCase):
             self.rpc("inbox_triage_preview", {"id": "sample"}, token)["message"]["body"], "Approved excerpt",
         )
         self.assertEqual(self.rpc("mail_list", token=token)["error"], "inbox_scope_required")
-        calls = self.bridge._client.privmsg.call_args_list
-        self.assertTrue(all(call.args[0] == "#staff" for call in calls))
-        events = [call.args[1] for call in calls]
+        events = [message for _, _, message in mcp_auth._pending_receipts()]
         self.assertEqual([event.split()[2] for event in events], ["requested", "approved", "active"])
         for event in events:
             self.assertIn(grant["challenge_id"], event)
@@ -242,3 +240,86 @@ class PasskeyApprovalTests(unittest.TestCase):
             self.assertEqual(self.rpc("inbox_mail_list")["error"], "mailbox_scope_required")
             self.assertEqual(mcp_auth.revoke_inbox_service("grokbot-mailbox")["revoked"], 1)
             self.assertEqual(self.rpc("inbox_mail_list", token=token)["error"], "mailbox_scope_required")
+
+    def test_first_enrollment_cuts_over_legacy_inbox_only_and_recovery_is_sticky(self):
+        legacy = self.rpc("mcp_auth_begin", {"service_id": "grokbot-inbox"})
+        legacy_id = legacy["challenge_id"]
+        code = mcp_auth.allow_challenge(legacy_id, account="relay-admin")["code"]
+        token = self.rpc("mcp_auth_complete", {
+            "challenge_id": legacy_id, "code": code, "request_proof": legacy["request_proof"],
+        })["access_token"]
+        legacy_app = self.rpc("mcp_auth_begin", {"agent_label": "Clevertree Inbox"})
+        curation = self.rpc("mcp_auth_begin", {"agent_label": "Curation"})
+        with mcp_auth._lock():
+            admin = mcp_auth._mint_session_locked("relay-admin", role="admin", repos=["*"])["access_token"]
+        self.enroll()
+        self.assertTrue(mcp_auth.inbox_cutover())
+        self.assertEqual(mcp_auth.challenge_status(legacy_app["challenge_id"])["status"], "denied")
+        self.assertTrue(mcp_auth.allow_challenge(curation["challenge_id"], account="relay-admin")["ok"])
+        self.assertEqual(self.rpc("inbox_triage_list", token=token)["error"], "inbox_scope_required")
+        self.assertEqual(self.rpc("mail_list", token=admin)["error"], "passkey_required")
+        mcp_passkeys.issue_enrollment("relay-admin", recovery=True)
+        mcp_passkeys.initialize_cutover()
+        self.assertTrue(mcp_auth.inbox_cutover())
+        self.assertEqual(self.rpc("mcp_auth_begin", {"service_id": "grokbot-inbox"})["error"], "passkey_required")
+        self.assertEqual(self.rpc("mcp_auth_begin", {"agent_label": "Clevertree Inbox"})["error"], "passkey_required")
+
+    def test_management_challenge_cannot_be_replayed_or_retargeted(self):
+        authenticator = self.enroll()
+        grant = self.begin()
+        review = mcp_passkeys.handle("manage-options", {"operation": "list"})
+        listed = mcp_passkeys.handle("manage-complete", {
+            "ticket": review["ticket"], "credential": authenticator.approve(review["options"]),
+        })
+        self.assertEqual(listed["services"][0]["pending"], 1)
+        with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "request_unavailable"):
+            mcp_passkeys.handle("manage-complete", {
+                "ticket": review["ticket"], "credential": authenticator.approve(review["options"]),
+            })
+        revoke = mcp_passkeys.handle("manage-options", {"operation": "revoke", "service_id": "grokbot-inbox"})
+        out = mcp_passkeys.handle("manage-complete", {
+            "ticket": revoke["ticket"], "credential": authenticator.approve(revoke["options"], count=2),
+            "service_id": "grokbot-mailbox",
+        })
+        self.assertEqual(out["canceled"], 1)
+        self.assertEqual(mcp_auth.challenge_status(grant["challenge_id"])["status"], "denied")
+        self.assertEqual([message.split()[2] for _, _, message in mcp_auth._pending_receipts()], ["requested", "denied"])
+
+    def test_audit_waits_for_bridge_echo_and_retries(self):
+        self.begin()
+        bridge = mock.Mock()
+        bridge.can_publish_auth_receipt.return_value = False
+        attempted = {}
+        mcp_auth.publish_auth_receipt(bridge, attempted)
+        bridge._client.privmsg.assert_not_called()
+        bridge.can_publish_auth_receipt.return_value = True
+        mcp_auth.publish_auth_receipt(bridge, attempted)
+        _, key, message = mcp_auth._pending_receipts()[0]
+        bridge._client.privmsg.assert_called_once_with("#staff", message)
+        mcp_auth.publish_auth_receipt(bridge, attempted)
+        bridge._client.privmsg.assert_called_once()
+        attempted[key] -= 31
+        mcp_auth.publish_auth_receipt(bridge, attempted)
+        self.assertEqual(bridge._client.privmsg.call_count, 2)
+        mcp_auth.acknowledge_receipt(message.replace("requested", "approved"))
+        self.assertEqual(len(mcp_auth._pending_receipts()), 1)
+        mcp_auth.acknowledge_receipt(message)
+        self.assertEqual(mcp_auth._pending_receipts(), [])
+
+    def test_recovery_revokes_the_lost_passkey_and_its_grants(self):
+        authenticator = self.enroll()
+        grant = self.begin()
+        request = {"challenge_id": grant["challenge_id"]}
+        options = mcp_passkeys.handle("approve-options", request)["options"]
+        mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options)})
+        token = self.rpc("mcp_auth_redeem", {**request, "request_proof": grant["request_proof"]})["access_token"]
+        self.assertTrue(self.rpc("inbox_triage_list", token=token)["ok"])
+        another = self.begin()
+        pending = {"challenge_id": another["challenge_id"]}
+        options = mcp_passkeys.handle("approve-options", pending)["options"]
+        mcp_passkeys.handle("approve-complete", {**pending, "credential": authenticator.approve(options, count=2)})
+        mcp_passkeys.issue_enrollment("relay-admin", recovery=True)
+        self.assertEqual(self.rpc("inbox_triage_list", token=token)["error"], "inbox_scope_required")
+        self.assertEqual(mcp_auth.challenge_status(another["challenge_id"])["status"], "denied")
+        self.assertTrue(mcp_auth.inbox_cutover())
+        self.assertIn("revoked", [message.split()[2] for _, _, message in mcp_auth._pending_receipts()])

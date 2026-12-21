@@ -65,9 +65,7 @@ class ScopedInboxTests(unittest.TestCase):
             })
         token = done["access_token"]
         self.assertEqual(done["role"], "inbox_triage_reader")
-        public = [
-            args[1] for args, _ in bridge._client.privmsg.call_args_list if args[0] == "#staff"
-        ]
+        public = [message for _, _, message in mcp_auth._pending_receipts()]
         self.assertEqual([row.split()[2] for row in public], ["requested", "approved", "active"])
         for row in public:
             for private in (code, token, begin["request_proof"], "fake label", "Approved excerpt"):
@@ -117,7 +115,7 @@ class ScopedInboxTests(unittest.TestCase):
             self.rpc("mcp_auth_begin")
             public = self.rpc("mcp_auth_begin", {"public": True})
             mcp_auth.allow_challenge(public["challenge_id"], account="fixture-admin")
-        events = [args[1] for args, _ in bridge._client.privmsg.call_args_list if args[0] == "#staff"]
+        events = [message for _, _, message in mcp_auth._pending_receipts()]
         self.assertEqual([event.split()[2] for event in events], ["requested", "approved"])
 
     def test_discovery_marks_triage_tools_as_scoped(self):

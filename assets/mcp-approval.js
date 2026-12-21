@@ -1,10 +1,11 @@
 'use strict';
 
 const params = new URLSearchParams(location.hash.slice(1));
-history.replaceState(null, '', location.pathname);
+if (!params.has('manage')) history.replaceState(null, '', location.pathname);
 window.addEventListener('hashchange', () => location.reload());
 const enrollment = params.get('enroll');
 const request = params.get('request');
+const management = params.has('manage');
 const instructions = document.getElementById('instructions');
 const button = document.getElementById('confirm');
 const status = document.getElementById('status');
@@ -12,9 +13,10 @@ const error = document.getElementById('error');
 const mode = enrollment ? 'enroll' : 'approve';
 const input = enrollment ? { enrollment } : { challenge_id: request };
 const errors = {
-  request_unavailable: 'This request has expired or was already handled. Ask Grokbot for a new request.',
+  request_unavailable: 'This request has expired or was already handled. Start a new request in the app.',
   invalid_enrollment: 'This enrollment link is unavailable. Ask the Relay administrator for a fresh link.',
   passkeys_unavailable: 'Passkey approval is unavailable on this Relay host.',
+  rate_limited: 'Relay is busy. Try again in a few minutes.',
   credential_already_registered: 'This passkey is already registered.',
   invalid_credential: 'The passkey could not be verified. Use an enrolled Relay administrator passkey and try again.',
 };
@@ -34,9 +36,56 @@ async function api(action, fields) {
   return payload;
 }
 
+function renderGrants(services) {
+  const list = document.getElementById('grant-list');
+  list.replaceChildren(...services.map(service => {
+    const item = document.createElement('li');
+    const description = document.createElement('p');
+    description.textContent = `${service.label} · ${service.scope} · ${service.active} active · ${service.pending} pending`;
+    const revoke = document.createElement('button');
+    revoke.type = 'button';
+    revoke.textContent = `Revoke ${service.label}`;
+    revoke.disabled = service.active + service.pending === 0;
+    revoke.addEventListener('click', () => manage('revoke', service));
+    item.append(description, revoke);
+    return item;
+  }));
+  document.getElementById('grants').hidden = false;
+}
+
+let managing = false;
+
+async function manage(operation, service) {
+  if (managing) return;
+  managing = true;
+  error.textContent = '';
+  status.textContent = service
+    ? `Verify your passkey to revoke ${service.label}.`
+    : 'Verify your passkey to review Inbox grants.';
+  try {
+    const initial = await api('manage-options', { operation, service_id: service?.id || '' });
+    const credential = await navigator.credentials.get({
+      publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(initial.options),
+    });
+    if (!credential) throw new Error('Passkey verification was canceled.');
+    const result = await api('manage-complete', { ticket: initial.ticket, credential: credential.toJSON() });
+    renderGrants(result.services);
+    status.textContent = service
+      ? `${service.label}: ${result.revoked} sessions revoked and ${result.canceled} requests canceled.`
+      : 'Inbox grants loaded.';
+    status.focus();
+    button.hidden = true;
+  } catch (err) {
+    status.textContent = '';
+    error.textContent = err.name === 'NotAllowedError' ? 'Passkey verification was canceled or timed out. Try again.' : err.message;
+  } finally {
+    managing = false;
+  }
+}
+
 async function start() {
-  if (Boolean(enrollment) === Boolean(request)) {
-    instructions.textContent = 'Open a Relay approval link from your own Grokbot request or an enrollment link from your administrator.';
+  if ([Boolean(enrollment), Boolean(request), management].filter(Boolean).length !== 1) {
+    instructions.textContent = 'Open the approval link from your app or use Manage Inbox grants.';
     return;
   }
   if (
@@ -48,10 +97,19 @@ async function start() {
     return;
   }
 
+  if (management) {
+    document.getElementById('manage-link').hidden = true;
+    instructions.textContent = 'Verify an administrator passkey to see and revoke active Inbox grants.';
+    button.textContent = 'Review Inbox grants';
+    button.hidden = false;
+    button.addEventListener('click', () => manage('list'));
+    return;
+  }
+
   const initial = await api(mode + '-options', input);
   instructions.textContent = enrollment
     ? 'Create a passkey for the Relay administrator account. Your device will ask you to verify.'
-    : 'Compare this request ID with the request you started in Grokbot. Approve only if the connector and access below match.';
+    : 'Compare this request ID with the request you started in your app. Approve only if the connector and access below match.';
   if (enrollment) {
     button.textContent = 'Create administrator passkey';
   } else {
@@ -74,7 +132,7 @@ async function start() {
       await api(mode + '-complete', { ...input, credential: credential.toJSON() });
       status.textContent = enrollment
         ? 'Administrator passkey enrolled.'
-        : 'Approved. Return to Grokbot to complete the pairing.';
+        : 'Approved. Return to your app to complete the pairing.';
       status.focus();
       button.hidden = true;
     } catch (err) {

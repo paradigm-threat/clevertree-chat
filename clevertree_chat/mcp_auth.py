@@ -6,19 +6,41 @@ Secrets are stored as sha256 only under ``var/clevertree-live/mcp-auth/``.
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
+import logging
 import os
 import secrets
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from clevertree_chat import inbox_mailbox, inbox_triage, mcp_acl, service_registry
 
-_lock = threading.RLock()
+_thread_lock = threading.RLock()
+_lock_depth = threading.local()
+_log = logging.getLogger(__name__)
+
+
+@contextmanager
+def _lock():
+    """Serialize live grant changes, including privileged SSH recovery."""
+    with _thread_lock:
+        if getattr(_lock_depth, "held", False):
+            yield
+            return
+        fd = os.open(auth_root() / ".lock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            _lock_depth.held = True
+            yield
+        finally:
+            _lock_depth.held = False
+            os.close(fd)
 
 CHALLENGE_PENDING_TTL_S = 10 * 60
 CODE_ISSUED_TTL_S = 5 * 60
@@ -87,14 +109,24 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 def _write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(data, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
     tmp.replace(path)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def _rate_ok() -> bool:
     path = auth_root() / "begin_rate.json"
     now = time.time()
-    with _lock:
+    with _lock():
         data = _read_json(path) or {"hits": []}
         hits = [float(x) for x in (data.get("hits") or []) if now - float(x) < BEGIN_RATE_WINDOW_S]
         if len(hits) >= BEGIN_RATE_MAX:
@@ -137,23 +169,83 @@ def _role_for_account(account: str, requested_role: str = "") -> tuple[str, list
     return role, repos
 
 
-def _announce_public_auth(challenge: dict[str, Any], event: str) -> None:
-    if not challenge.get("public"):
+def _audit(record: dict[str, Any], event: str, *, source_id: str = "") -> None:
+    if not record.get("public"):
         return
-    try:
+    receipt = record.get("challenge_id")
+    service = record.get("service_id") or "clevertree-curation"
+    role = record.get("requested_role")
+    key = f"{source_id or receipt}.{event}"
+    events = record.setdefault("audit_pending", {})
+    events[key] = {
+        "message": f"MCP auth {event} id={receipt} service={service} role={role} event={key}",
+        "at": time.time(),
+    }
+
+
+def _store_challenge(path: Path, record: dict[str, Any], event: str) -> None:
+    _audit(record, event)
+    _write_json(path, record)
+
+
+def _pending_receipts() -> list[tuple[float, str, str]]:
+    result = []
+    for folder in ("challenges", "sessions"):
+        for path in (auth_root() / folder).glob("*.json"):
+            row = _read_json(path) or {}
+            result.extend((event["at"], key, event["message"]) for key, event in row.get("audit_pending", {}).items())
+    return sorted(result)
+
+
+def acknowledge_receipt(message: str) -> None:
+    # Called only for an IRC echo from the connected bridge's own nick.
+    key = message.rpartition(" event=")[2]
+    if not key:
+        return
+    source, _, _ = key.partition(".")
+    if len(source) not in (12, 32) or any(ch not in "0123456789abcdef" for ch in source):
+        return
+    path = _challenge_path(source) if len(source) == 12 else _session_path(source)
+    with _lock():
+        row = _read_json(path) or {}
+        events = row.get("audit_pending", {})
+        if events.get(key, {}).get("message") == message:
+            del events[key]
+            _write_json(path, row)
+
+
+def publish_auth_receipt(bridge, attempted: dict[str, float]) -> None:
+    if not bridge or not bridge.can_publish_auth_receipt():
+        return
+    with _lock():
+        receipts = _pending_receipts()
+    now = time.monotonic()
+    for key, at in list(attempted.items()):
+        if now - at >= 30:
+            del attempted[key]
+    # Rate-limit reconnect backlogs and wait for an echo before retrying.
+    for _, key, message in receipts:
+        if key not in attempted:
+            client = bridge._client
+            if client:
+                client.privmsg("#staff", message)
+                attempted[key] = now
+            break
+
+
+def start_audit_worker() -> None:
+    def work():
         from clevertree_chat.irc_bridge import get_bridge
 
-        bridge = get_bridge()
-        if bridge is not None and bridge._client is not None:
-            service = challenge.get("service_id") or "clevertree-curation"
-            bridge._client.privmsg(
-                "#staff",
-                f"MCP auth {event} id={challenge['challenge_id']} service={service} "
-                f"role={challenge['requested_role']}",
-            )
-    except Exception:
-        # IRC can be down without preventing approval or token delivery.
-        return
+        attempted: dict[str, float] = {}
+        while True:
+            try:
+                publish_auth_receipt(get_bridge(), attempted)
+            except Exception:
+                _log.warning("Could not publish Relay authentication receipts")
+            time.sleep(2)
+
+    threading.Thread(target=work, name="mcp-auth-audit", daemon=True).start()
 
 
 def _notify_admins_pending(challenge: dict[str, Any]) -> None:
@@ -207,7 +299,7 @@ def _durable_auditor_path() -> Path:
 
 
 def load_durable_auditor() -> dict[str, Any] | None:
-    with _lock:
+    with _lock():
         data = _read_json(_durable_auditor_path())
     if not data:
         return None
@@ -243,7 +335,7 @@ def resolve_durable_auditor_token(token: str) -> dict[str, Any] | None:
 
 
 def revoke_durable_auditor() -> dict[str, Any]:
-    with _lock:
+    with _lock():
         path = _durable_auditor_path()
         data = _read_json(path) or {}
         if not data:
@@ -381,11 +473,12 @@ def begin_challenge(
         "code_hash": None,
         "code_expires_epoch": None,
     }
-    with _lock:
-        _write_json(_challenge_path(cid), challenge)
+    with _lock():
+        if approval_method == "irc" and inbox_cutover() and _legacy_inbox(challenge):
+            return {"ok": False, "error": "passkey_required"}
+        _store_challenge(_challenge_path(cid), challenge, "requested")
     if approval_method == "irc":
         _notify_admins_pending(challenge)
-    _announce_public_auth(challenge, "requested")
     how = (
         "Administrator must PM the IRC bridge: !mcp allow "
         f"{cid}  then paste the Fleet UI / IRC code into mcp_auth_complete."
@@ -430,12 +523,14 @@ def get_challenge(challenge_id: str) -> dict[str, Any] | None:
         path = _challenge_path(challenge_id)
     except ValueError:
         return None
-    with _lock:
+    with _lock():
         ch = _read_json(path)
         if not ch:
             return None
-        ch = _expire_challenge(ch)
-        _write_json(path, ch)
+        before = ch.get("status")
+        _expire_challenge(ch)
+        if before != ch.get("status"):
+            _write_json(path, ch)
         return ch
 
 
@@ -461,12 +556,14 @@ def allow_challenge(challenge_id: str, *, account: str) -> dict[str, Any]:
     acct = (account or "").strip().lower()
     if not acct:
         return {"ok": False, "error": "account_required"}
-    with _lock:
+    with _lock():
         ch = get_challenge(challenge_id)
         if not ch:
             return {"ok": False, "error": "not_found", "challenge_id": challenge_id}
         if ch.get("status") == STATUS_EXPIRED:
             return {"ok": False, "error": "expired", "challenge_id": challenge_id}
+        if inbox_cutover() and _legacy_inbox(ch):
+            return {"ok": False, "error": "passkey_required"}
         if ch.get("status") != STATUS_AWAITING:
             return {
                 "ok": False,
@@ -483,9 +580,8 @@ def allow_challenge(challenge_id: str, *, account: str) -> dict[str, Any]:
         ch["code_expires_epoch"] = now + CODE_ISSUED_TTL_S
         ch["expires_at"] = _utc_iso(now + CODE_ISSUED_TTL_S)
         ch["expires_epoch"] = now + CODE_ISSUED_TTL_S
-        _write_json(_challenge_path(challenge_id), ch)
+        _store_challenge(_challenge_path(challenge_id), ch, "approved")
     _notify_admin_code(acct, ch, code)
-    _announce_public_auth(ch, "approved")
     return {
         "ok": True,
         "challenge_id": challenge_id,
@@ -497,16 +593,17 @@ def allow_challenge(challenge_id: str, *, account: str) -> dict[str, Any]:
 
 def deny_challenge(challenge_id: str, *, account: str) -> dict[str, Any]:
     acct = (account or "").strip().lower()
-    with _lock:
+    with _lock():
         ch = get_challenge(challenge_id)
         if not ch:
             return {"ok": False, "error": "not_found"}
         if ch.get("status") not in {STATUS_AWAITING, STATUS_CODE, STATUS_PASSKEY_PENDING, STATUS_PASSKEY_APPROVED}:
             return {"ok": False, "error": "invalid_status", "status": ch.get("status")}
+        if inbox_cutover() and ch.get("service_id") in service_registry.SCOPED_SERVICES:
+            return {"ok": False, "error": "passkey_required"}
         ch["status"] = STATUS_DENIED
         ch["denied_by"] = acct
-        _write_json(_challenge_path(challenge_id), ch)
-    _announce_public_auth(ch, "denied")
+        _store_challenge(_challenge_path(challenge_id), ch, "denied")
     return {"ok": True, "challenge_id": challenge_id, "status": STATUS_DENIED}
 
 
@@ -519,6 +616,7 @@ def _mint_session_locked(
     challenge_id: str = "",
     auth_via: str = "irc_session",
     mailbox_revision: str | None = None,
+    approver_credential: str | None = None,
 ) -> dict[str, Any]:
     """Create a live Bearer session. Caller holds ``_lock``."""
     acct = (account or "").strip().lower()
@@ -540,6 +638,7 @@ def _mint_session_locked(
         "expires_at": _utc_iso(now + SESSION_TTL_S),
         "expires_epoch": now + SESSION_TTL_S,
         "revoked": False,
+        "approver_credential": approver_credential,
     }
     _write_json(_session_path(sid), session)
     return {
@@ -580,7 +679,7 @@ def mint_browser_session(
     role, repos = _role_for_account(acct, "admin")
     if role != "admin":
         return {"ok": False, "error": "admin_required"}
-    with _lock:
+    with _lock():
         out = _mint_session_locked(
             acct,
             role=role,
@@ -595,12 +694,14 @@ def complete_challenge(challenge_id: str, code: str, *, request_proof: str = "")
     raw_code = (code or "").strip().upper()
     if not raw_code:
         return {"ok": False, "error": "code_required"}
-    with _lock:
+    with _lock():
         ch = get_challenge(challenge_id)
         if not ch:
             return {"ok": False, "error": "not_found", "challenge_id": challenge_id}
         if ch.get("status") == STATUS_EXPIRED:
             return {"ok": False, "error": "expired"}
+        if inbox_cutover() and _legacy_inbox(ch):
+            return {"ok": False, "error": "passkey_required"}
         if ch.get("status") != STATUS_CODE:
             return {"ok": False, "error": "invalid_status", "status": ch.get("status")}
         if ch.get("service_id") and (
@@ -630,7 +731,7 @@ def complete_challenge(challenge_id: str, code: str, *, request_proof: str = "")
                 fleet_code=None,
                 request_proof_hash=None,
             )
-            _write_json(_challenge_path(challenge_id), ch)
+            _store_challenge(_challenge_path(challenge_id), ch, "active")
         elif ch.get("durable") and role == "auditor":
             minted = _mint_durable_auditor_locked(
                 agent_label=str(ch.get("agent_label") or "grok-auditor"),
@@ -643,7 +744,7 @@ def complete_challenge(challenge_id: str, code: str, *, request_proof: str = "")
             ch["durable"] = True
             ch["code_hash"] = None  # single use
             ch["fleet_code"] = None
-            _write_json(_challenge_path(challenge_id), ch)
+            _store_challenge(_challenge_path(challenge_id), ch, "active")
         else:
             minted = _mint_session_locked(
                 account,
@@ -658,8 +759,7 @@ def complete_challenge(challenge_id: str, code: str, *, request_proof: str = "")
             ch["session_id"] = minted.get("session_id")
             ch["code_hash"] = None  # single use
             ch["fleet_code"] = None
-            _write_json(_challenge_path(challenge_id), ch)
-    _announce_public_auth(ch, "active")
+            _store_challenge(_challenge_path(challenge_id), ch, "active")
     out = dict(minted)
     out["challenge_id"] = challenge_id
     return out
@@ -672,7 +772,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str) -> dict[str,
         return {"ok": False, "error": "passkeys_unavailable"}
     if not isinstance(challenge_id, str) or not mcp_passkeys.CHALLENGE_ID.fullmatch(challenge_id):
         return {"ok": False, "error": "not_found"}
-    with _lock:
+    with _lock():
         ch = get_challenge(challenge_id) or {}
         if ch.get("status") != STATUS_PASSKEY_APPROVED or ch.get("service_id") not in service_registry.SCOPED_SERVICES:
             return {"ok": False, "error": "invalid_status", "status": ch.get("status")}
@@ -680,7 +780,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str) -> dict[str,
             _hash(request_proof), ch.get("request_proof_hash") or ""
         ):
             return {"ok": False, "error": "invalid_request_proof"}
-        if not mcp_passkeys._administrator(ch.get("allowed_by", "")):
+        if not mcp_passkeys._administrator(ch.get("allowed_by", "")) or not mcp_passkeys.active_credential(ch.get("approver_credential")):
             return {"ok": False, "error": "approval_revoked"}
         service_id = ch["service_id"]
         mailbox_revision = ch.get("mailbox_revision")
@@ -696,14 +796,60 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str) -> dict[str,
             repos=[], challenge_id=challenge_id,
             auth_via="mailbox_service" if is_mailbox else "inbox_service",
             mailbox_revision=mailbox_revision,
+            approver_credential=ch["approver_credential"],
         )
         ch.update(
             status=STATUS_COMPLETED, completed_at=_utc_iso(), session_id=minted["session_id"],
             request_proof_hash=None,
         )
-        _write_json(_challenge_path(challenge_id), ch)
-    _announce_public_auth(ch, "active")
+        _store_challenge(_challenge_path(challenge_id), ch, "active")
     return {**minted, "challenge_id": challenge_id}
+
+
+def inbox_cutover() -> bool:
+    return (auth_root() / "inbox-passkey-required.json").is_file()
+
+
+def _legacy_inbox(record: dict[str, Any]) -> bool:
+    return record.get("approval_method", "irc") != "passkey" and (
+        record.get("service_id") in service_registry.SCOPED_SERVICES
+        or str(record.get("agent_label") or "").casefold() == "clevertree inbox"
+    )
+
+
+def enforce_inbox_cutover() -> None:
+    """The marker is sticky and authorization checks enforce it even during cleanup."""
+    with _lock():
+        if not inbox_cutover():
+            _write_json(auth_root() / "inbox-passkey-required.json", {"enabled_at": _utc_iso()})
+        for path in (auth_root() / "challenges").glob("*.json"):
+            ch = _expire_challenge(_read_json(path) or {})
+            if _legacy_inbox(ch) and ch.get("status") in {STATUS_AWAITING, STATUS_CODE}:
+                _cancel(path, ch)
+        for path in (auth_root() / "sessions").glob("*.json"):
+            row = _read_json(path) or {}
+            if row.get("revoked") or not row:
+                continue
+            if row.get("subject") == service_registry.SERVICES[service_registry.INBOX_SERVICE]["subject"]:
+                if not row.get("approver_credential"):
+                    _revoke_session(path, row)
+
+
+def _cancel(path: Path, challenge: dict[str, Any]) -> None:
+    challenge.update(status=STATUS_DENIED, code_hash=None, fleet_code=None,
+                     request_proof_hash=None, passkey_challenge=None)
+    _store_challenge(path, challenge, "denied")
+
+
+def _revoke_session(path: Path, row: dict[str, Any]) -> None:
+    row["revoked"] = True
+    cid = row.get("challenge_id")
+    if cid:
+        challenge = _read_json(_challenge_path(cid)) or {}
+        if challenge.get("public"):
+            event = {**challenge, "audit_pending": row.setdefault("audit_pending", {})}
+            _audit(event, "revoked", source_id=row["session_id"])
+    _write_json(path, row)
 
 
 def _revoke_account_sessions_locked(account: str) -> int:
@@ -718,21 +864,20 @@ def _revoke_account_sessions_locked(account: str) -> int:
             continue
         if data.get("revoked"):
             continue
-        data["revoked"] = True
-        _write_json(path, data)
+        _revoke_session(path, data)
         n += 1
     return n
 
 
 def revoke_sessions(*, account: str) -> dict[str, Any]:
-    with _lock:
+    with _lock():
         n = _revoke_account_sessions_locked(account)
     return {"ok": True, "revoked": n, "subject": (account or "").strip().lower()}
 
 
 def revoke_inbox_service(service_id: str = service_registry.INBOX_SERVICE) -> dict[str, Any]:
     entry = service_registry.SERVICES[service_id]
-    with _lock:
+    with _lock():
         revoked = _revoke_account_sessions_locked(entry["subject"])
         canceled = 0
         for path in (auth_root() / "challenges").glob("*.json"):
@@ -741,8 +886,7 @@ def revoke_inbox_service(service_id: str = service_registry.INBOX_SERVICE) -> di
                 continue
             if _expire_challenge(challenge).get("status") not in {STATUS_AWAITING, STATUS_CODE, STATUS_PASSKEY_PENDING, STATUS_PASSKEY_APPROVED}:
                 continue
-            challenge.update(status=STATUS_DENIED, code_hash=None, fleet_code=None, request_proof_hash=None)
-            _write_json(path, challenge)
+            _cancel(path, challenge)
             canceled += 1
     return {"ok": True, "revoked": revoked, "canceled": canceled}
 
@@ -751,7 +895,7 @@ def list_admin_status(*, account: str) -> dict[str, Any]:
     """Pending challenges + active sessions for IRC !mcp status (no secrets)."""
     acct = (account or "").strip().lower()
     pending = []
-    with _lock:
+    with _lock():
         for path in (auth_root() / "challenges").glob("*.json"):
             ch = _expire_challenge(_read_json(path) or {})
             if not ch:
@@ -796,7 +940,7 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
         return None
     th = _hash(raw)
     now = time.time()
-    with _lock:
+    with _lock():
         for path in (auth_root() / "sessions").glob("*.json"):
             s = _read_json(path)
             if not s or s.get("revoked"):
@@ -805,6 +949,11 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
                 continue
             if float(s.get("expires_epoch") or 0) < now:
                 return None
+            if s.get("role") in (service_registry.INBOX_ROLE, service_registry.MAIL_ROLE) and inbox_cutover():
+                from clevertree_chat.mcp_passkeys import active_credential
+
+                if not active_credential(s.get("approver_credential")):
+                    return None
             return {
                 "subject": s.get("subject") or "",
                 "role": s.get("role") or "admin",
@@ -821,7 +970,7 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
 def fleet_snapshot() -> dict[str, Any]:
     """Rows for Staff/Fleet auth panels (includes code only while code_issued)."""
     rows = []
-    with _lock:
+    with _lock():
         for path in sorted((auth_root() / "challenges").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
             ch = _expire_challenge(_read_json(path) or {})
             if not ch:
@@ -980,6 +1129,8 @@ def handle_room_command(
         }
     if cmd in {"revoke", "r"}:
         if arg in service_registry.SCOPED_SERVICES:
+            if inbox_cutover():
+                return {"ok": False, "handled": True, "reply": "Use Relay passkey grant management."}
             out = revoke_inbox_service(arg)
             return {"ok": True, "handled": True, "reply": f"revoked {out['revoked']} {arg} session(s), canceled {out['canceled']} request(s)"}
         if arg in {"auditor", "durable", "pair"}:

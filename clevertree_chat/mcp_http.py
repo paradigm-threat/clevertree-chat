@@ -36,16 +36,17 @@ COLD START (do this first, in order)
    (fleet_* / mail_* / irc_resync need admin Bearer — use case 2).
 
 SERVICE DISCOVERY — list_mcp_services returns registered MCP endpoints and identity flows.
-Grokbot Inbox: pair with mcp_auth_begin {service_id: "grokbot-inbox"} and keep the returned
-request_proof private for mcp_auth_complete. The scoped credential authorizes only
-inbox_triage_list and inbox_triage_preview.
+Inbox pairing: use mcp_auth_begin with approval_method="passkey" and an assigned
+service_id: grokbot-inbox for triage, grokbot-mailbox for personal mail, or clevertree-inbox
+for the Inbox app. Show only the approval URL and request ID. After phone approval,
+send the private request_proof to mcp_auth_redeem. Use the scoped tools from list_mcp_services.
 
-WRITE AUTH (use case 2) — IRC-gated
+CURATION WRITE AUTH (use case 2) — IRC-gated
 1) mcp_auth_begin {agent_label, requested_role?} → challenge_id (status awaiting_irc)
 2) Human (SASL administrator) PMs the IRC bridge: !mcp allow <challenge_id>
 3) One-time code appears on Staff MCP Auth panel + IRC PM — human pastes code to you
 4) mcp_auth_complete {challenge_id, code} → Bearer access_token (TTL ~4h)
-5) Pass Authorization: Bearer <access_token> on write / admin tools
+5) Pass Authorization: Bearer <access_token> on authorized curation tools
 MESH SYNC (admin, after auth) — default fleet path, no SSH:
   list_fleet_tasks → fleet_drift → irc_resync(node="*") → fleet_drift
   Do not call ops_sync/ops_repair/ops_update unless explicitly told (SSH advanced).
