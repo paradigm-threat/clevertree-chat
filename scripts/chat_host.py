@@ -1119,7 +1119,9 @@ def main() -> None:
             print("Visitor IRC sessions enabled", flush=True)
     except Exception as exc:
         print(f"Visitor IRC not started: {exc}", flush=True)
-    server = ThreadingHTTPServer(("0.0.0.0", port), ChatHandler)
+    from clevertree_chat.service_registry import MUSIC_STAGING
+
+    server = ThreadingHTTPServer(("127.0.0.1" if MUSIC_STAGING else "0.0.0.0", port), ChatHandler)
     print(f"clevertree realtime AI host http://127.0.0.1:{port}/chat", flush=True)
     print(f"websocket ws://127.0.0.1:{port}/api/chat/ws", flush=True)
     print(f"comments SoT {live.comments_path()}", flush=True)

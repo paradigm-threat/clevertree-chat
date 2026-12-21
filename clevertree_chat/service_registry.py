@@ -51,6 +51,8 @@ COORDINATOR = "grokbot-login-coordinator"
 COORDINATOR_ROLE = "login_coordinator"
 COORDINATOR_TOOLS = frozenset({"mcp_login_request", "mcp_login_status"})
 COORDINATED_SERVICES = ("clevertree-inbox",)
+MUSIC_STAGING = os.environ.get("RELAY_MUSIC_STAGING") == "1"
+MUSIC_STAGE_HOST = "music-stage.pub1.relaygateway.net"
 MUSIC_IMPORT_SERVICE = "music-import"
 MUSIC_IMPORT_TOOLS = ["music_import_sources", "music_import_prepare", "music_import_batch", "music_import_status"]
 GATEWAY_SERVICES = ("music-ratings", "music-index", MUSIC_IMPORT_SERVICE)
@@ -78,6 +80,8 @@ def _catalog() -> dict:
 
 
 def scoped_services() -> tuple[str, ...]:
+    if MUSIC_STAGING:
+        return (MUSIC_IMPORT_SERVICE,) if profile(MUSIC_IMPORT_SERVICE) else ()
     extra = tuple(id for id in (COORDINATOR, *PRODUCT_WRITE_SERVICES) if profile(id))
     return (INBOX_SERVICE, *MAIL_SERVICES, *extra)
 
@@ -125,6 +129,12 @@ def profile(service: str) -> dict | None:
             and accounts[0] == "clevertree"
             and isinstance(row.get("label"), str)
         ):
+            if MUSIC_STAGING:
+                return {
+                    **row, "issuer": f"https://{MUSIC_STAGE_HOST}/mcp",
+                    "endpoint": f"https://{MUSIC_STAGE_HOST}/api/mcp/clevos-music",
+                    "label": "Import tracks into Clevertree Music staging",
+                }
             return row
     elif service in GATEWAY_SERVICES:
         audience = row.get("audience")
@@ -168,6 +178,11 @@ def role(service: str) -> str:
 def list_mcp_services() -> dict:
     from clevertree_chat.mcp_auth import inbox_cutover
 
+    if MUSIC_STAGING:
+        row = profile(MUSIC_IMPORT_SERVICE)
+        services = [{"id": MUSIC_IMPORT_SERVICE, **{key: value for key, value in row.items()
+                     if key != "allowed_accounts"}}] if row else []
+        return {"ok": True, "services": services}
     catalog = _catalog()
     entries = {key: {**catalog.get(key, {}), **entry} for key, entry in SERVICES.items()}
     for key, row in catalog.items():
