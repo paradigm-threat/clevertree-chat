@@ -144,3 +144,24 @@ Grokbot Inbox is a dedicated read-only connector grant. Provision a private dire
 4. Use `inbox_triage_list` for metadata and `inbox_triage_preview` with the returned message ID for a read-only preview. Pair again to rotate the Inbox credential. `!mcp revoke grokbot-inbox` revokes its sessions and cancels pending requests. QuizGate and durable auditor credentials use separate authorities or grants.
 
 Scoped Inbox requests and explicitly public legacy requests (`public: true`) emit requested, approved, active, and denied lifecycle messages to `#staff`, even when staff approve by private message. Events contain the challenge ID, registered service, and role. Delivery uses the existing connected IRC bridge. The private proof, approval code, bearer, and mailbox content are excluded from channel messages.
+
+### Approve a Grokbot Inbox request from Android
+
+Relay administrators can enroll a phone passkey and approve Grokbot Inbox pairing in Chrome on Android. Relay continues to publish the request, approval, and activation to `#staff` through its IRC bridge. The same Inbox scope and session lifetime apply to IRC and passkey approvals. QuizGate continues to use its existing email/UUID credentials and endpoint.
+
+1. Deploy this release and install its Python requirements. Set `CLEVERTREE_MCP_PASSKEY_APPROVAL=1` in the Chat Host service environment and restart that service. The approval origin is `https://api.clevertree.chat`.
+2. On the Relay host, use an account listed under **Administrators** in the active staff configuration. From the deployed app directory, run the following command with the **same** `CLEVERTREE_LIVE_ROOT` and staff configuration as Chat Host:
+
+   ```sh
+   cd /opt/clevertree-chat/app
+   sudo env CLEVERTREE_MCP_PASSKEY_APPROVAL=1 \
+     CLEVERTREE_LIVE_ROOT=/opt/clevertree-chat/var/clevertree-live \
+     /opt/clevertree-chat/venv/bin/python -m clevertree_chat.mcp_passkeys YOUR_ADMIN_NICK
+   ```
+
+   Open the printed enrollment link in Chrome on your phone and choose **Create administrator passkey**. Keep this link private. It expires after 10 minutes and works once.
+3. In the dedicated Grokbot Inbox connection, call `mcp_auth_begin` with `{"service_id":"grokbot-inbox","approval_method":"passkey"}`. Save the returned `request_proof` privately and show the user only the `approval_url` and `challenge_id`.
+4. On your phone, open the approval URL, compare the displayed request ID with Grokbot's request, confirm the connector and scope, then tap **Approve with a passkey**. The phone verifies you using its screen lock or biometrics.
+5. In Grokbot, poll `mcp_auth_status` until it returns `passkey_approved`, then call `mcp_auth_redeem` with the original `challenge_id` and `request_proof` before the request expires. Store the returned bearer privately and use it for `inbox_triage_list` and `inbox_triage_preview`.
+
+If an administrator loses access to their device, remove their administrator entry to block approval and redemption for that account. Use `!mcp revoke grokbot-inbox` to cancel outstanding Inbox requests and revoke existing scoped bearers. Each enrollment is stored under the Chat Host live root in `mcp-auth/passkeys`.

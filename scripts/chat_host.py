@@ -150,6 +150,15 @@ class ChatHandler(SimpleHTTPRequestHandler):
         if path.startswith("/fixtures/") or path.startswith("/fronts/"):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+        if path == "/mcp/approve" or path.startswith("/mcp/passkey/") or path.startswith("/assets/mcp-approval."):
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            )
         # Versioned room/site-chrome assets are immutable; cut Hobby CDN revalidation.
         if path.startswith("/fronts/room/") or path.startswith("/fronts/site-chrome/"):
             if parsed.query and "v=" in parsed.query:
@@ -200,6 +209,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path or "/"
+        if path == "/mcp/approve":
+            return self._serve_approval_page()
         if parsed.path in ("/api/chat/ws", "/api/chat/ws/"):
             return self._websocket(parsed)
         if path in {"/mcp", "/mcp/", "/api/mcp", "/api/mcp/", "/api/mcp/tools"}:
@@ -273,6 +284,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/mcp/passkey/"):
+            return self._passkey_approval(parsed.path.removeprefix("/mcp/passkey/"))
         if parsed.path in UPLOAD_PATHS:
             return self._media_upload(parsed)
         if parsed.path in {"/api/inbox/index", "/api/inbox/index/"}:
@@ -625,6 +638,45 @@ class ChatHandler(SimpleHTTPRequestHandler):
             source_user=str(result.get("source_user") or ""),
         )
         return self._json(200, result)
+
+    def _serve_approval_page(self):
+        raw = (ROOT / "assets" / "mcp-approval.html").read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _passkey_approval(self, action):
+        from clevertree_chat import mcp_passkeys
+
+        if self.headers.get("Origin") != mcp_passkeys.ORIGIN:
+            self.close_connection = True
+            return self._json(403, {"ok": False, "error": "invalid_origin"})
+        if self.headers.get_content_type() != "application/json":
+            self.close_connection = True
+            return self._json(415, {"ok": False, "error": "json_required"})
+        raw_length = self.headers.get("Content-Length", "")
+        if len(raw_length) > 5 or not raw_length.isascii() or not raw_length.isdigit():
+            self.close_connection = True
+            return self._json(400, {"ok": False, "error": "invalid_length"})
+        length = int(raw_length)
+        if not 1 <= length <= 32768:
+            self.close_connection = True
+            return self._json(413, {"ok": False, "error": "invalid_length"})
+        try:
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                return self._json(400, {"ok": False, "error": "invalid_request"})
+        except (ValueError, UnicodeError):
+            return self._json(400, {"ok": False, "error": "invalid_request"})
+        try:
+            return self._json(200, mcp_passkeys.handle(action, data))
+        except mcp_passkeys.PasskeyError as exc:
+            return self._json(400, {"ok": False, "error": str(exc)})
+        except Exception:
+            # Verification errors can include authenticator data. Keep it out of logs and responses.
+            return self._json(400, {"ok": False, "error": "invalid_credential"})
 
     def _mcp_auth_fleet(self):
         """Fleet UI snapshot (may include one-time codes).

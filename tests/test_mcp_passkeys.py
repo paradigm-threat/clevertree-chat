@@ -1,0 +1,198 @@
+"""Exercise Relay phone approval with WebAuthn registration and signed assertions."""
+
+import base64
+import hashlib
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import cbor2
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from webauthn.helpers.exceptions import InvalidAuthenticationResponse
+
+from clevertree_chat import mcp_auth, mcp_http, mcp_passkeys
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+def digest(data):
+    return hashlib.sha256(data).digest()
+
+
+class TestAuthenticator:
+    def __init__(self):
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.id = b"fixture-relay-credential"
+        self.user_handle = None
+
+    def _credential(self, options, ceremony, response, origin):
+        client = json.dumps({
+            "type": ceremony, "challenge": options["challenge"], "origin": origin, "crossOrigin": False,
+        }).encode()
+        return {
+            "id": b64(self.id), "rawId": b64(self.id), "type": "public-key",
+            "response": {"clientDataJSON": b64(client), **response(client)},
+        }
+
+    def register(self, options):
+        self.user_handle = options["user"]["id"]
+        pub = self.key.public_key().public_numbers()
+        cose = cbor2.dumps({1: 2, 3: -7, -1: 1, -2: pub.x.to_bytes(32, "big"), -3: pub.y.to_bytes(32, "big")})
+        auth = digest(options["rp"]["id"].encode()) + bytes([0x45]) + bytes(4)
+        auth += bytes(16) + len(self.id).to_bytes(2, "big") + self.id + cose
+        attestation = cbor2.dumps({"fmt": "none", "attStmt": {}, "authData": auth})
+        return self._credential(
+            options, "webauthn.create", lambda _: {"attestationObject": b64(attestation)}, mcp_passkeys.ORIGIN,
+        )
+
+    def approve(self, options, *, origin=mcp_passkeys.ORIGIN, verified=True, count=1):
+        auth = digest(options["rpId"].encode()) + bytes([0x05 if verified else 0x01]) + count.to_bytes(4, "big")
+
+        def response(client):
+            return {
+                "authenticatorData": b64(auth), "userHandle": self.user_handle,
+                "signature": b64(self.key.sign(auth + digest(client), ec.ECDSA(hashes.SHA256()))),
+            }
+
+        return self._credential(options, "webauthn.get", response, origin)
+
+
+class PasskeyApprovalTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        root = Path(work.name)
+        queue = root / "triage"
+        queue.mkdir()
+        (queue / "sample.json").write_text(json.dumps({
+            "subject": "Sample", "received_at": "fixture-time", "body": "Approved excerpt",
+        }))
+        env = mock.patch.dict(os.environ, {
+            "CLEVERTREE_LIVE_ROOT": str(root / "live"),
+            "CLEVERTREE_GROKBOT_INBOX_DIR": str(queue),
+            "CLEVERTREE_MCP_AUTO_AUTH": "0",
+            "CLEVERTREE_MCP_PASSKEY_APPROVAL": "1",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        self.admins = {"relay-admin"}
+        roles = mock.patch("clevertree_chat.staff_roles.is_administrator_nick", side_effect=self.admins.__contains__)
+        roles.start()
+        self.addCleanup(roles.stop)
+        bridge = mock.patch("clevertree_chat.irc_bridge.get_bridge")
+        self.bridge = bridge.start().return_value
+        self.addCleanup(bridge.stop)
+
+    def rpc(self, name, args=None, token=""):
+        status, envelope = mcp_http.handle_jsonrpc({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": args or {}},
+        }, authorization=f"Bearer {token}" if token else "")
+        self.assertEqual(status, 200)
+        return json.loads(envelope["result"]["content"][0]["text"])
+
+    def enroll(self):
+        link = mcp_passkeys.issue_enrollment("relay-admin")
+        self.assertTrue(link.startswith(mcp_passkeys.PAGE_URL + "#enroll="))
+        fields = {"enrollment": link.split("#enroll=", 1)[1]}
+        options = mcp_passkeys.handle("enroll-options", fields)["options"]
+        self.assertEqual(options["authenticatorSelection"]["residentKey"], "required")
+        authenticator = TestAuthenticator()
+        self.assertEqual(mcp_passkeys.handle("enroll-complete", {
+            **fields, "credential": authenticator.register(options),
+        }), {"ok": True})
+        with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_enrollment"):
+            mcp_passkeys.handle("enroll-options", fields)
+        return authenticator
+
+    def begin(self):
+        grant = self.rpc("mcp_auth_begin", {"service_id": "grokbot-inbox", "approval_method": "passkey"})
+        self.assertTrue(grant["ok"], grant)
+        self.assertEqual(grant["approval_url"], mcp_passkeys.PAGE_URL + "#request=" + grant["challenge_id"])
+        return grant
+
+    def test_phone_confirmation_delivers_only_one_scoped_bearer(self):
+        authenticator = self.enroll()
+        grant = self.begin()
+        request = {"challenge_id": grant["challenge_id"]}
+        redemption = {**request, "request_proof": grant["request_proof"]}
+        self.assertEqual(self.rpc("mcp_auth_redeem", redemption)["status"], "awaiting_passkey")
+        self.assertEqual(mcp_auth.allow_challenge(grant["challenge_id"], account="relay-admin")["error"], "invalid_status")
+        self.assertFalse(self.rpc("mcp_auth_complete", {**redemption, "code": "FFFFFFFF"})["ok"])
+        details = mcp_passkeys.handle("approve-options", request)
+        self.assertEqual(details["service"], "Grokbot Inbox")
+        self.assertEqual(details["options"]["userVerification"], "required")
+        assertion = authenticator.approve(details["options"])
+        self.assertEqual(mcp_passkeys.handle("approve-complete", {
+            **request, "credential": assertion,
+        })["status"], "passkey_approved")
+        state = self.rpc("mcp_auth_status", request)
+        self.assertEqual(state["status"], "passkey_approved")
+        self.assertFalse(state["code_issued"])
+        self.assertNotIn("request_proof", state)
+        self.assertEqual(self.rpc("mcp_auth_redeem", {
+            **request, "request_proof": "wrong",
+        })["error"], "invalid_request_proof")
+        with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "request_unavailable"):
+            mcp_passkeys.handle("approve-complete", {**request, "credential": assertion})
+        token = self.rpc("mcp_auth_redeem", redemption)["access_token"]
+        self.assertFalse(self.rpc("mcp_auth_redeem", redemption)["ok"])
+        self.assertEqual(self.rpc("inbox_triage_list", token=token)["messages"][0]["id"], "sample")
+        self.assertEqual(
+            self.rpc("inbox_triage_preview", {"id": "sample"}, token)["message"]["body"], "Approved excerpt",
+        )
+        self.assertEqual(self.rpc("mail_list", token=token)["error"], "inbox_scope_required")
+        calls = self.bridge._client.privmsg.call_args_list
+        self.assertTrue(all(call.args[0] == "#staff" for call in calls))
+        events = [call.args[1] for call in calls]
+        self.assertEqual([event.split()[2] for event in events], ["requested", "approved", "active"])
+        for event in events:
+            self.assertIn(grant["challenge_id"], event)
+            for private in (token, grant["request_proof"], assertion["response"]["signature"]):
+                self.assertNotIn(private, event)
+
+    def test_approval_checks_origin_challenge_user_verification_and_membership(self):
+        authenticator = self.enroll()
+        request = {"challenge_id": self.begin()["challenge_id"]}
+        another = {"challenge_id": self.begin()["challenge_id"]}
+        options = mcp_passkeys.handle("approve-options", request)["options"]
+        for fields, assertion in (
+            (request, authenticator.approve(options, origin="https://example.com")),
+            (request, authenticator.approve(options, verified=False)),
+            (another, authenticator.approve(options)),
+        ):
+            with self.assertRaises(InvalidAuthenticationResponse):
+                mcp_passkeys.handle("approve-complete", {**fields, "credential": assertion})
+        self.admins.clear()
+        with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_credential"):
+            mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options)})
+        self.assertEqual(self.rpc("mcp_auth_status", request)["status"], "awaiting_passkey")
+
+    def test_expired_or_revoked_grants_and_other_services(self):
+        authenticator = self.enroll()
+        for service in ("quizgate", ""):
+            self.assertEqual(self.rpc("mcp_auth_begin", {
+                "service_id": service, "approval_method": "passkey",
+            })["error"], "passkeys_unavailable")
+        grant = self.begin()
+        request = {"challenge_id": grant["challenge_id"]}
+        options = mcp_passkeys.handle("approve-options", request)["options"]
+        mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options)})
+        redemption = {**request, "request_proof": grant["request_proof"]}
+        self.admins.clear()
+        self.assertEqual(self.rpc("mcp_auth_redeem", redemption)["error"], "approval_revoked")
+        record = mcp_auth.get_challenge(grant["challenge_id"])
+        record["expires_epoch"] = time.time() - 1
+        mcp_auth._write_json(mcp_auth._challenge_path(grant["challenge_id"]), record)
+        self.assertEqual(self.rpc("mcp_auth_redeem", redemption)["status"], "expired")
+        with mock.patch.dict(os.environ, {"CLEVERTREE_MCP_PASSKEY_APPROVAL": "0"}):
+            self.assertEqual(self.rpc("mcp_auth_begin", {
+                "service_id": "grokbot-inbox", "approval_method": "passkey",
+            })["error"], "passkeys_unavailable")

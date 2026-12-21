@@ -31,6 +31,7 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "set_agent_cursor": ("agent_id", "cursor"),
     "mcp_auth_status": ("challenge_id",),
     "mcp_auth_complete": ("challenge_id", "code"),
+    "mcp_auth_redeem": ("challenge_id", "request_proof"),
     "flag_translations": ("target_lang", "message_ids"),
     "get_translation_status": ("target_lang", "message_ids"),
     "submit_assessment": ("grade",),
@@ -1464,6 +1465,7 @@ def mcp_auth_begin(
     durable: bool = False,
     service_id: str = "",
     public: bool = False,
+    approval_method: str = "irc",
 ) -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
@@ -1473,6 +1475,7 @@ def mcp_auth_begin(
         durable=bool(durable),
         service_id=service_id,
         public=public is True,
+        approval_method=approval_method,
     )
 
 
@@ -1492,6 +1495,12 @@ def mcp_auth_complete(*, challenge_id: str = "", code: str = "", request_proof: 
     if not str(code or "").strip():
         raise ToolValidationError("code is required")
     return mcp_auth.complete_challenge(challenge_id, code, request_proof=request_proof)
+
+
+def mcp_auth_redeem(*, challenge_id: str, request_proof: str) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    return mcp_auth.redeem_passkey_challenge(challenge_id, request_proof)
 
 
 def get_drain_report(*, date: str = "") -> dict[str, Any]:
@@ -1646,6 +1655,7 @@ TOOL_DISPATCH: dict[str, Any] = {
     "mcp_auth_begin": mcp_auth_begin,
     "mcp_auth_status": mcp_auth_status,
     "mcp_auth_complete": mcp_auth_complete,
+    "mcp_auth_redeem": mcp_auth_redeem,
 }
 
 
@@ -1747,6 +1757,7 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mcp_auth_status": (
             "Poll auth challenge status (never returns the one-time code). Public."
         ),
+        "mcp_auth_redeem": "Redeem a verified passkey approval using the private requester proof.",
         "mcp_auth_complete": (
             "Exchange challenge_id + Fleet/IRC code for short-lived Bearer. Public."
         ),
@@ -1849,6 +1860,7 @@ def tool_schemas() -> list[dict[str, Any]]:
             "limit": {"type": "integer"},
         },
         "mcp_auth_begin": {
+            "approval_method": {"type": "string", "enum": ["irc", "passkey"]},
             "service_id": {"type": "string", "enum": ["grokbot-inbox"]},
             "public": {"type": "boolean", "description": "Publish lifecycle metadata to #staff."},
             "agent_label": {"type": "string", "description": "Label shown to admin (e.g. grok-soak)"},
@@ -1866,6 +1878,10 @@ def tool_schemas() -> list[dict[str, Any]]:
         },
         "mcp_auth_status": {
             "challenge_id": {"type": "string"},
+        },
+        "mcp_auth_redeem": {
+            "challenge_id": {"type": "string"},
+            "request_proof": {"type": "string"},
         },
         "mcp_auth_complete": {
             "request_proof": {"type": "string", "description": "Private proof returned when a scoped request was created."},
@@ -2036,7 +2052,7 @@ def call_tool(
             safe["request_proof"] = proof
             return safe
         preserve_token = None
-        if name == "mcp_auth_complete" and result.get("access_token"):
+        if name in {"mcp_auth_complete", "mcp_auth_redeem"} and result.get("access_token"):
             preserve_token = result.get("access_token")
         result = mcp_acl.redact_obj(result)
         if preserve_token:

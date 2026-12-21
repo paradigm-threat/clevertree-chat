@@ -5,6 +5,7 @@ Secrets are stored as sha256 only under ``var/clevertree-live/mcp-auth/``.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -28,6 +29,8 @@ BEGIN_RATE_WINDOW_S = 60
 BEGIN_RATE_MAX = 8
 
 STATUS_AWAITING = "awaiting_irc"
+STATUS_PASSKEY_PENDING = "awaiting_passkey"
+STATUS_PASSKEY_APPROVED = "passkey_approved"
 STATUS_CODE = "code_issued"
 STATUS_COMPLETED = "completed"
 STATUS_DENIED = "denied"
@@ -47,6 +50,10 @@ def auth_root() -> Path:
     (root / "challenges").mkdir(exist_ok=True)
     (root / "sessions").mkdir(exist_ok=True)
     return root
+
+
+def _base64url(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
 
 
 def _hash(value: str) -> str:
@@ -318,7 +325,15 @@ def begin_challenge(
     durable: bool = False,
     service_id: str = "",
     public: bool = False,
+    approval_method: str = "irc",
 ) -> dict[str, Any]:
+    if approval_method not in ("irc", "passkey"):
+        return {"ok": False, "error": "invalid_approval_method"}
+    if approval_method == "passkey":
+        from clevertree_chat import mcp_passkeys
+
+        if service_id != service_registry.INBOX_SERVICE or not mcp_passkeys.enabled():
+            return {"ok": False, "error": "passkeys_unavailable"}
     if requested_role == service_registry.INBOX_ROLE and service_id != service_registry.INBOX_SERVICE:
         return {"ok": False, "error": "service_id_required"}
     if service_id and service_id != service_registry.INBOX_SERVICE:
@@ -344,7 +359,9 @@ def begin_challenge(
         "service_id": service_id,
         "public": bool(public or service_id),
         "request_proof_hash": _hash(proof) if proof else None,
-        "status": STATUS_AWAITING,
+        "status": STATUS_PASSKEY_PENDING if approval_method == "passkey" else STATUS_AWAITING,
+        "approval_method": approval_method,
+        "passkey_challenge": secrets.token_urlsafe(32) if approval_method == "passkey" else None,
         "agent_label": service_id or (agent_label or "agent").strip()[:64] or "agent",
         "requested_role": role,
         "durable": want_durable,
@@ -357,12 +374,15 @@ def begin_challenge(
     }
     with _lock:
         _write_json(_challenge_path(cid), challenge)
-    _notify_admins_pending(challenge)
+    if approval_method == "irc":
+        _notify_admins_pending(challenge)
     _announce_public_auth(challenge, "requested")
     how = (
         "Administrator must PM the IRC bridge: !mcp allow "
         f"{cid}  then paste the Fleet UI / IRC code into mcp_auth_complete."
     )
+    if approval_method == "passkey":
+        how = "Confirm this request on the trusted Relay approval page, then redeem with mcp_auth_redeem."
     if want_durable:
         how += (
             " This is a DURABLE auditor pair (~30d). "
@@ -371,7 +391,8 @@ def begin_challenge(
     return {
         "ok": True,
         "challenge_id": cid,
-        "status": STATUS_AWAITING,
+        "status": challenge["status"],
+        **({"approval_url": f"{mcp_passkeys.PAGE_URL}#request={cid}"} if approval_method == "passkey" else {}),
         "expires_at": challenge["expires_at"],
         "agent_label": challenge["agent_label"],
         "requested_role": role,
@@ -388,7 +409,7 @@ def _expire_challenge(ch: dict[str, Any]) -> dict[str, Any]:
         return ch
     exp = float(ch.get("expires_epoch") or 0)
     code_exp = ch.get("code_expires_epoch")
-    if status == STATUS_AWAITING and exp and now > exp:
+    if status in {STATUS_AWAITING, STATUS_PASSKEY_PENDING, STATUS_PASSKEY_APPROVED} and exp and now > exp:
         ch["status"] = STATUS_EXPIRED
     elif status == STATUS_CODE and code_exp and now > float(code_exp):
         ch["status"] = STATUS_EXPIRED
@@ -471,7 +492,7 @@ def deny_challenge(challenge_id: str, *, account: str) -> dict[str, Any]:
         ch = get_challenge(challenge_id)
         if not ch:
             return {"ok": False, "error": "not_found"}
-        if ch.get("status") not in {STATUS_AWAITING, STATUS_CODE}:
+        if ch.get("status") not in {STATUS_AWAITING, STATUS_CODE, STATUS_PASSKEY_PENDING, STATUS_PASSKEY_APPROVED}:
             return {"ok": False, "error": "invalid_status", "status": ch.get("status")}
         ch["status"] = STATUS_DENIED
         ch["denied_by"] = acct
@@ -633,6 +654,37 @@ def complete_challenge(challenge_id: str, code: str, *, request_proof: str = "")
     return out
 
 
+def redeem_passkey_challenge(challenge_id: str, request_proof: str) -> dict[str, Any]:
+    from clevertree_chat import mcp_passkeys
+
+    if not mcp_passkeys.enabled():
+        return {"ok": False, "error": "passkeys_unavailable"}
+    if not isinstance(challenge_id, str) or not mcp_passkeys.CHALLENGE_ID.fullmatch(challenge_id):
+        return {"ok": False, "error": "not_found"}
+    with _lock:
+        ch = get_challenge(challenge_id) or {}
+        if ch.get("status") != STATUS_PASSKEY_APPROVED or ch.get("service_id") != service_registry.INBOX_SERVICE:
+            return {"ok": False, "error": "invalid_status", "status": ch.get("status")}
+        if not isinstance(request_proof, str) or not secrets.compare_digest(
+            _hash(request_proof), ch.get("request_proof_hash") or ""
+        ):
+            return {"ok": False, "error": "invalid_request_proof"}
+        if not mcp_passkeys._administrator(ch.get("allowed_by", "")):
+            return {"ok": False, "error": "approval_revoked"}
+        profile = service_registry.SERVICES[service_registry.INBOX_SERVICE]
+        minted = _mint_session_locked(
+            profile["subject"], role=service_registry.INBOX_ROLE, repos=[],
+            challenge_id=challenge_id, auth_via="inbox_service",
+        )
+        ch.update(
+            status=STATUS_COMPLETED, completed_at=_utc_iso(), session_id=minted["session_id"],
+            request_proof_hash=None,
+        )
+        _write_json(_challenge_path(challenge_id), ch)
+    _announce_public_auth(ch, "active")
+    return {**minted, "challenge_id": challenge_id}
+
+
 def _revoke_account_sessions_locked(account: str) -> int:
     acct = (account or "").strip().lower()
     n = 0
@@ -666,7 +718,7 @@ def revoke_inbox_service() -> dict[str, Any]:
             challenge = _read_json(path)
             if not challenge or challenge.get("service_id") != service_registry.INBOX_SERVICE:
                 continue
-            if _expire_challenge(challenge).get("status") not in {STATUS_AWAITING, STATUS_CODE}:
+            if _expire_challenge(challenge).get("status") not in {STATUS_AWAITING, STATUS_CODE, STATUS_PASSKEY_PENDING, STATUS_PASSKEY_APPROVED}:
                 continue
             challenge.update(status=STATUS_DENIED, code_hash=None, fleet_code=None, request_proof_hash=None)
             _write_json(path, challenge)
@@ -683,7 +735,7 @@ def list_admin_status(*, account: str) -> dict[str, Any]:
             ch = _expire_challenge(_read_json(path) or {})
             if not ch:
                 continue
-            if ch.get("status") in {STATUS_AWAITING, STATUS_CODE}:
+            if ch.get("status") in {STATUS_AWAITING, STATUS_CODE, STATUS_PASSKEY_PENDING, STATUS_PASSKEY_APPROVED}:
                 pending.append(
                     {
                         "challenge_id": ch.get("challenge_id"),
@@ -753,7 +805,7 @@ def fleet_snapshot() -> dict[str, Any]:
             if not ch:
                 continue
             status = ch.get("status")
-            if status not in {STATUS_AWAITING, STATUS_CODE}:
+            if status not in {STATUS_AWAITING, STATUS_CODE, STATUS_PASSKEY_PENDING, STATUS_PASSKEY_APPROVED}:
                 continue
             _write_json(path, ch)
             row = {

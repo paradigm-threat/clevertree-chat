@@ -46,6 +46,7 @@ PUBLIC_READ_TOOLS = frozenset(
         "mcp_auth_begin",
         "mcp_auth_status",
         "mcp_auth_complete",
+        "mcp_auth_redeem",
         # Fleet observe (sanitized for anonymous callers).
         "fleet_snapshot",
         "fleet_drift",

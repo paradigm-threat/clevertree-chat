@@ -1,0 +1,14 @@
+:root { color-scheme: light dark; font: 1rem/1.55 system-ui, sans-serif; }
+body { margin: 0; background: Canvas; color: CanvasText; }
+main { max-width: 38rem; margin-inline: auto; padding: clamp(1rem, 6vw, 3rem); }
+h1 { font-size: clamp(1.5rem, 5vw, 2rem); }
+dl { border-block: 1px solid CanvasText; padding-block: .75rem; }
+dt { font-weight: bold; }
+dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
+button {
+  min-block-size: 44px; max-inline-size: 100%; padding: .5rem 1rem;
+  border: 2px solid ButtonText; border-radius: .5rem; background: ButtonFace; color: ButtonText;
+  font: inherit; cursor: pointer;
+}
+button:focus-visible { outline: 2px solid CanvasText; outline-offset: 4px; }
+[hidden] { display: none; }

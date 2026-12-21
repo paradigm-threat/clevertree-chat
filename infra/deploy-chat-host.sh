@@ -67,6 +67,7 @@ cp "$ROOT/fronts/site-chrome/"*.js "$ROOT/fronts/site-chrome/"*.css \
 if [[ -f "$ROOT/fronts/site-chrome/README.md" ]]; then
   cp "$ROOT/fronts/site-chrome/README.md" "$STAGE/fronts/site-chrome/"
 fi
+cp "$ROOT/assets/mcp-approval.html" "$STAGE/assets/"
 # Marketing chrome referenced by /chat (theme toggle, site shell).
 cp "$ROOT/assets/"*.css "$ROOT/assets/"*.js "$ROOT/assets/"*.svg \
   "$STAGE/assets/" 2>/dev/null || true
