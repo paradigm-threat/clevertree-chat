@@ -432,10 +432,10 @@ def begin_challenge(
         return {"ok": False, "error": "service_id_required"}
     if service_id and service_id not in service_registry.scoped_services():
         return {"ok": False, "error": "unsupported_auth_service"}
-    if service_id in (service_registry.COORDINATOR, *service_registry.GATEWAY_SERVICES):
+    if service_id in (service_registry.COORDINATOR, *service_registry.PRODUCT_WRITE_SERVICES):
         if approval_method != "passkey" or durable:
             return {"ok": False, "error": "passkey_required"}
-        if service_id in service_registry.GATEWAY_SERVICES and not os.environ.get("RELAY_GATEWAY_GRANT_KEY"):
+        if service_id in service_registry.PRODUCT_WRITE_SERVICES and not os.environ.get(service_registry.write_key_env(service_id)):
             return {"ok": False, "error": "scoped_grant_unavailable"}
     if coordinator_session and (
         service_id not in service_registry.COORDINATED_SERVICES
@@ -476,7 +476,7 @@ def begin_challenge(
         "status": STATUS_PASSKEY_PENDING if approval_method == "passkey" else STATUS_AWAITING,
         "approval_method": approval_method,
         "mailbox_revision": mailbox_revision,
-        "gateway_policy": _gateway_revision(service_registry.profile(service_id)) if service_id in service_registry.GATEWAY_SERVICES else None,
+        "gateway_policy": _gateway_revision(service_registry.profile(service_id)) if service_id in service_registry.PRODUCT_WRITE_SERVICES else None,
         "passkey_challenge": secrets.token_urlsafe(32) if approval_method == "passkey" else None,
         "agent_label": service_id or (agent_label or "agent").strip()[:64] or "agent",
         "requested_role": role,
@@ -842,20 +842,20 @@ def _gateway_revision(profile: dict | None) -> str:
     return _hash(json.dumps(profile, sort_keys=True))
 
 
-def gateway_grant(token: str, repo: str) -> dict:
+def gateway_grant(token: str, audience: str, *, authority: str = "relay-gateway") -> dict:
     principal = resolve_session_token(token) or {}
     service_id = principal.get("service_id")
-    if principal.get("role") != service_registry.GATEWAY_ROLE or service_id not in service_registry.GATEWAY_SERVICES:
+    if principal.get("role") != service_registry.GATEWAY_ROLE or service_id not in service_registry.PRODUCT_WRITE_SERVICES:
         return {"active": False}
     profile = service_registry.profile(service_id)
     account = principal.get("gateway_account")
     if (
-        not profile or not account or profile.get("audience") != repo
+        not profile or not account or profile.get("audience") != audience or profile.get("authority") != authority
         or principal.get("gateway_policy") != _gateway_revision(profile)
     ):
         return {"active": False}
     return {
-        "active": True, "account": account, "repo": repo, "branch": profile["branch"],
+        "active": True, "account": account, "repo": audience, "branch": profile.get("branch"),
         "tool": profile["tools"][0], "scope": profile["scope"],
     }
 
@@ -935,7 +935,7 @@ def revoke_inbox_service(service_id: str = service_registry.INBOX_SERVICE) -> di
         return {"ok": False, "error": "unsupported_auth_service"}
     with _lock():
         revoked = _revoke_account_sessions_locked(entry["subject"])
-        if service_id in service_registry.GATEWAY_SERVICES:
+        if service_id in service_registry.PRODUCT_WRITE_SERVICES:
             for path in (auth_root() / "sessions").glob("*.json"):
                 row = _read_json(path) or {}
                 if row.get("service_id") == service_id and not row.get("revoked"):

@@ -53,6 +53,12 @@ COORDINATOR_TOOLS = frozenset({"mcp_login_request", "mcp_login_status"})
 COORDINATED_SERVICES = ("clevertree-inbox",)
 GATEWAY_SERVICES = ("music-ratings", "music-index")
 GATEWAY_ROLE = "relay_gateway_writer"
+MYPROBLEM_SERVICE = "myproblem-ticket-write"
+PRODUCT_WRITE_SERVICES = (*GATEWAY_SERVICES, MYPROBLEM_SERVICE)
+
+
+def write_key_env(service: str) -> str:
+    return "RELAY_MYPROBLEM_GRANT_KEY" if service == MYPROBLEM_SERVICE else "RELAY_GATEWAY_GRANT_KEY"
 
 
 def _catalog() -> dict:
@@ -70,7 +76,7 @@ def _catalog() -> dict:
 
 
 def scoped_services() -> tuple[str, ...]:
-    extra = tuple(id for id in (COORDINATOR, *GATEWAY_SERVICES) if profile(id))
+    extra = tuple(id for id in (COORDINATOR, *PRODUCT_WRITE_SERVICES) if profile(id))
     return (INBOX_SERVICE, *MAIL_SERVICES, *extra)
 
 
@@ -84,6 +90,20 @@ def profile(service: str) -> dict | None:
             and row.get("endpoint") == SERVICES[INBOX_SERVICE]["endpoint"]
             and row.get("subject") == "service:" + service
             and isinstance(row.get("tools"), list) and sorted(str(tool) for tool in row["tools"]) == sorted(COORDINATOR_TOOLS)
+        ):
+            return row
+    elif service == MYPROBLEM_SERVICE:
+        if (
+            row.get("authority") == "myproblem-intake"
+            and row.get("issuer") == SERVICES[INBOX_SERVICE]["endpoint"]
+            and row.get("endpoint") == "https://intake.myproblem.app/mcp"
+            and row.get("authentication") == "passkey-approval"
+            and row.get("subject") == "service:" + service
+            and row.get("audience") == "myproblem-intake"
+            and row.get("repository") == "myproblem-tickets"
+            and row.get("scope") == "myproblem.tickets.write"
+            and row.get("tools") == ["create_draft_ticket"]
+            and isinstance(row.get("label"), str)
         ):
             return row
     elif service in GATEWAY_SERVICES:
@@ -113,7 +133,7 @@ def role(service: str) -> str:
         return INBOX_ROLE
     if service == COORDINATOR:
         return COORDINATOR_ROLE
-    if service in GATEWAY_SERVICES:
+    if service in PRODUCT_WRITE_SERVICES:
         return GATEWAY_ROLE
     return MAIL_ROLE
 
@@ -124,7 +144,7 @@ def list_mcp_services() -> dict:
     catalog = _catalog()
     entries = {key: {**catalog.get(key, {}), **entry} for key, entry in SERVICES.items()}
     for key, row in catalog.items():
-        if key not in (*GATEWAY_SERVICES, COORDINATOR) or profile(key):
+        if key not in (*PRODUCT_WRITE_SERVICES, COORDINATOR) or profile(key):
             entries.setdefault(key, row)
     if inbox_cutover():
         entries[INBOX_SERVICE]["authentication"] = "passkey-approval"

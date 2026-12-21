@@ -286,7 +286,9 @@ class ChatHandler(SimpleHTTPRequestHandler):
     def do_POST(self):
         parsed = urlparse(self.path)
         if parsed.path == "/mcp/internal/gateway-grant":
-            return self._gateway_grant()
+            return self._product_grant("relay-gateway", "RELAY_GATEWAY_GRANT_KEY")
+        if parsed.path == "/mcp/internal/myproblem-grant":
+            return self._product_grant("myproblem-intake", "RELAY_MYPROBLEM_GRANT_KEY")
         if parsed.path.startswith("/mcp/passkey/"):
             return self._passkey_approval(parsed.path.removeprefix("/mcp/passkey/"))
         if parsed.path in UPLOAD_PATHS:
@@ -650,10 +652,10 @@ class ChatHandler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _gateway_grant(self):
+    def _product_grant(self, authority, key_env):
         from clevertree_chat import mcp_auth
 
-        expected = os.environ.get("RELAY_GATEWAY_GRANT_KEY", "")
+        expected = os.environ.get(key_env, "")
         presented = self.headers.get("X-Relay-Grant-Key", "")
         if (
             self.client_address[0] not in ("127.0.0.1", "::1")
@@ -672,7 +674,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
             return self._json(400, {"active": False})
         if not isinstance(data, dict) or not isinstance(data.get("token"), str) or not isinstance(data.get("repo"), str):
             return self._json(400, {"active": False})
-        return self._json(200, mcp_auth.gateway_grant(data["token"], data["repo"]))
+        return self._json(200, mcp_auth.gateway_grant(data["token"], data["repo"], authority=authority))
 
     def _passkey_approval(self, action):
         from clevertree_chat import mcp_passkeys

@@ -343,7 +343,7 @@ class IrcBridge:
             say(f"deny: ok={out.get('ok')} error={out.get('error')}")
             return True
         if cmd in {"revoke", "r"}:
-            if arg in mcp_auth.service_registry.SCOPED_SERVICES:
+            if arg in mcp_auth.service_registry.scoped_services():
                 if mcp_auth.inbox_cutover():
                     say("Use Relay passkey grant management.")
                     return True

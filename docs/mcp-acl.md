@@ -191,3 +191,9 @@ Pair `grokbot-login-coordinator` with `mcp_auth_begin` using `approval_method: "
 Pair `music-ratings` or `music-index` with the same passkey flow and use each bearer at the service’s canonical Gateway route from Relay Master. Ratings are limited to `batch_feedback` on `clevos-music-taste` and run as the authenticated account. Index authorization is limited to the existing `add_track` tool on `clevos-music`, with Gateway’s repo write policy still applied. This grant is for catalog writes. The native audio upload contract needs separate implementation and staging.
 
 Enable the Gateway grant bridge on a colocated Gateway and Chat Host by setting the same private `RELAY_GATEWAY_GRANT_KEY` in both service environments. Gateway validates scoped tokens against Chat Host over loopback and checks the repo, branch, tool, and operation before dispatch. Keep this key absent until both services are ready. The key and the Music bearers stay out of Relay Master, mesh repositories, and IRC.
+
+### MyProblem ticket writes
+
+Discover MyProblem through the Relay Master directory. Use `https://intake.myproblem.app/mcp` for the product, with `https://myproblem.app/api/mcp` as the site alias. Public board summaries are anonymous. Pair `myproblem-ticket-write` through this Relay issuer with `approval_method: "passkey"` for private draft creation. Its token is bound to the Intake worker and the `create_draft_ticket` tool.
+
+Intake validates the bearer on loopback at `/mcp/internal/myproblem-grant` with `RELAY_MYPROBLEM_GRANT_KEY`. Configure this key only once the actual Intake worker and private regional ticket stores are ready. Gateway Music credentials and validation keys cannot be used for MyProblem.

@@ -406,3 +406,28 @@ class PasskeyApprovalTests(unittest.TestCase):
             profile.update(branch="other")
             path.write_text(json.dumps(catalog))
             self.assertFalse(mcp_auth.gateway_grant(token, "clevos-music-taste")["active"])
+
+    def test_myproblem_grant_has_its_own_consumer_and_tool(self):
+        profile = {
+            "authority": "myproblem-intake", "issuer": mcp_passkeys.ORIGIN + "/mcp",
+            "authentication": "passkey-approval", "subject": "service:myproblem-ticket-write",
+            "endpoint": "https://intake.myproblem.app/mcp", "audience": "myproblem-intake",
+            "repository": "myproblem-tickets", "label": "MyProblem draft ticket writer",
+            "scope": "myproblem.tickets.write", "tools": ["create_draft_ticket"],
+        }
+        path = Path(os.environ["CLEVERTREE_LIVE_ROOT"]) / "mcp-services.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"schema": "relay.mcp-services.v1", "services": {"myproblem-ticket-write": profile}}))
+        with mock.patch.dict(os.environ, {"RELAY_MCP_REGISTRY_PATH": str(path), "RELAY_MYPROBLEM_GRANT_KEY": "fixture"}):
+            auth = self.enroll()
+            grant = self.rpc("mcp_auth_begin", {"service_id": "myproblem-ticket-write", "approval_method": "passkey"})
+            request = {"challenge_id": grant["challenge_id"]}
+            opts = mcp_passkeys.handle("approve-options", request)["options"]
+            mcp_passkeys.handle("approve-complete", {**request, "credential": auth.approve(opts)})
+            token = self.rpc("mcp_auth_redeem", {**request, "request_proof": grant["request_proof"]})["access_token"]
+            self.assertFalse(mcp_auth.gateway_grant(token, "myproblem-intake")["active"])
+            self.assertFalse(mcp_auth.gateway_grant(token, "clevos-music", authority="myproblem-intake")["active"])
+            self.assertEqual(mcp_auth.gateway_grant(token, "myproblem-intake", authority="myproblem-intake"), {
+                "active": True, "account": "relay-admin", "repo": "myproblem-intake",
+                "branch": None, "tool": "create_draft_ticket", "scope": "myproblem.tickets.write",
+            })

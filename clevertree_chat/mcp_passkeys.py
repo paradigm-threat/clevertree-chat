@@ -139,7 +139,7 @@ def _pending(cid: str) -> dict:
         or not record.get("request_proof_hash")
     ):
         raise PasskeyError("request_unavailable")
-    if record["service_id"] in service_registry.GATEWAY_SERVICES and (
+    if record["service_id"] in service_registry.PRODUCT_WRITE_SERVICES and (
         record.get("gateway_policy") != mcp_auth._gateway_revision(service_registry.profile(record["service_id"]))
     ):
         raise PasskeyError("request_unavailable")
