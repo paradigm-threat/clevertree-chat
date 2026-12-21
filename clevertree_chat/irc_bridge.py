@@ -339,6 +339,10 @@ class IrcBridge:
             say(f"deny: ok={out.get('ok')} error={out.get('error')}")
             return True
         if cmd in {"revoke", "r"}:
+            if arg == "grokbot-inbox":
+                out = mcp_auth.revoke_inbox_service()
+                say(f"revoked {out['revoked']} Grokbot Inbox session(s), canceled {out['canceled']} request(s)")
+                return True
             if arg in {"auditor", "durable", "pair"}:
                 out = mcp_auth.revoke_durable_auditor()
                 say(

@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from clevertree_chat import mcp_acl
+from clevertree_chat import inbox_triage, mcp_acl, service_registry
 
 _lock = threading.RLock()
 
@@ -128,6 +128,25 @@ def _role_for_account(account: str, requested_role: str = "") -> tuple[str, list
     if role not in mcp_acl.ROLES or role == "anonymous":
         role = "admin"
     return role, repos
+
+
+def _announce_public_auth(challenge: dict[str, Any], event: str) -> None:
+    if not challenge.get("public"):
+        return
+    try:
+        from clevertree_chat.irc_bridge import get_bridge
+
+        bridge = get_bridge()
+        if bridge is not None and bridge._client is not None:
+            service = challenge.get("service_id") or "clevertree-curation"
+            bridge._client.privmsg(
+                "#staff",
+                f"MCP auth {event} id={challenge['challenge_id']} service={service} "
+                f"role={challenge['requested_role']}",
+            )
+    except Exception:
+        # IRC can be down without preventing approval or token delivery.
+        return
 
 
 def _notify_admins_pending(challenge: dict[str, Any]) -> None:
@@ -297,7 +316,15 @@ def begin_challenge(
     agent_label: str = "",
     requested_role: str = "admin",
     durable: bool = False,
+    service_id: str = "",
+    public: bool = False,
 ) -> dict[str, Any]:
+    if requested_role == service_registry.INBOX_ROLE and service_id != service_registry.INBOX_SERVICE:
+        return {"ok": False, "error": "service_id_required"}
+    if service_id and service_id != service_registry.INBOX_SERVICE:
+        return {"ok": False, "error": "unsupported_auth_service"}
+    if service_id and (durable or inbox_triage.queue() is None):
+        return {"ok": False, "error": "scoped_grant_unavailable"}
     if not _rate_ok():
         return {"ok": False, "error": "rate_limited", "hint": "Wait before mcp_auth_begin again"}
     now = time.time()
@@ -309,10 +336,16 @@ def begin_challenge(
         role = "auditor"
     if role not in {"admin", "repo_reviewer", "all_repos_reviewer", "auditor"}:
         role = "admin"
+    proof = secrets.token_urlsafe(32) if service_id else ""
+    if service_id:
+        role = service_registry.INBOX_ROLE
     challenge = {
         "challenge_id": cid,
+        "service_id": service_id,
+        "public": bool(public or service_id),
+        "request_proof_hash": _hash(proof) if proof else None,
         "status": STATUS_AWAITING,
-        "agent_label": (agent_label or "agent").strip()[:64] or "agent",
+        "agent_label": service_id or (agent_label or "agent").strip()[:64] or "agent",
         "requested_role": role,
         "durable": want_durable,
         "created_at": _utc_iso(now),
@@ -325,6 +358,7 @@ def begin_challenge(
     with _lock:
         _write_json(_challenge_path(cid), challenge)
     _notify_admins_pending(challenge)
+    _announce_public_auth(challenge, "requested")
     how = (
         "Administrator must PM the IRC bridge: !mcp allow "
         f"{cid}  then paste the Fleet UI / IRC code into mcp_auth_complete."
@@ -343,6 +377,7 @@ def begin_challenge(
         "requested_role": role,
         "durable": want_durable,
         "how": how,
+        **({"service_id": service_id, "request_proof": proof} if proof else {}),
     }
 
 
@@ -420,6 +455,7 @@ def allow_challenge(challenge_id: str, *, account: str) -> dict[str, Any]:
         ch["expires_epoch"] = now + CODE_ISSUED_TTL_S
         _write_json(_challenge_path(challenge_id), ch)
     _notify_admin_code(acct, ch, code)
+    _announce_public_auth(ch, "approved")
     return {
         "ok": True,
         "challenge_id": challenge_id,
@@ -440,6 +476,7 @@ def deny_challenge(challenge_id: str, *, account: str) -> dict[str, Any]:
         ch["status"] = STATUS_DENIED
         ch["denied_by"] = acct
         _write_json(_challenge_path(challenge_id), ch)
+    _announce_public_auth(ch, "denied")
     return {"ok": True, "challenge_id": challenge_id, "status": STATUS_DENIED}
 
 
@@ -522,7 +559,7 @@ def mint_browser_session(
     return out
 
 
-def complete_challenge(challenge_id: str, code: str) -> dict[str, Any]:
+def complete_challenge(challenge_id: str, code: str, *, request_proof: str = "") -> dict[str, Any]:
     raw_code = (code or "").strip().upper()
     if not raw_code:
         return {"ok": False, "error": "code_required"}
@@ -534,11 +571,35 @@ def complete_challenge(challenge_id: str, code: str) -> dict[str, Any]:
             return {"ok": False, "error": "expired"}
         if ch.get("status") != STATUS_CODE:
             return {"ok": False, "error": "invalid_status", "status": ch.get("status")}
-        if _hash(raw_code) != ch.get("code_hash"):
+        if ch.get("service_id") and (
+            not request_proof or not secrets.compare_digest(
+                _hash(request_proof), str(ch.get("request_proof_hash") or "")
+            )
+        ):
+            return {"ok": False, "error": "invalid_request_proof"}
+        if not secrets.compare_digest(_hash(raw_code), str(ch.get("code_hash") or "")):
             return {"ok": False, "error": "invalid_code"}
         account = str(ch.get("allowed_by") or "").strip().lower()
         role, repos = _role_for_account(account, str(ch.get("requested_role") or "admin"))
-        if ch.get("durable") and role == "auditor":
+        if ch.get("service_id") == service_registry.INBOX_SERVICE:
+            entry = service_registry.SERVICES[service_registry.INBOX_SERVICE]
+            minted = _mint_session_locked(
+                entry["subject"],
+                role=service_registry.INBOX_ROLE,
+                repos=[],
+                challenge_id=challenge_id,
+                auth_via="inbox_service",
+            )
+            ch.update(
+                status=STATUS_COMPLETED,
+                completed_at=_utc_iso(),
+                session_id=minted["session_id"],
+                code_hash=None,
+                fleet_code=None,
+                request_proof_hash=None,
+            )
+            _write_json(_challenge_path(challenge_id), ch)
+        elif ch.get("durable") and role == "auditor":
             minted = _mint_durable_auditor_locked(
                 agent_label=str(ch.get("agent_label") or "grok-auditor"),
                 paired_by=account,
@@ -566,6 +627,7 @@ def complete_challenge(challenge_id: str, code: str) -> dict[str, Any]:
             ch["code_hash"] = None  # single use
             ch["fleet_code"] = None
             _write_json(_challenge_path(challenge_id), ch)
+    _announce_public_auth(ch, "active")
     out = dict(minted)
     out["challenge_id"] = challenge_id
     return out
@@ -593,6 +655,23 @@ def revoke_sessions(*, account: str) -> dict[str, Any]:
     with _lock:
         n = _revoke_account_sessions_locked(account)
     return {"ok": True, "revoked": n, "subject": (account or "").strip().lower()}
+
+
+def revoke_inbox_service() -> dict[str, Any]:
+    entry = service_registry.SERVICES[service_registry.INBOX_SERVICE]
+    with _lock:
+        revoked = _revoke_account_sessions_locked(entry["subject"])
+        canceled = 0
+        for path in (auth_root() / "challenges").glob("*.json"):
+            challenge = _read_json(path)
+            if not challenge or challenge.get("service_id") != service_registry.INBOX_SERVICE:
+                continue
+            if _expire_challenge(challenge).get("status") not in {STATUS_AWAITING, STATUS_CODE}:
+                continue
+            challenge.update(status=STATUS_DENIED, code_hash=None, fleet_code=None, request_proof_hash=None)
+            _write_json(path, challenge)
+            canceled += 1
+    return {"ok": True, "revoked": revoked, "canceled": canceled}
 
 
 def list_admin_status(*, account: str) -> dict[str, Any]:
@@ -826,6 +905,9 @@ def handle_room_command(
             "reply": f"deny: ok={out.get('ok')} error={out.get('error')}",
         }
     if cmd in {"revoke", "r"}:
+        if arg == service_registry.INBOX_SERVICE:
+            out = revoke_inbox_service()
+            return {"ok": True, "handled": True, "reply": f"revoked {out['revoked']} Grokbot Inbox session(s), canceled {out['canceled']} request(s)"}
         if arg in {"auditor", "durable", "pair"}:
             out = revoke_durable_auditor()
             return {

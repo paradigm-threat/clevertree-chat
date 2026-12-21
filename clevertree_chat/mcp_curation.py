@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from clevertree_chat import mcp_acl
+from clevertree_chat import inbox_triage, mcp_acl, service_registry
 
 DEFAULT_REPO = "clevertree-chat-comments"
 
@@ -26,6 +26,7 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "propose_sot": ("summary",),
     "decide_approval": ("approval_id", "decision"),
     "mail_read": ("id",),
+    "inbox_triage_preview": ("id",),
     "mail_mark_read": ("id",),
     "set_agent_cursor": ("agent_id", "cursor"),
     "mcp_auth_status": ("challenge_id",),
@@ -1461,6 +1462,8 @@ def mcp_auth_begin(
     agent_label: str = "",
     requested_role: str = "admin",
     durable: bool = False,
+    service_id: str = "",
+    public: bool = False,
 ) -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
@@ -1468,6 +1471,8 @@ def mcp_auth_begin(
         agent_label=agent_label or "agent",
         requested_role=requested_role or "admin",
         durable=bool(durable),
+        service_id=service_id,
+        public=public is True,
     )
 
 
@@ -1479,14 +1484,14 @@ def mcp_auth_status(*, challenge_id: str = "") -> dict[str, Any]:
     return mcp_auth.challenge_status(challenge_id)
 
 
-def mcp_auth_complete(*, challenge_id: str = "", code: str = "") -> dict[str, Any]:
+def mcp_auth_complete(*, challenge_id: str = "", code: str = "", request_proof: str = "") -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
     if not str(challenge_id or "").strip():
         raise ToolValidationError("challenge_id is required")
     if not str(code or "").strip():
         raise ToolValidationError("code is required")
-    return mcp_auth.complete_challenge(challenge_id, code)
+    return mcp_auth.complete_challenge(challenge_id, code, request_proof=request_proof)
 
 
 def get_drain_report(*, date: str = "") -> dict[str, Any]:
@@ -1626,6 +1631,9 @@ TOOL_DISPATCH: dict[str, Any] = {
     "ops_fix_repo_ownership": ops_fix_repo_ownership,
     "ops_known_hosts_reset": lambda **a: ops_known_hosts_reset(),
     "irc_resync": irc_resync,
+    "list_mcp_services": service_registry.list_mcp_services,
+    "inbox_triage_list": inbox_triage.list_messages,
+    "inbox_triage_preview": inbox_triage.preview,
     "mail_list": mail_list,
     "mail_read": mail_read,
     "mail_mark_read": mail_mark_read,
@@ -1716,6 +1724,9 @@ def tool_schemas() -> list[dict[str, Any]]:
         "ops_fix_repo_ownership": "[fleet.manage][ssh-dev-only] chown relay repos — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "ops_known_hosts_reset": "[fleet.manage][ssh-dev-only] Reset known_hosts — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "irc_resync": "[fleet.manage] IRC mesh RESYNC on #relay (default tip catch-up; no SSH).",
+        "list_mcp_services": "List registered service endpoints and authentication methods.",
+        "inbox_triage_list": "List metadata in the assigned Grokbot triage inbox.",
+        "inbox_triage_preview": "Preview an assigned triage message without changing read state.",
         "mail_list": "[admin] Email inbox list.",
         "mail_read": "[admin] Read one mail.",
         "mail_mark_read": "[admin] Mark mail read.",
@@ -1814,6 +1825,7 @@ def tool_schemas() -> list[dict[str, Any]]:
         "ops_point_dns": {"fqdn": {"type": "string"}},
         "irc_resync": {"node": {"type": "string"}},
         "mail_read": {"id": {"type": "string"}},
+        "inbox_triage_preview": {"id": {"type": "string"}},
         "mail_mark_read": {"id": {"type": "string"}},
         "write_drain_report": {"date": {"type": "string"}, "body": {"type": "string"}},
         "get_drain_report": {"date": {"type": "string"}},
@@ -1837,6 +1849,8 @@ def tool_schemas() -> list[dict[str, Any]]:
             "limit": {"type": "integer"},
         },
         "mcp_auth_begin": {
+            "service_id": {"type": "string", "enum": ["grokbot-inbox"]},
+            "public": {"type": "boolean", "description": "Publish lifecycle metadata to #staff."},
             "agent_label": {"type": "string", "description": "Label shown to admin (e.g. grok-soak)"},
             "requested_role": {
                 "type": "string",
@@ -1854,6 +1868,7 @@ def tool_schemas() -> list[dict[str, Any]]:
             "challenge_id": {"type": "string"},
         },
         "mcp_auth_complete": {
+            "request_proof": {"type": "string", "description": "Private proof returned when a scoped request was created."},
             "challenge_id": {"type": "string"},
             "code": {"type": "string", "description": "One-time code from Fleet UI / IRC PM"},
         },
@@ -1914,7 +1929,9 @@ def tool_schemas() -> list[dict[str, Any]]:
             "readOnlyHint": name not in write and name not in admin and name not in assess_write,
             "destructiveHint": name in write or name in admin,
         }
-        if name in admin:
+        if name in service_registry.INBOX_TOOLS:
+            annotations["scope"] = "inbox.triage.read"
+        elif name in admin:
             annotations["scope"] = "admin"
         elif name in assess_write:
             annotations["scope"] = "auditor"
@@ -2012,7 +2029,12 @@ def call_tool(
     except Exception as exc:
         return {"ok": False, "error": str(exc)[:400], "tool": name}
     if isinstance(result, dict):
-        # mcp_auth_complete must return the live Bearer once; redact_obj would wipe it.
+        # Return pairing credentials only from their issuing operation.
+        if name == "mcp_auth_begin" and result.get("request_proof"):
+            proof = result["request_proof"]
+            safe = mcp_acl.redact_obj(result)
+            safe["request_proof"] = proof
+            return safe
         preserve_token = None
         if name == "mcp_auth_complete" and result.get("access_token"):
             preserve_token = result.get("access_token")

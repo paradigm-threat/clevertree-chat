@@ -131,3 +131,16 @@ Unlocked administrators poll pending challenges via room `/api/chat` action **`m
 ## Redaction
 
 Tokens/secrets are stripped from tool payloads. Do not publish secrets into public IRC or SoT — MCP public read mirrors that surface.
+
+## Service registry and Grokbot Inbox
+
+Call `list_mcp_services` on `https://api.clevertree.chat/mcp` to discover the registered service endpoints and auth methods. QuizGate continues to issue its own linked-family credentials at `https://api.quizgate.app/mcp`. The registry carries routing metadata and no credentials.
+
+Grokbot Inbox is a dedicated read-only connector grant. Provision a private directory readable by Chat Host and set `CLEVERTREE_GROKBOT_INBOX_DIR` to its absolute path. Use a separate export directory reserved for staff-approved messages. Publish one JSON file per message by atomically renaming it into that directory. Use an opaque ID as the filename stem and provide three string fields, `subject`, `received_at` (ISO 8601), and `body`. Only these approved excerpts should be copied into that directory. The shared Relay Maildir is outside this grant. An unset directory disables new triage pairing and mailbox access.
+
+1. Add a separate Grokbot connector for `https://api.clevertree.chat/mcp`. Call `mcp_auth_begin` with `{"service_id":"grokbot-inbox"}` and save the returned `request_proof` privately.
+2. A SASL administrator approves the challenge with `!mcp allow <challenge_id>`. Take the one-time code from the private reply or authenticated Staff MCP Auth panel.
+3. The requesting connector calls `mcp_auth_complete` with the challenge ID, one-time code, and its saved `request_proof`. Keep the resulting four-hour bearer in the connector's credential store.
+4. Use `inbox_triage_list` for metadata and `inbox_triage_preview` with the returned message ID for a read-only preview. Pair again to rotate the Inbox credential. `!mcp revoke grokbot-inbox` revokes its sessions and cancels pending requests. QuizGate and durable auditor credentials use separate authorities or grants.
+
+Scoped Inbox requests and explicitly public legacy requests (`public: true`) emit requested, approved, active, and denied lifecycle messages to `#staff`, even when staff approve by private message. Events contain the challenge ID, registered service, and role. Delivery uses the existing connected IRC bridge. The private proof, approval code, bearer, and mailbox content are excluded from channel messages.

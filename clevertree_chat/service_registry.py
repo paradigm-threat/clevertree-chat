@@ -1,0 +1,32 @@
+"""Canonical MCP services and the grants this host can issue."""
+
+from __future__ import annotations
+
+SERVICES = {
+    "quizgate": {
+        "endpoint": "https://api.quizgate.app/mcp",
+        "authority": "quizgate-intake",
+        "authentication": "linked-family",
+    },
+    "clevertree-curation": {
+        "endpoint": "https://api.clevertree.chat/mcp",
+        "authority": "clevertree-chat",
+        "authentication": "irc-approval",
+    },
+    "grokbot-inbox": {
+        "endpoint": "https://api.clevertree.chat/mcp",
+        "authority": "clevertree-chat",
+        "authentication": "irc-approval",
+        "subject": "service:grokbot-inbox",
+        "scope": "inbox.triage.read",
+        "tools": ("inbox_triage_list", "inbox_triage_preview"),
+    },
+}
+
+INBOX_SERVICE = "grokbot-inbox"
+INBOX_ROLE = "inbox_triage_reader"
+INBOX_TOOLS = frozenset(SERVICES[INBOX_SERVICE]["tools"])
+
+
+def list_mcp_services() -> dict:
+    return {"ok": True, "services": [{"id": key, **entry} for key, entry in SERVICES.items()]}

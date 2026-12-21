@@ -14,6 +14,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from clevertree_chat import service_registry
+
 ROLES = frozenset(
     {"anonymous", "auditor", "repo_reviewer", "all_repos_reviewer", "admin"}
 )
@@ -40,6 +42,7 @@ PUBLIC_READ_TOOLS = frozenset(
         "list_pending_translations",
         "list_assessments",
         "get_assessment",
+        "list_mcp_services",
         "mcp_auth_begin",
         "mcp_auth_status",
         "mcp_auth_complete",
@@ -95,7 +98,7 @@ ADMIN_ONLY_TOOLS = frozenset(
 )
 
 _SECRET_RE = re.compile(
-    r"(?i)(api[_-]?key|secret|token|password|authorization|bearer)\s*[:=]\s*\S+"
+    r"(?i)(api[_-]?key|request[_-]?proof|secret|token|password|authorization|bearer)\s*[:=]\s*\S+"
 )
 _BEARER_RE = re.compile(r"(?i)bearer\s+[a-z0-9._\-]{12,}")
 
@@ -116,7 +119,7 @@ def redact_obj(value: Any) -> Any:
         out: dict[str, Any] = {}
         for k, v in value.items():
             kl = str(k).lower()
-            if any(s in kl for s in ("token", "secret", "password", "authorization", "api_key")):
+            if any(s in kl for s in ("token", "secret", "password", "authorization", "api_key", "request_proof")):
                 out[k] = "[REDACTED]"
             else:
                 out[k] = redact_obj(v)
@@ -340,6 +343,15 @@ def authorize_tool(
     known = (
         PUBLIC_READ_TOOLS | WRITE_TOOLS | ADMIN_ONLY_TOOLS | ASSESSMENT_WRITE_TOOLS
     )
+    if name in service_registry.INBOX_TOOLS or role == service_registry.INBOX_ROLE:
+        allowed = (
+            name in service_registry.INBOX_TOOLS
+            and role == service_registry.INBOX_ROLE
+            and principal.get("authenticated") is True
+            and principal.get("auth_via") == "inbox_service"
+            and principal.get("subject") == service_registry.SERVICES[service_registry.INBOX_SERVICE]["subject"]
+        )
+        return {"ok": allowed, "error": "" if allowed else "inbox_scope_required"}
     if name not in known:
         # Typos must not look like auth failures
         return {"ok": False, "error": "unknown_tool"}

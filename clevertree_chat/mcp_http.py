@@ -35,6 +35,11 @@ COLD START (do this first, in order)
 7) STOP — write an audit report. Do not propose_sot, approve, fleet, or mail
    (fleet_* / mail_* / irc_resync need admin Bearer — use case 2).
 
+SERVICE DISCOVERY — list_mcp_services returns registered MCP endpoints and identity flows.
+Grokbot Inbox: pair with mcp_auth_begin {service_id: "grokbot-inbox"} and keep the returned
+request_proof private for mcp_auth_complete. The scoped credential authorizes only
+inbox_triage_list and inbox_triage_preview.
+
 WRITE AUTH (use case 2) — IRC-gated
 1) mcp_auth_begin {agent_label, requested_role?} → challenge_id (status awaiting_irc)
 2) Human (SASL administrator) PMs the IRC bridge: !mcp allow <challenge_id>
