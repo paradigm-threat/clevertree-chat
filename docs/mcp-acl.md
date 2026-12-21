@@ -197,3 +197,10 @@ Enable the Gateway grant bridge on a colocated Gateway and Chat Host by setting 
 Discover MyProblem through the Relay Master directory. Use `https://intake.myproblem.app/mcp` for the product, with `https://myproblem.app/api/mcp` as the site alias. Public board summaries are anonymous. Pair `myproblem-ticket-write` through this Relay issuer with `approval_method: "passkey"` for private draft creation. Its token is bound to the Intake worker and the `create_draft_ticket` tool.
 
 Intake validates the bearer on loopback at `/mcp/internal/myproblem-grant` with `RELAY_MYPROBLEM_GRANT_KEY`. Configure this key only once the actual Intake worker and private regional ticket stores are ready. Gateway Music credentials and validation keys cannot be used for MyProblem.
+
+### Smoke-test Grokbot with a real mailbox
+
+1. Enroll the Relay administrator passkey on Android. Use a separate Grokbot connection to `https://api.clevertree.chat/mcp` for `grokbot-mailbox`. Request passkey approval, then use the private requester proof to redeem only after the request reports `passkey_approved`. The bearer expires after four hours.
+2. Send yourself a plain-text message with a distinctive subject and no personal information. In Grokbot, call `inbox_mail_list` with `limit: 10`; optionally set `received_after` to the test start time in RFC 3339. The tool sorts by Maildir delivery time, provides `received_at`, and returns `next_cursor` when more matching mail exists. Pass it as `cursor` and keep the same `received_after` filter for subsequent pages.
+3. Pass the message ID to `inbox_mail_preview`. Verify the test body, then refresh and confirm the original unread state. Ask Grokbot to report only whether the fixture was found and previewed. Avoid quoting unrelated email.
+4. The `grokbot-inbox` service is the separate triage queue and uses `inbox_triage_list` / `inbox_triage_preview`. Use it for synthetic triage fixtures. The `grokbot-login-coordinator` token is only for starting and tracking device pairing.

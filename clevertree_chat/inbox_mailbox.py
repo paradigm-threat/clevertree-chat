@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import os
 import re
 import stat
+from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesHeaderParser, BytesParser
 from pathlib import Path
@@ -17,6 +20,8 @@ MAX_ROWS = 100
 MAX_HEADERS = 65536
 MAX_MESSAGE = 1024 * 1024
 MAX_BODY = 16000
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})")
 
 
 def assignment() -> tuple[Path, frozenset[str]] | None:
@@ -46,7 +51,10 @@ def _recipient(stream) -> str:
     return line[len(b"Delivered-To: "):].strip().decode("ascii", errors="replace").lower()
 
 
-def _read(folder: Path, name: str, config: tuple[Path, frozenset[str]], *, body: bool) -> dict | None:
+def _read(
+    folder: Path, name: str, config: tuple[Path, frozenset[str]], *,
+    body: bool, expected_mtime: int | None = None,
+) -> dict | None:
     # Never accept path separators or dot pseudo-entries. Pin the directory descriptor too.
     if not isinstance(name, str) or not MESSAGE_ID.fullmatch(name) or name in {".", ".."}:
         return None
@@ -60,6 +68,8 @@ def _read(folder: Path, name: str, config: tuple[Path, frozenset[str]], *, body:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 return None
+            if expected_mtime is not None and info.st_mtime_ns != expected_mtime:
+                return None
             recipient = _recipient(stream)
             if recipient not in config[1]:
                 return None
@@ -69,6 +79,8 @@ def _read(folder: Path, name: str, config: tuple[Path, frozenset[str]], *, body:
         item = {
             "id": name, "recipient": recipient, "from": str(message.get("From", ""))[:1024],
             "subject": str(message.get("Subject", ""))[:1024], "date": str(message.get("Date", ""))[:128],
+            "received_at": datetime.fromtimestamp(info.st_mtime_ns // 1000000000, timezone.utc)
+            .replace(microsecond=info.st_mtime_ns // 1000 % 1000000).isoformat().replace("+00:00", "Z"),
             "unread": folder.name == "new",
         }
         if body:
@@ -92,28 +104,94 @@ def _authorized(principal: dict) -> tuple[Path, frozenset[str]] | None:
     return None
 
 
-def list_messages(*, principal: dict) -> dict:
+def _after_ns(value: str) -> int:
+    if not isinstance(value, str) or not RFC3339.fullmatch(value):
+        raise ValueError("invalid received_after")
+    delta = datetime.fromisoformat(value.replace("Z", "+00:00")) - EPOCH
+    return (delta.days * 86400 + delta.seconds) * 1000000000 + delta.microseconds * 1000
+
+
+def _cursor(value: str, assignment_revision: str, cutoff: int | None) -> tuple[int, str]:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,650}", value):
+        raise ValueError("invalid cursor")
+    decoded = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    version, scope, since, mtime, name = json.loads(decoded)
+    if (
+        version != 1 or scope != assignment_revision or since != cutoff
+        or type(mtime) is not int or not isinstance(name, str) or not MESSAGE_ID.fullmatch(name)
+    ):
+        raise ValueError("invalid cursor")
+    return mtime, name
+
+
+def _page_candidates(root: Path, cutoff: int | None, before: tuple[int, str] | None) -> list:
+    found = {}
+    opened = False
+    for folder in (root / "new", root / "cur"):
+        try:
+            dir_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            continue
+        try:
+            with os.scandir(dir_fd) as entries:
+                opened = True
+                for entry in entries:
+                    if entry.name in found or not MESSAGE_ID.fullmatch(entry.name):
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                        continue
+                    key = (info.st_mtime_ns, entry.name)
+                    if (cutoff is not None and info.st_mtime_ns // 1000 <= cutoff // 1000) or (
+                        before is not None and key >= before
+                    ):
+                        continue
+                    found[entry.name] = (key, folder)
+        finally:
+            os.close(dir_fd)
+    if not opened:
+        raise FileNotFoundError("Maildir folders")
+    return sorted(found.values(), reverse=True)
+
+
+def list_messages(
+    *, principal: dict, limit: int = MAX_ROWS, cursor: str | None = None, received_after: str | None = None,
+) -> dict:
     config = _authorized(principal)
     if config is None:
         return {"ok": False, "error": "mailbox_access_unavailable"}
+    if type(limit) is not int or not 1 <= limit <= MAX_ROWS:
+        return {"ok": False, "error": "invalid_limit"}
+    try:
+        cutoff = _after_ns(received_after) if received_after is not None else None
+    except (ValueError, OverflowError):
+        return {"ok": False, "error": "invalid_received_after"}
+    assignment_revision = principal["mailbox_revision"]
+    try:
+        before = _cursor(cursor, assignment_revision, cutoff) if cursor is not None else None
+    except (ValueError, TypeError, binascii.Error):
+        return {"ok": False, "error": "invalid_cursor"}
+    try:
+        candidates = _page_candidates(config[0], cutoff, before)
+    except OSError:
+        return {"ok": False, "error": "mailbox_access_unavailable"}
     rows = []
-    seen = set()
-    for folder in ("new", "cur"):
-        directory = config[0] / folder
-        try:
-            names = sorted(os.listdir(directory), reverse=True)
-        except OSError:
+    next_cursor = None
+    for key, folder in candidates:
+        mtime, name = key
+        entry = _read(folder, name, config, body=False, expected_mtime=mtime)
+        if not entry:
             continue
-        for name in names:
-            if name in seen:
-                continue
-            entry = _read(directory, name, config, body=False)
-            if entry:
-                rows.append(entry)
-                seen.add(name)
-                if len(rows) >= MAX_ROWS:
-                    return {"ok": True, "messages": rows}
-    return {"ok": True, "messages": rows}
+        if len(rows) == limit:
+            encoded = json.dumps([1, assignment_revision, cutoff, *last_key]).encode()
+            next_cursor = base64.urlsafe_b64encode(encoded).decode().rstrip("=")
+            break
+        rows.append(entry)
+        last_key = key
+    return {"ok": True, "messages": rows, "next_cursor": next_cursor}
 
 
 def preview(*, id: str, principal: dict) -> dict:

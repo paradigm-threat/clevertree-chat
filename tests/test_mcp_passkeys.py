@@ -431,3 +431,45 @@ class PasskeyApprovalTests(unittest.TestCase):
                 "active": True, "account": "relay-admin", "repo": "myproblem-intake",
                 "branch": None, "tool": "create_draft_ticket", "scope": "myproblem.tickets.write",
             })
+
+    def test_personal_mail_pages_by_delivery_time_and_only_counts_authorized_items(self):
+        from datetime import datetime, timedelta, timezone
+
+        root = Path(os.environ["CLEVERTREE_LIVE_ROOT"]) / "page-mail"
+        for folder in ("new", "cur"):
+            (root / folder).mkdir(parents=True)
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        samples = [
+            ("new", "older", "ari@example.org", now - timedelta(hours=3)),
+            ("new", "spoof", "someone@example.org", now),
+            ("cur", "same-a", "ari@example.org", now - timedelta(hours=1)),
+            ("new", "same-b", "ari@example.org", now - timedelta(hours=1)),
+            ("cur", "newest", "ari@example.org", now - timedelta(minutes=20)),
+        ]
+        for folder, id, recipient, timestamp in samples:
+            path = root / folder / id
+            path.write_text(f"Delivered-To: {recipient}\nTo: ari@example.org\nSubject: {id}\n\nBody")
+            ns = int(timestamp.timestamp()) * 1_000_000_000
+            os.utime(path, ns=(ns, ns))
+        with mock.patch.dict(os.environ, {
+            "CLEVERTREE_PERSONAL_MAILDIR": str(root),
+            "CLEVERTREE_PERSONAL_MAIL_ADDRESSES": "ari@example.org",
+        }):
+            authenticator = self.enroll()
+            grant = self.rpc("mcp_auth_begin", {"service_id": "grokbot-mailbox", "approval_method": "passkey"})
+            req = {"challenge_id": grant["challenge_id"]}
+            options = mcp_passkeys.handle("approve-options", req)["options"]
+            mcp_passkeys.handle("approve-complete", {**req, "credential": authenticator.approve(options)})
+            token = self.rpc("mcp_auth_redeem", {**req, "request_proof": grant["request_proof"]})["access_token"]
+            after = (now - timedelta(hours=2)).isoformat()
+            first = self.rpc("inbox_mail_list", {"limit": 2, "received_after": after}, token)
+            self.assertEqual([row["id"] for row in first["messages"]], ["newest", "same-b"])
+            self.assertEqual(first["messages"][0]["received_at"], (now - timedelta(minutes=20)).isoformat().replace("+00:00", "Z"))
+            params = {"cursor": first["next_cursor"], "received_after": after}
+            second = self.rpc("inbox_mail_list", params, token)
+            self.assertEqual([row["id"] for row in second["messages"]], ["same-a"])
+            self.assertIsNone(second["next_cursor"])
+            self.assertEqual(self.rpc("inbox_mail_list", {"cursor": params["cursor"]}, token)["error"], "invalid_cursor")
+            self.assertEqual(self.rpc("inbox_mail_list", {"cursor": "bad_base64"}, token)["error"], "invalid_cursor")
+            self.assertEqual(self.rpc("inbox_mail_list", {"limit": True}, token)["error"], "invalid_limit")
+            self.assertEqual(self.rpc("inbox_mail_list", {"received_after": "yesterday"}, token)["error"], "invalid_received_after")
