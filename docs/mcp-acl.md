@@ -170,7 +170,7 @@ The first verified enrollment activates the Inbox passkey cutoff. Startup also r
 
 Manage pending requests and live sessions at [Relay grant management](https://api.clevertree.chat/mcp/approve#manage). Review and revoke each require fresh passkey verification. Revocation cancels pending grants and revokes active sessions for the selected connector.
 
-For recovery, connect to the Relay host using the previously pinned SSH host key. Run the enrollment command above with `--recover YOUR_ADMIN_NICK` in place of the account argument. This invalidates the account's old enrollment links, removes its lost credentials, cancels approvals they granted, and revokes the sessions bound to those credentials. The new enrollment link is private and single-use. The Inbox cutoff remains active during recovery. Persist and back up the private `mcp-auth` state, including its cutoff marker, with Relay's other authorization data.
+Each administrator can enroll one passkey. For recovery, connect to the Relay host using the previously pinned SSH host key. Run the enrollment command above with `--recover YOUR_ADMIN_NICK` in place of the account argument. This invalidates the account's old enrollment links, removes its lost credentials, cancels approvals they granted, and revokes the sessions bound to those credentials. The new enrollment link is private and single-use. The Inbox cutoff remains active during recovery. Persist and back up the private `mcp-auth` state, including its cutoff marker, with Relay's other authorization data.
 
 ### Personal mailboxes for the desktop app and Grokbot
 

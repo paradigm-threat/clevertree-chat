@@ -77,18 +77,26 @@ def enabled() -> bool:
     return True
 
 
+def _account_credentials(account: str) -> list[Path]:
+    return [
+        path for path in _state().glob("credential-*.json")
+        if (mcp_auth._read_json(path) or {}).get("account") == account
+    ]
+
+
 def issue_enrollment(account: str, *, recovery: bool = False) -> str:
     account = account.strip().lower()
     if not enabled() or not _administrator(account):
         raise PasskeyError("enrollment_unavailable")
     with mcp_auth._lock():
+        credentials = _account_credentials(account)
+        if credentials and not recovery:
+            raise PasskeyError("recovery_required")
         if recovery:
             # Remove the credentials first so that tokens bound to them fail closed.
-            keys = set()
-            for path in _state().glob("credential-*.json"):
-                if (mcp_auth._read_json(path) or {}).get("account") == account:
-                    keys.add(path.stem.removeprefix("credential-"))
-                    path.unlink()
+            keys = {path.stem.removeprefix("credential-") for path in credentials}
+            for path in credentials:
+                path.unlink()
             for path in (mcp_auth.auth_root() / "challenges").glob("*.json"):
                 ch = mcp_auth._expire_challenge(mcp_auth._read_json(path) or {})
                 if ch.get("status") == mcp_auth.STATUS_PASSKEY_APPROVED and ch.get("allowed_by") == account:
@@ -116,6 +124,8 @@ def _registration(token: str) -> tuple[Path, dict]:
     record = mcp_auth._read_json(path) or {}
     if record.get("expires", 0) <= time.time() or not _administrator(record.get("account", "")):
         raise PasskeyError("invalid_enrollment")
+    if _account_credentials(record["account"]):
+        raise PasskeyError("recovery_required")
     return path, record
 
 

@@ -308,6 +308,8 @@ class PasskeyApprovalTests(unittest.TestCase):
 
     def test_recovery_revokes_the_lost_passkey_and_its_grants(self):
         authenticator = self.enroll()
+        with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "recovery_required"):
+            mcp_passkeys.issue_enrollment("relay-admin")
         grant = self.begin()
         request = {"challenge_id": grant["challenge_id"]}
         options = mcp_passkeys.handle("approve-options", request)["options"]

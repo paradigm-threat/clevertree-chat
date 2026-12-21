@@ -16,6 +16,7 @@ const errors = {
   request_unavailable: 'This request has expired or was already handled. Start a new request in the app.',
   invalid_enrollment: 'This enrollment link is unavailable. Ask the Relay administrator for a fresh link.',
   passkeys_unavailable: 'Passkey approval is unavailable on this Relay host.',
+  recovery_required: 'This administrator already has a passkey. Use SSH recovery to replace it.',
   rate_limited: 'Relay is busy. Try again in a few minutes.',
   credential_already_registered: 'This passkey is already registered.',
   invalid_credential: 'The passkey could not be verified. Use an enrolled Relay administrator passkey and try again.',
