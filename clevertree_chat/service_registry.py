@@ -26,6 +26,23 @@ SERVICES = {
 INBOX_SERVICE = "grokbot-inbox"
 INBOX_ROLE = "inbox_triage_reader"
 INBOX_TOOLS = frozenset(SERVICES[INBOX_SERVICE]["tools"])
+MAIL_ROLE = "inbox_mail_reader"
+MAIL_TOOLS = frozenset({"inbox_mail_list", "inbox_mail_preview"})
+MAIL_SERVICES = {
+    "grokbot-mailbox": "Grokbot Mailbox",
+    "clevertree-inbox": "Clevertree Inbox",
+}
+for service_id, label in MAIL_SERVICES.items():
+    SERVICES[service_id] = {
+        "endpoint": "https://api.clevertree.chat/mcp",
+        "authority": "clevertree-chat",
+        "authentication": "passkey-approval",
+        "subject": f"service:{service_id}",
+        "label": label,
+        "scope": "inbox.mail.read",
+        "tools": tuple(sorted(MAIL_TOOLS)),
+    }
+SCOPED_SERVICES = (INBOX_SERVICE, *MAIL_SERVICES)
 
 
 def list_mcp_services() -> dict:

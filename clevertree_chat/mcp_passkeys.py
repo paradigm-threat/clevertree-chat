@@ -9,7 +9,7 @@ import secrets
 import time
 from pathlib import Path
 
-from clevertree_chat import mcp_auth, service_registry, staff_roles
+from clevertree_chat import inbox_mailbox, mcp_auth, service_registry, staff_roles
 
 ORIGIN = "https://api.clevertree.chat"
 RP_ID = "api.clevertree.chat"
@@ -81,10 +81,14 @@ def _pending(cid: str) -> dict:
     record = mcp_auth.get_challenge(cid) or {}
     if (
         record.get("status") != mcp_auth.STATUS_PASSKEY_PENDING
-        or record.get("service_id") != service_registry.INBOX_SERVICE
+        or record.get("service_id") not in service_registry.SCOPED_SERVICES
         or not record.get("request_proof_hash")
     ):
         raise PasskeyError("request_unavailable")
+    if record["service_id"] in service_registry.MAIL_SERVICES:
+        config = inbox_mailbox.assignment()
+        if config is None or inbox_mailbox.revision(config) != record.get("mailbox_revision"):
+            raise PasskeyError("request_unavailable")
     return record
 
 
@@ -137,9 +141,11 @@ def handle(action: str, data: dict) -> dict:
         challenge = webauthn.base64url_to_bytes(record["passkey_challenge"])
         if action == "approve-options":
             opts = webauthn.generate_authentication_options(rp_id=RP_ID, challenge=challenge, user_verification=uv)
+            label = service_registry.MAIL_SERVICES.get(record["service_id"])
             return {
-                "ok": True, "challenge_id": cid, "service": "Grokbot Inbox",
-                "scope": "List and preview one triage inbox",
+                "ok": True, "challenge_id": cid, "service": label or "Grokbot Inbox",
+                "scope": ("List and preview the configured personal mailbox addresses" if label
+                          else "List and preview one triage inbox"),
                 "options": json.loads(webauthn.options_to_json(opts)),
             }
         credential = data.get("credential")

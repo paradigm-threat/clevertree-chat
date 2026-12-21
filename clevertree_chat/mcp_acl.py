@@ -344,6 +344,15 @@ def authorize_tool(
     known = (
         PUBLIC_READ_TOOLS | WRITE_TOOLS | ADMIN_ONLY_TOOLS | ASSESSMENT_WRITE_TOOLS
     )
+    if name in service_registry.MAIL_TOOLS or role == service_registry.MAIL_ROLE:
+        allowed = (
+            name in service_registry.MAIL_TOOLS
+            and role == service_registry.MAIL_ROLE
+            and principal.get("authenticated") is True
+            and principal.get("auth_via") == "mailbox_service"
+            and principal.get("subject") in {f"service:{id}" for id in service_registry.MAIL_SERVICES}
+        )
+        return {"ok": allowed, "error": "" if allowed else "mailbox_scope_required"}
     if name in service_registry.INBOX_TOOLS or role == service_registry.INBOX_ROLE:
         allowed = (
             name in service_registry.INBOX_TOOLS

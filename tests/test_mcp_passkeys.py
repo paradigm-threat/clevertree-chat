@@ -196,3 +196,49 @@ class PasskeyApprovalTests(unittest.TestCase):
             self.assertEqual(self.rpc("mcp_auth_begin", {
                 "service_id": "grokbot-inbox", "approval_method": "passkey",
             })["error"], "passkeys_unavailable")
+
+    def test_personal_mail_uses_the_delivery_recipient_and_keeps_unread_state(self):
+        root = Path(os.environ["CLEVERTREE_LIVE_ROOT"]) / "test-mail"
+        (root / "new").mkdir(parents=True)
+        own = root / "new" / "one"
+        own.write_text(
+            "Return-Path: <sender@example.net>\nDelivered-To: ari@example.org\n"
+            "To: other@example.net\nSubject: Private sample\n\nAllowed excerpt"
+        )
+        (root / "new" / "other").write_text(
+            "Delivered-To: someone@example.net\nDelivered-To: ari@example.org\n"
+            "To: ari@example.org\nSubject: Other sample\n\nDo not return"
+        )
+        (root / "new" / "copy").symlink_to(own)
+        with mock.patch.dict(os.environ, {
+            "CLEVERTREE_PERSONAL_MAILDIR": str(root),
+            "CLEVERTREE_PERSONAL_MAIL_ADDRESSES": "ari@example.org",
+        }):
+            authenticator = self.enroll()
+            self.assertEqual(self.rpc("mcp_auth_begin", {
+                "service_id": "grokbot-mailbox",
+            })["error"], "passkey_required")
+            for i, service in enumerate(("clevertree-inbox", "grokbot-mailbox"), 1):
+                grant = self.rpc("mcp_auth_begin", {"service_id": service, "approval_method": "passkey"})
+                request = {"challenge_id": grant["challenge_id"]}
+                details = mcp_passkeys.handle("approve-options", request)
+                self.assertNotIn("ari@example.org", json.dumps(details))
+                mcp_passkeys.handle("approve-complete", {
+                    **request, "credential": authenticator.approve(details["options"], count=i),
+                })
+                token = self.rpc("mcp_auth_redeem", {
+                    **request, "request_proof": grant["request_proof"],
+                })["access_token"]
+                rows = self.rpc("inbox_mail_list", token=token)["messages"]
+                self.assertEqual([row["id"] for row in rows], ["one"])
+                self.assertEqual(self.rpc("inbox_mail_preview", {"id": "one"}, token)["message"]["body"], "Allowed excerpt")
+                self.assertTrue(own.exists())
+                for denied in ("other", "copy", "../one"):
+                    self.assertEqual(self.rpc("inbox_mail_preview", {"id": denied}, token)["error"], "not_found")
+                for tool in ("mail_list", "mail_mark_all_read", "inbox_triage_list"):
+                    self.assertEqual(self.rpc(tool, token=token)["error"], "mailbox_scope_required")
+                with mock.patch.dict(os.environ, {"CLEVERTREE_PERSONAL_MAIL_ADDRESSES": "ari@example.org second@example.org"}):
+                    self.assertEqual(self.rpc("inbox_mail_list", token=token)["error"], "mailbox_access_unavailable")
+            self.assertEqual(self.rpc("inbox_mail_list")["error"], "mailbox_scope_required")
+            self.assertEqual(mcp_auth.revoke_inbox_service("grokbot-mailbox")["revoked"], 1)
+            self.assertEqual(self.rpc("inbox_mail_list", token=token)["error"], "mailbox_scope_required")

@@ -165,3 +165,11 @@ Relay administrators can enroll a phone passkey and approve Grokbot Inbox pairin
 5. In Grokbot, poll `mcp_auth_status` until it returns `passkey_approved`, then call `mcp_auth_redeem` with the original `challenge_id` and `request_proof` before the request expires. Store the returned bearer privately and use it for `inbox_triage_list` and `inbox_triage_preview`.
 
 If an administrator loses access to their device, remove their administrator entry to block approval and redemption for that account. Use `!mcp revoke grokbot-inbox` to cancel outstanding Inbox requests and revoke existing scoped bearers. Each enrollment is stored under the Chat Host live root in `mcp-auth/passkeys`.
+
+### Personal mailboxes for the desktop app and Grokbot
+
+`clevertree-inbox` and `grokbot-mailbox` issue distinct short-lived grants for `inbox.mail.read`. The tools are `inbox_mail_list` and `inbox_mail_preview`. They return plain-text previews and leave Maildir read state untouched. The current server uses one assignment for both connectors.
+
+Configure `CLEVERTREE_PERSONAL_MAILDIR` with the absolute path of a Maildir written directly by the local OpenSMTPD delivery agent. Set `CLEVERTREE_PERSONAL_MAIL_ADDRESSES` to a space-delimited list of approved, exact addresses. Omit these settings to disable personal mailbox grants. A change to the path or address list invalidates the existing approvals and sessions for that assignment. There is no domain wildcard. Verify the deployment MDA uses the leading envelope-derived `Delivered-To` field. The reader skips messages without that delivery prefix and ignores later headers bearing the same name. [OpenSMTPD delivery implementation](https://raw.githubusercontent.com/OpenSMTPD/OpenSMTPD/7.4.0p1/usr.sbin/smtpd/mda.c)
+
+Use the phone approval flow above with the desired service ID and `approval_method: "passkey"`. Store the requester proof and bearer privately. Only the receipt and service are published to `#staff`. Run `!mcp revoke grokbot-mailbox` or `!mcp revoke clevertree-inbox` to revoke that connector and cancel pending approvals. Test with multiple synthetic recipients and preserve the current curation, Grokbot triage, and QuizGate credentials.

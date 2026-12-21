@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from clevertree_chat import inbox_triage, mcp_acl, service_registry
+from clevertree_chat import inbox_mailbox, inbox_triage, mcp_acl, service_registry
 
 DEFAULT_REPO = "clevertree-chat-comments"
 
@@ -27,6 +27,7 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "decide_approval": ("approval_id", "decision"),
     "mail_read": ("id",),
     "inbox_triage_preview": ("id",),
+    "inbox_mail_preview": ("id",),
     "mail_mark_read": ("id",),
     "set_agent_cursor": ("agent_id", "cursor"),
     "mcp_auth_status": ("challenge_id",),
@@ -1642,6 +1643,8 @@ TOOL_DISPATCH: dict[str, Any] = {
     "irc_resync": irc_resync,
     "list_mcp_services": service_registry.list_mcp_services,
     "inbox_triage_list": inbox_triage.list_messages,
+    "inbox_mail_list": inbox_mailbox.list_messages,
+    "inbox_mail_preview": inbox_mailbox.preview,
     "inbox_triage_preview": inbox_triage.preview,
     "mail_list": mail_list,
     "mail_read": mail_read,
@@ -1735,6 +1738,8 @@ def tool_schemas() -> list[dict[str, Any]]:
         "ops_known_hosts_reset": "[fleet.manage][ssh-dev-only] Reset known_hosts — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "irc_resync": "[fleet.manage] IRC mesh RESYNC on #relay (default tip catch-up; no SSH).",
         "list_mcp_services": "List registered service endpoints and authentication methods.",
+        "inbox_mail_list": "List messages delivered to your assigned personal mailbox addresses.",
+        "inbox_mail_preview": "Read plain text from an assigned message without marking it read.",
         "inbox_triage_list": "List metadata in the assigned Grokbot triage inbox.",
         "inbox_triage_preview": "Preview an assigned triage message without changing read state.",
         "mail_list": "[admin] Email inbox list.",
@@ -1837,6 +1842,7 @@ def tool_schemas() -> list[dict[str, Any]]:
         "irc_resync": {"node": {"type": "string"}},
         "mail_read": {"id": {"type": "string"}},
         "inbox_triage_preview": {"id": {"type": "string"}},
+        "inbox_mail_preview": {"id": {"type": "string"}},
         "mail_mark_read": {"id": {"type": "string"}},
         "write_drain_report": {"date": {"type": "string"}, "body": {"type": "string"}},
         "get_drain_report": {"date": {"type": "string"}},
@@ -1861,7 +1867,7 @@ def tool_schemas() -> list[dict[str, Any]]:
         },
         "mcp_auth_begin": {
             "approval_method": {"type": "string", "enum": ["irc", "passkey"]},
-            "service_id": {"type": "string", "enum": ["grokbot-inbox"]},
+            "service_id": {"type": "string", "enum": list(service_registry.SCOPED_SERVICES)},
             "public": {"type": "boolean", "description": "Publish lifecycle metadata to #staff."},
             "agent_label": {"type": "string", "description": "Label shown to admin (e.g. grok-soak)"},
             "requested_role": {
@@ -1947,6 +1953,8 @@ def tool_schemas() -> list[dict[str, Any]]:
         }
         if name in service_registry.INBOX_TOOLS:
             annotations["scope"] = "inbox.triage.read"
+        elif name in service_registry.MAIL_TOOLS:
+            annotations["scope"] = "inbox.mail.read"
         elif name in admin:
             annotations["scope"] = "admin"
         elif name in assess_write:
@@ -2010,6 +2018,8 @@ def call_tool(
             out["hint"] = gate["hint"]
         return out
     fn = TOOL_DISPATCH[name]
+    if name in service_registry.MAIL_TOOLS:
+        args["principal"] = principal
     if name == "list_approvals":
         args["principal"] = principal
         args["include_payloads"] = principal.get("role") == "admin"
