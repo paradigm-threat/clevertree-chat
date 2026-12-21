@@ -33,6 +33,8 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "mcp_auth_status": ("challenge_id",),
     "mcp_auth_complete": ("challenge_id", "code"),
     "mcp_auth_redeem": ("challenge_id", "request_proof"),
+    "mcp_login_request": ("service_id", "device_proof_hash"),
+    "mcp_login_status": ("challenge_id",),
     "flag_translations": ("target_lang", "message_ids"),
     "get_translation_status": ("target_lang", "message_ids"),
     "submit_assessment": ("grade",),
@@ -1498,6 +1500,31 @@ def mcp_auth_complete(*, challenge_id: str = "", code: str = "", request_proof: 
     return mcp_auth.complete_challenge(challenge_id, code, request_proof=request_proof)
 
 
+def mcp_login_request(*, service_id: str, device_proof_hash: str, principal: dict) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    if not isinstance(device_proof_hash, str):
+        return {"ok": False, "error": "invalid_device_request"}
+    return mcp_auth.begin_challenge(
+        service_id=service_id, approval_method="passkey", device_proof_hash=device_proof_hash,
+        coordinator_session=principal["session_id"],
+    )
+
+
+def mcp_login_status(*, challenge_id: str, principal: dict) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    if not isinstance(challenge_id, str):
+        return {"ok": False, "error": "not_found"}
+    challenge = mcp_auth.get_challenge(challenge_id) or {}
+    if challenge.get("coordinator_session") != principal["session_id"]:
+        return {"ok": False, "error": "not_found"}
+    return {
+        "ok": True, "challenge_id": challenge_id, "status": challenge["status"],
+        "expires_at": challenge["expires_at"],
+    }
+
+
 def mcp_auth_redeem(*, challenge_id: str, request_proof: str) -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
@@ -1659,6 +1686,8 @@ TOOL_DISPATCH: dict[str, Any] = {
     "mcp_auth_status": mcp_auth_status,
     "mcp_auth_complete": mcp_auth_complete,
     "mcp_auth_redeem": mcp_auth_redeem,
+    "mcp_login_request": mcp_login_request,
+    "mcp_login_status": mcp_login_status,
 }
 
 
@@ -1762,6 +1791,8 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mcp_auth_status": (
             "Poll auth challenge status (never returns the one-time code). Public."
         ),
+        "mcp_login_request": "Start an approved client login with a digest supplied by the receiving device.",
+        "mcp_login_status": "Check an Inbox request started by this coordinator session.",
         "mcp_auth_redeem": "Redeem a verified passkey approval using the private requester proof.",
         "mcp_auth_complete": (
             "Exchange challenge_id + Fleet/IRC code for short-lived Bearer. Public."
@@ -1867,7 +1898,7 @@ def tool_schemas() -> list[dict[str, Any]]:
         },
         "mcp_auth_begin": {
             "approval_method": {"type": "string", "enum": ["irc", "passkey"]},
-            "service_id": {"type": "string", "enum": list(service_registry.SCOPED_SERVICES)},
+            "service_id": {"type": "string", "enum": list(service_registry.scoped_services())},
             "public": {"type": "boolean", "description": "Publish lifecycle metadata to #staff."},
             "agent_label": {"type": "string", "description": "Label shown to admin (e.g. grok-soak)"},
             "requested_role": {
@@ -1885,6 +1916,11 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mcp_auth_status": {
             "challenge_id": {"type": "string"},
         },
+        "mcp_login_request": {
+            "service_id": {"type": "string", "enum": list(service_registry.COORDINATED_SERVICES)},
+            "device_proof_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        },
+        "mcp_login_status": {"challenge_id": {"type": "string"}},
         "mcp_auth_redeem": {
             "challenge_id": {"type": "string"},
             "request_proof": {"type": "string"},
@@ -1953,6 +1989,8 @@ def tool_schemas() -> list[dict[str, Any]]:
         }
         if name in service_registry.INBOX_TOOLS:
             annotations["scope"] = "inbox.triage.read"
+        elif name in service_registry.COORDINATOR_TOOLS:
+            annotations["scope"] = "login.request"
         elif name in service_registry.MAIL_TOOLS:
             annotations["scope"] = "inbox.mail.read"
         elif name in admin:
@@ -2018,7 +2056,7 @@ def call_tool(
             out["hint"] = gate["hint"]
         return out
     fn = TOOL_DISPATCH[name]
-    if name in service_registry.MAIL_TOOLS:
+    if name in service_registry.MAIL_TOOLS or name in service_registry.COORDINATOR_TOOLS:
         args["principal"] = principal
     if name == "list_approvals":
         args["principal"] = principal

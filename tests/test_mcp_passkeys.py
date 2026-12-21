@@ -325,3 +325,84 @@ class PasskeyApprovalTests(unittest.TestCase):
         self.assertEqual(mcp_auth.challenge_status(another["challenge_id"])["status"], "denied")
         self.assertTrue(mcp_auth.inbox_cutover())
         self.assertIn("revoked", [message.split()[2] for _, _, message in mcp_auth._pending_receipts()])
+
+    def test_registered_coordinator_cannot_approve_redeem_or_use_mail(self):
+        catalog = {
+            "schema": "relay.mcp-services.v1",
+            "services": {
+                "grokbot-login-coordinator": {
+                    "authority": "clevertree-chat", "endpoint": mcp_passkeys.ORIGIN + "/mcp",
+                    "subject": "service:grokbot-login-coordinator", "scope": "login.request",
+                    "authentication": "passkey-approval", "label": "Grokbot Login Coordinator",
+                    "tools": ["mcp_login_request", "mcp_login_status"],
+                },
+            },
+        }
+        root = Path(os.environ["CLEVERTREE_LIVE_ROOT"])
+        (root / "mail").mkdir(parents=True)
+        path = root / "mcp-services.json"
+        path.write_text(json.dumps(catalog))
+        with mock.patch.dict(os.environ, {
+            "RELAY_MCP_REGISTRY_PATH": str(path),
+            "CLEVERTREE_PERSONAL_MAILDIR": str(root / "mail"),
+            "CLEVERTREE_PERSONAL_MAIL_ADDRESSES": "ari@example.org",
+        }):
+            authenticator = self.enroll()
+            coordinator = self.rpc("mcp_auth_begin", {
+                "service_id": "grokbot-login-coordinator", "approval_method": "passkey",
+            })
+            request = {"challenge_id": coordinator["challenge_id"]}
+            options = mcp_passkeys.handle("approve-options", request)["options"]
+            mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options)})
+            token = self.rpc("mcp_auth_redeem", {
+                **request, "request_proof": coordinator["request_proof"],
+            })["access_token"]
+            proof = "A" * 43
+            fields = {"service_id": "clevertree-inbox", "device_proof_hash": digest(proof.encode()).hex()}
+            pending = self.rpc("mcp_login_request", fields, token)
+            self.assertNotIn("request_proof", pending)
+            self.assertEqual(self.rpc("mcp_login_request", {
+                **fields, "service_id": "grokbot-mailbox",
+            }, token)["error"], "invalid_device_request")
+            self.assertTrue(self.rpc("mcp_login_status", {"challenge_id": pending["challenge_id"]}, token)["ok"])
+            request = {"challenge_id": pending["challenge_id"]}
+            for tool, args in (
+                ("inbox_mail_list", {}), ("mcp_auth_redeem", {**request, "request_proof": proof}),
+            ):
+                self.assertEqual(self.rpc(tool, args, token)["error"], "login_scope_required")
+            options = mcp_passkeys.handle("approve-options", request)["options"]
+            mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options, count=2)})
+            self.assertEqual(self.rpc("mcp_auth_redeem", {
+                **request, "request_proof": fields["device_proof_hash"],
+            })["error"], "invalid_request_proof")
+            device = self.rpc("mcp_auth_redeem", {**request, "request_proof": proof})
+            self.assertEqual(device["role"], "inbox_mail_reader")
+
+    def test_gateway_grant_has_one_repo_tool_actor_and_immutable_policy(self):
+        profile = {
+            "authority": "relay-gateway", "issuer": mcp_passkeys.ORIGIN + "/mcp",
+            "authentication": "passkey-approval", "subject": "service:music-ratings",
+            "endpoint": "https://pub1.relaygateway.net/api/mcp/clevos-music-taste",
+            "audience": "clevos-music-taste", "branch": "main", "label": "Music ratings",
+            "scope": "music.ratings.write", "tools": ["batch_feedback"],
+        }
+        path = Path(os.environ["CLEVERTREE_LIVE_ROOT"]) / "mcp-services.json"
+        path.parent.mkdir(parents=True)
+        catalog = {"schema": "relay.mcp-services.v1", "services": {"music-ratings": profile}}
+        path.write_text(json.dumps(catalog))
+        with mock.patch.dict(os.environ, {"RELAY_MCP_REGISTRY_PATH": str(path), "RELAY_GATEWAY_GRANT_KEY": "fixture"}):
+            authenticator = self.enroll()
+            grant = self.rpc("mcp_auth_begin", {"service_id": "music-ratings", "approval_method": "passkey"})
+            request = {"challenge_id": grant["challenge_id"]}
+            options = mcp_passkeys.handle("approve-options", request)["options"]
+            mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options)})
+            token = self.rpc("mcp_auth_redeem", {**request, "request_proof": grant["request_proof"]})["access_token"]
+            self.assertEqual(mcp_auth.gateway_grant(token, "clevos-music-taste"), {
+                "active": True, "account": "relay-admin", "repo": "clevos-music-taste", "branch": "main",
+                "tool": "batch_feedback", "scope": "music.ratings.write",
+            })
+            self.assertFalse(mcp_auth.gateway_grant(token, "clevos-music")["active"])
+            self.assertEqual(self.rpc("list_mcp_services", token=token)["error"], "gateway_audience_required")
+            profile.update(branch="other")
+            path.write_text(json.dumps(catalog))
+            self.assertFalse(mcp_auth.gateway_grant(token, "clevos-music-taste")["active"])

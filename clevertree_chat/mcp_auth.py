@@ -418,18 +418,31 @@ def begin_challenge(
     service_id: str = "",
     public: bool = False,
     approval_method: str = "irc",
+    device_proof_hash: str = "",
+    coordinator_session: str = "",
 ) -> dict[str, Any]:
     if approval_method not in ("irc", "passkey"):
         return {"ok": False, "error": "invalid_approval_method"}
     if approval_method == "passkey":
         from clevertree_chat import mcp_passkeys
 
-        if service_id not in service_registry.SCOPED_SERVICES or not mcp_passkeys.enabled():
+        if service_id not in service_registry.scoped_services() or not mcp_passkeys.enabled():
             return {"ok": False, "error": "passkeys_unavailable"}
     if requested_role in (service_registry.INBOX_ROLE, service_registry.MAIL_ROLE) and not service_id:
         return {"ok": False, "error": "service_id_required"}
-    if service_id and service_id not in service_registry.SCOPED_SERVICES:
+    if service_id and service_id not in service_registry.scoped_services():
         return {"ok": False, "error": "unsupported_auth_service"}
+    if service_id in (service_registry.COORDINATOR, *service_registry.GATEWAY_SERVICES):
+        if approval_method != "passkey" or durable:
+            return {"ok": False, "error": "passkey_required"}
+        if service_id in service_registry.GATEWAY_SERVICES and not os.environ.get("RELAY_GATEWAY_GRANT_KEY"):
+            return {"ok": False, "error": "scoped_grant_unavailable"}
+    if coordinator_session and (
+        service_id not in service_registry.COORDINATED_SERVICES
+        or len(device_proof_hash) != 64
+        or any(ch not in "0123456789abcdef" for ch in device_proof_hash)
+    ):
+        return {"ok": False, "error": "invalid_device_request"}
     mailbox_revision = None
     if service_id in service_registry.MAIL_SERVICES:
         if approval_method != "passkey" or durable:
@@ -451,17 +464,19 @@ def begin_challenge(
         role = "auditor"
     if role not in {"admin", "repo_reviewer", "all_repos_reviewer", "auditor"}:
         role = "admin"
-    proof = secrets.token_urlsafe(32) if service_id else ""
+    proof = secrets.token_urlsafe(32) if service_id and not coordinator_session else ""
     if service_id:
-        role = service_registry.MAIL_ROLE if mailbox_revision else service_registry.INBOX_ROLE
+        role = service_registry.role(service_id)
     challenge = {
         "challenge_id": cid,
         "service_id": service_id,
         "public": bool(public or service_id),
-        "request_proof_hash": _hash(proof) if proof else None,
+        "request_proof_hash": device_proof_hash if coordinator_session else (_hash(proof) if proof else None),
+        "coordinator_session": coordinator_session or None,
         "status": STATUS_PASSKEY_PENDING if approval_method == "passkey" else STATUS_AWAITING,
         "approval_method": approval_method,
         "mailbox_revision": mailbox_revision,
+        "gateway_policy": _gateway_revision(service_registry.profile(service_id)) if service_id in service_registry.GATEWAY_SERVICES else None,
         "passkey_challenge": secrets.token_urlsafe(32) if approval_method == "passkey" else None,
         "agent_label": service_id or (agent_label or "agent").strip()[:64] or "agent",
         "requested_role": role,
@@ -599,7 +614,7 @@ def deny_challenge(challenge_id: str, *, account: str) -> dict[str, Any]:
             return {"ok": False, "error": "not_found"}
         if ch.get("status") not in {STATUS_AWAITING, STATUS_CODE, STATUS_PASSKEY_PENDING, STATUS_PASSKEY_APPROVED}:
             return {"ok": False, "error": "invalid_status", "status": ch.get("status")}
-        if inbox_cutover() and ch.get("service_id") in service_registry.SCOPED_SERVICES:
+        if inbox_cutover() and ch.get("service_id") in service_registry.scoped_services():
             return {"ok": False, "error": "passkey_required"}
         ch["status"] = STATUS_DENIED
         ch["denied_by"] = acct
@@ -617,6 +632,9 @@ def _mint_session_locked(
     auth_via: str = "irc_session",
     mailbox_revision: str | None = None,
     approver_credential: str | None = None,
+    service_id: str | None = None,
+    gateway_account: str | None = None,
+    gateway_policy: str | None = None,
 ) -> dict[str, Any]:
     """Create a live Bearer session. Caller holds ``_lock``."""
     acct = (account or "").strip().lower()
@@ -639,6 +657,9 @@ def _mint_session_locked(
         "expires_epoch": now + SESSION_TTL_S,
         "revoked": False,
         "approver_credential": approver_credential,
+        "service_id": service_id,
+        "gateway_account": gateway_account,
+        "gateway_policy": gateway_policy,
     }
     _write_json(_session_path(sid), session)
     return {
@@ -774,7 +795,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str) -> dict[str,
         return {"ok": False, "error": "not_found"}
     with _lock():
         ch = get_challenge(challenge_id) or {}
-        if ch.get("status") != STATUS_PASSKEY_APPROVED or ch.get("service_id") not in service_registry.SCOPED_SERVICES:
+        if ch.get("status") != STATUS_PASSKEY_APPROVED or ch.get("service_id") not in service_registry.scoped_services():
             return {"ok": False, "error": "invalid_status", "status": ch.get("status")}
         if not isinstance(request_proof, str) or not secrets.compare_digest(
             _hash(request_proof), ch.get("request_proof_hash") or ""
@@ -789,14 +810,25 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str) -> dict[str,
             config = inbox_mailbox.assignment()
             if config is None or inbox_mailbox.revision(config) != mailbox_revision:
                 return {"ok": False, "error": "mailbox_access_unavailable"}
-        profile = service_registry.SERVICES[service_id]
+        profile = service_registry.profile(service_id)
+        if not profile:
+            return {"ok": False, "error": "scoped_grant_unavailable"}
+        role = service_registry.role(service_id)
+        gateway = role == service_registry.GATEWAY_ROLE
+        account = ch["allowed_by"] if gateway else None
+        if gateway and ch.get("gateway_policy") != _gateway_revision(profile):
+            return {"ok": False, "error": "gateway_policy_changed"}
+        subject = f'{profile["subject"]}:{account}' if gateway else profile["subject"]
+        source = {
+            service_registry.INBOX_ROLE: "inbox_service",
+            service_registry.MAIL_ROLE: "mailbox_service",
+            service_registry.COORDINATOR_ROLE: "coordinator_service",
+            service_registry.GATEWAY_ROLE: "gateway_service",
+        }[role]
         minted = _mint_session_locked(
-            profile["subject"],
-            role=service_registry.MAIL_ROLE if is_mailbox else service_registry.INBOX_ROLE,
-            repos=[], challenge_id=challenge_id,
-            auth_via="mailbox_service" if is_mailbox else "inbox_service",
-            mailbox_revision=mailbox_revision,
-            approver_credential=ch["approver_credential"],
+            subject, role=role, repos=[], challenge_id=challenge_id, auth_via=source,
+            mailbox_revision=mailbox_revision, approver_credential=ch["approver_credential"],
+            service_id=service_id, gateway_account=account, gateway_policy=ch.get("gateway_policy"),
         )
         ch.update(
             status=STATUS_COMPLETED, completed_at=_utc_iso(), session_id=minted["session_id"],
@@ -806,13 +838,35 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str) -> dict[str,
     return {**minted, "challenge_id": challenge_id}
 
 
+def _gateway_revision(profile: dict | None) -> str:
+    return _hash(json.dumps(profile, sort_keys=True))
+
+
+def gateway_grant(token: str, repo: str) -> dict:
+    principal = resolve_session_token(token) or {}
+    service_id = principal.get("service_id")
+    if principal.get("role") != service_registry.GATEWAY_ROLE or service_id not in service_registry.GATEWAY_SERVICES:
+        return {"active": False}
+    profile = service_registry.profile(service_id)
+    account = principal.get("gateway_account")
+    if (
+        not profile or not account or profile.get("audience") != repo
+        or principal.get("gateway_policy") != _gateway_revision(profile)
+    ):
+        return {"active": False}
+    return {
+        "active": True, "account": account, "repo": repo, "branch": profile["branch"],
+        "tool": profile["tools"][0], "scope": profile["scope"],
+    }
+
+
 def inbox_cutover() -> bool:
     return (auth_root() / "inbox-passkey-required.json").is_file()
 
 
 def _legacy_inbox(record: dict[str, Any]) -> bool:
     return record.get("approval_method", "irc") != "passkey" and (
-        record.get("service_id") in service_registry.SCOPED_SERVICES
+        record.get("service_id") in service_registry.scoped_services()
         or str(record.get("agent_label") or "").casefold() == "clevertree inbox"
     )
 
@@ -876,9 +930,17 @@ def revoke_sessions(*, account: str) -> dict[str, Any]:
 
 
 def revoke_inbox_service(service_id: str = service_registry.INBOX_SERVICE) -> dict[str, Any]:
-    entry = service_registry.SERVICES[service_id]
+    entry = service_registry.profile(service_id)
+    if not entry:
+        return {"ok": False, "error": "unsupported_auth_service"}
     with _lock():
         revoked = _revoke_account_sessions_locked(entry["subject"])
+        if service_id in service_registry.GATEWAY_SERVICES:
+            for path in (auth_root() / "sessions").glob("*.json"):
+                row = _read_json(path) or {}
+                if row.get("service_id") == service_id and not row.get("revoked"):
+                    _revoke_session(path, row)
+                    revoked += 1
         canceled = 0
         for path in (auth_root() / "challenges").glob("*.json"):
             challenge = _read_json(path)
@@ -949,7 +1011,9 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
                 continue
             if float(s.get("expires_epoch") or 0) < now:
                 return None
-            if s.get("role") in (service_registry.INBOX_ROLE, service_registry.MAIL_ROLE) and inbox_cutover():
+            if s.get("role") in (service_registry.COORDINATOR_ROLE, service_registry.GATEWAY_ROLE) or (
+                s.get("role") in (service_registry.INBOX_ROLE, service_registry.MAIL_ROLE) and inbox_cutover()
+            ):
                 from clevertree_chat.mcp_passkeys import active_credential
 
                 if not active_credential(s.get("approver_credential")):
@@ -962,6 +1026,9 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
                 "auth_via": s.get("auth_via") or "irc_session",
                 "mailbox_revision": s.get("mailbox_revision"),
                 "session_id": s.get("session_id"),
+                "service_id": s.get("service_id"),
+                "gateway_account": s.get("gateway_account"),
+                "gateway_policy": s.get("gateway_policy"),
                 "agent_label": s.get("agent_label") or "",
             }
     return None
@@ -1128,7 +1195,7 @@ def handle_room_command(
             "reply": f"deny: ok={out.get('ok')} error={out.get('error')}",
         }
     if cmd in {"revoke", "r"}:
-        if arg in service_registry.SCOPED_SERVICES:
+        if arg in service_registry.scoped_services():
             if inbox_cutover():
                 return {"ok": False, "handled": True, "reply": "Use Relay passkey grant management."}
             out = revoke_inbox_service(arg)

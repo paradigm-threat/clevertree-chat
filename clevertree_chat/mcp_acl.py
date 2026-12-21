@@ -344,6 +344,18 @@ def authorize_tool(
     known = (
         PUBLIC_READ_TOOLS | WRITE_TOOLS | ADMIN_ONLY_TOOLS | ASSESSMENT_WRITE_TOOLS
     )
+    if role == service_registry.GATEWAY_ROLE:
+        return {"ok": False, "error": "gateway_audience_required"}
+    if name in service_registry.COORDINATOR_TOOLS or role == service_registry.COORDINATOR_ROLE:
+        allowed = (
+            name in service_registry.COORDINATOR_TOOLS
+            and role == service_registry.COORDINATOR_ROLE
+            and principal.get("authenticated") is True
+            and principal.get("auth_via") == "coordinator_service"
+            and principal.get("subject") == f"service:{service_registry.COORDINATOR}"
+            and service_registry.profile(service_registry.COORDINATOR) is not None
+        )
+        return {"ok": allowed, "error": "" if allowed else "login_scope_required"}
     if name in service_registry.MAIL_TOOLS or role == service_registry.MAIL_ROLE:
         allowed = (
             name in service_registry.MAIL_TOOLS

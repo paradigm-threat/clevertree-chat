@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
 SERVICES = {
     "quizgate": {
         "endpoint": "https://api.quizgate.app/mcp",
@@ -42,13 +47,85 @@ for service_id, label in MAIL_SERVICES.items():
         "scope": "inbox.mail.read",
         "tools": tuple(sorted(MAIL_TOOLS)),
     }
-SCOPED_SERVICES = (INBOX_SERVICE, *MAIL_SERVICES)
+COORDINATOR = "grokbot-login-coordinator"
+COORDINATOR_ROLE = "login_coordinator"
+COORDINATOR_TOOLS = frozenset({"mcp_login_request", "mcp_login_status"})
+COORDINATED_SERVICES = ("clevertree-inbox",)
+GATEWAY_SERVICES = ("music-ratings", "music-index")
+GATEWAY_ROLE = "relay_gateway_writer"
+
+
+def _catalog() -> dict:
+    path = Path(os.environ.get("RELAY_MCP_REGISTRY_PATH", "/opt/relay/src/relay-master/catalog/mcp-services.json"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("schema") != "relay.mcp-services.v1":
+        return {}
+    services = data.get("services")
+    if not isinstance(services, dict):
+        return {}
+    return {key: row for key, row in services.items() if isinstance(row, dict)}
+
+
+def scoped_services() -> tuple[str, ...]:
+    extra = tuple(id for id in (COORDINATOR, *GATEWAY_SERVICES) if profile(id))
+    return (INBOX_SERVICE, *MAIL_SERVICES, *extra)
+
+
+def profile(service: str) -> dict | None:
+    if service in SERVICES:
+        return SERVICES[service]
+    row = _catalog().get(service, {})
+    if service == COORDINATOR:
+        if (
+            row.get("authority") == "clevertree-chat" and row.get("scope") == "login.request"
+            and row.get("endpoint") == SERVICES[INBOX_SERVICE]["endpoint"]
+            and row.get("subject") == "service:" + service
+            and isinstance(row.get("tools"), list) and sorted(str(tool) for tool in row["tools"]) == sorted(COORDINATOR_TOOLS)
+        ):
+            return row
+    elif service in GATEWAY_SERVICES:
+        audience = row.get("audience")
+        tools = row.get("tools")
+        endpoint = row.get("endpoint")
+        if (
+            row.get("authority") == "relay-gateway" and row.get("issuer") == SERVICES[INBOX_SERVICE]["endpoint"]
+            and row.get("authentication") == "passkey-approval"
+            and row.get("subject") == "service:" + service
+            and isinstance(row.get("scope"), str) and isinstance(row.get("label"), str)
+            and isinstance(audience, str) and isinstance(row.get("branch"), str)
+            and isinstance(tools, list) and len(tools) == 1 and isinstance(tools[0], str)
+            and isinstance(endpoint, str)
+        ):
+            try:
+                target = urlsplit(endpoint)
+            except ValueError:
+                return None
+            if target.scheme == "https" and target.netloc == "pub1.relaygateway.net" and target.path == f"/api/mcp/{audience}" and not target.query and not target.fragment:
+                return row
+    return None
+
+
+def role(service: str) -> str:
+    if service == INBOX_SERVICE:
+        return INBOX_ROLE
+    if service == COORDINATOR:
+        return COORDINATOR_ROLE
+    if service in GATEWAY_SERVICES:
+        return GATEWAY_ROLE
+    return MAIL_ROLE
 
 
 def list_mcp_services() -> dict:
     from clevertree_chat.mcp_auth import inbox_cutover
 
-    entries = [{"id": key, **entry} for key, entry in SERVICES.items()]
+    catalog = _catalog()
+    entries = {key: {**catalog.get(key, {}), **entry} for key, entry in SERVICES.items()}
+    for key, row in catalog.items():
+        if key not in (*GATEWAY_SERVICES, COORDINATOR) or profile(key):
+            entries.setdefault(key, row)
     if inbox_cutover():
-        next(entry for entry in entries if entry["id"] == INBOX_SERVICE)["authentication"] = "passkey-approval"
-    return {"ok": True, "services": entries}
+        entries[INBOX_SERVICE]["authentication"] = "passkey-approval"
+    return {"ok": True, "services": [{"id": key, **entry} for key, entry in entries.items()]}

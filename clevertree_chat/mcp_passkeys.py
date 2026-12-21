@@ -135,8 +135,12 @@ def _pending(cid: str) -> dict:
     record = mcp_auth.get_challenge(cid) or {}
     if (
         record.get("status") != mcp_auth.STATUS_PASSKEY_PENDING
-        or record.get("service_id") not in service_registry.SCOPED_SERVICES
+        or record.get("service_id") not in service_registry.scoped_services()
         or not record.get("request_proof_hash")
+    ):
+        raise PasskeyError("request_unavailable")
+    if record["service_id"] in service_registry.GATEWAY_SERVICES and (
+        record.get("gateway_policy") != mcp_auth._gateway_revision(service_registry.profile(record["service_id"]))
     ):
         raise PasskeyError("request_unavailable")
     if record["service_id"] in service_registry.MAIL_SERVICES:
@@ -174,17 +178,17 @@ def _verify(credential, challenge: bytes) -> tuple[str, str, str]:
 
 def _grant_summary() -> list[dict]:
     rows = {}
-    for service in service_registry.SCOPED_SERVICES:
-        profile = service_registry.SERVICES[service]
+    for service in service_registry.scoped_services():
+        profile = service_registry.profile(service)
         rows[service] = {
             "id": service, "label": profile.get("label", "Grokbot Inbox"),
             "scope": profile["scope"], "active": 0, "pending": 0,
         }
-    subjects = {service_registry.SERVICES[id]["subject"]: id for id in rows}
+    subjects = {service_registry.profile(id)["subject"]: id for id in rows}
     for path in (mcp_auth.auth_root() / "sessions").glob("*.json"):
         row = mcp_auth._read_json(path) or {}
-        service = subjects.get(row.get("subject"))
-        if service and not row.get("revoked") and row.get("expires_epoch", 0) > time.time():
+        service = row.get("service_id") or subjects.get(row.get("subject"))
+        if service in rows and not row.get("revoked") and row.get("expires_epoch", 0) > time.time():
             if active_credential(row.get("approver_credential")):
                 rows[service]["active"] += 1
     for path in (mcp_auth.auth_root() / "challenges").glob("*.json"):
@@ -203,7 +207,7 @@ def _manage(action: str, data: dict) -> dict:
         operation = data.get("operation")
         service = data.get("service_id", "")
         if (operation, service) != ("list", "") and (
-            operation != "revoke" or service not in service_registry.SCOPED_SERVICES
+            operation != "revoke" or service not in service_registry.scoped_services()
         ):
             raise PasskeyError("invalid_request")
         now = time.time()
@@ -296,11 +300,17 @@ def handle(action: str, data: dict) -> dict:
         challenge = webauthn.base64url_to_bytes(record["passkey_challenge"])
         if action == "approve-options":
             opts = webauthn.generate_authentication_options(rp_id=RP_ID, challenge=challenge, user_verification=uv)
-            label = service_registry.MAIL_SERVICES.get(record["service_id"])
+            service = record["service_id"]
+            profile = service_registry.profile(service)
+            scope = {
+                service_registry.INBOX_ROLE: "List and preview one triage inbox",
+                service_registry.MAIL_ROLE: "List and preview the configured personal mailbox addresses",
+                service_registry.COORDINATOR_ROLE: "Start and track Inbox sign-in requests",
+                service_registry.GATEWAY_ROLE: f'Write {profile.get("audience", "")} via {", ".join(profile["tools"])}',
+            }[service_registry.role(service)]
             return {
-                "ok": True, "challenge_id": cid, "service": label or "Grokbot Inbox",
-                "scope": ("List and preview the configured personal mailbox addresses" if label
-                          else "List and preview one triage inbox"),
+                "ok": True, "challenge_id": cid, "service": profile.get("label", "Grokbot Inbox"),
+                "scope": scope,
                 "options": json.loads(webauthn.options_to_json(opts)),
             }
         account, principal_id, key = _verify(data.get("credential"), challenge)

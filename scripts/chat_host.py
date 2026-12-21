@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
 import traceback
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -284,6 +285,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/mcp/internal/gateway-grant":
+            return self._gateway_grant()
         if parsed.path.startswith("/mcp/passkey/"):
             return self._passkey_approval(parsed.path.removeprefix("/mcp/passkey/"))
         if parsed.path in UPLOAD_PATHS:
@@ -646,6 +649,30 @@ class ChatHandler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+    def _gateway_grant(self):
+        from clevertree_chat import mcp_auth
+
+        expected = os.environ.get("RELAY_GATEWAY_GRANT_KEY", "")
+        presented = self.headers.get("X-Relay-Grant-Key", "")
+        if (
+            self.client_address[0] not in ("127.0.0.1", "::1")
+            or self.headers.get("X-Forwarded-For") or self.headers.get("Forwarded")
+            or not expected or not secrets.compare_digest(expected.encode(), presented.encode())
+        ):
+            self.close_connection = True
+            return self._json(403, {"active": False})
+        length = self.headers.get("Content-Length", "")
+        if not length.isascii() or not length.isdigit() or len(length) > 4 or not 1 <= int(length) <= 4096:
+            self.close_connection = True
+            return self._json(400, {"active": False})
+        try:
+            data = json.loads(self.rfile.read(int(length)))
+        except (ValueError, UnicodeError):
+            return self._json(400, {"active": False})
+        if not isinstance(data, dict) or not isinstance(data.get("token"), str) or not isinstance(data.get("repo"), str):
+            return self._json(400, {"active": False})
+        return self._json(200, mcp_auth.gateway_grant(data["token"], data["repo"]))
 
     def _passkey_approval(self, action):
         from clevertree_chat import mcp_passkeys
