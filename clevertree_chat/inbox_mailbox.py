@@ -34,6 +34,44 @@ def assignment() -> tuple[Path, frozenset[str]] | None:
     return root.resolve(), addresses
 
 
+def scoped_assignment(service: str) -> tuple[str | None, tuple[Path, frozenset[str]]] | None:
+    """Resolve a connector's exact private catalog assignment, or the legacy migration mode."""
+    policy_path = os.environ.get("CLEVERTREE_PRIVATE_MAILBOX_CATALOG")
+    if policy_path is None:
+        config = assignment()
+        return (None, config) if config else None
+    path = Path(policy_path)
+    try:
+        if not path.is_absolute() or path.stat().st_mode & 0o077:
+            return None
+        with path.open(encoding="utf-8") as source:
+            policy = json.loads(source.read(65537))
+        if policy["schema"] != "relay.private-mailboxes.v1":
+            return None
+        row = policy["connectors"][service]
+        account, recipients = row["account"], row["addresses"]
+        if not isinstance(account, str) or not re.fullmatch(r"[a-z0-9_-]{1,40}", account):
+            return None
+        if not isinstance(recipients, list) or not 1 <= len(recipients) <= 32:
+            return None
+        if any(not isinstance(address, str) or not ADDRESS.fullmatch(address) for address in recipients):
+            return None
+        root = Path(os.environ.get("CLEVERTREE_PERSONAL_MAILDIR", ""))
+        if not root.is_absolute() or not root.is_dir():
+            return None
+        return account, (root.resolve(), frozenset(recipients))
+    except (OSError, KeyError, TypeError, ValueError):
+        return None
+
+
+def scoped_revision(service: str, assignment: tuple[str | None, tuple[Path, frozenset[str]]]) -> str:
+    account, config = assignment
+    legacy = revision(config)
+    if account is None:
+        return legacy
+    return hashlib.sha256(json.dumps([service, account, legacy]).encode()).hexdigest()
+
+
 def revision(config: tuple[Path, frozenset[str]]) -> str:
     root, addresses = config
     data = json.dumps([str(root), sorted(addresses)]).encode()
@@ -98,9 +136,12 @@ def _read(
 
 
 def _authorized(principal: dict) -> tuple[Path, frozenset[str]] | None:
-    config = assignment()
-    if config and principal.get("mailbox_revision") == revision(config):
-        return config
+    service = principal.get("service_id") or ""
+    scoped = scoped_assignment(service)
+    if scoped and principal.get("mailbox_revision") == scoped_revision(service, scoped):
+        account, config = scoped
+        if account is None or account == principal.get("mailbox_account"):
+            return config
     return None
 
 

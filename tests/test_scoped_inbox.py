@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from clevertree_chat import mcp_auth, mcp_curation, mcp_http
+from clevertree_chat import inbox_mailbox, mcp_auth, mcp_curation, mcp_http
 
 
 class ScopedInboxTests(unittest.TestCase):
@@ -88,6 +88,43 @@ class ScopedInboxTests(unittest.TestCase):
         self.assertEqual(self.rpc("mail_list", {"subject": "admin"}, token)["error"], "inbox_scope_required")
         self.assertEqual(mcp_auth.revoke_inbox_service()["revoked"], 1)
         self.assertEqual(self.rpc("inbox_triage_list", token=token)["error"], "inbox_scope_required")
+
+    def test_private_catalog_keeps_mailbox_connectors_separate(self):
+        root = self.queue.parent
+        maildir = root / "Maildir"
+        (maildir / "new").mkdir(parents=True)
+        (maildir / "cur").mkdir()
+        address = "first@example.test"
+        secret = "second@example.test"
+        for name, recipient in (("one", address), ("two", secret)):
+            (maildir / "new" / name).write_text(f"Delivered-To: {recipient}\nSubject: Fixture\n\nBody")
+        path = root / "private-mailboxes.json"
+        policy = {
+            "schema": "relay.private-mailboxes.v1",
+            "connectors": {
+                "clevertree-inbox": {"account": "admin", "addresses": [address]},
+                "grokbot-mailbox": {"account": "admin", "addresses": [secret]},
+            },
+        }
+        path.write_text(json.dumps(policy))
+        path.chmod(0o600)
+        with mock.patch.dict(os.environ, {
+            "CLEVERTREE_PRIVATE_MAILBOX_CATALOG": str(path),
+            "CLEVERTREE_PERSONAL_MAILDIR": str(maildir),
+            "CLEVERTREE_PERSONAL_MAIL_ADDRESSES": f"{address} {secret}",
+        }):
+            service = "clevertree-inbox"
+            assignment = inbox_mailbox.scoped_assignment(service)
+            self.assertIsNotNone(assignment)
+            principal = {
+                "service_id": service, "mailbox_account": "admin",
+                "mailbox_revision": inbox_mailbox.scoped_revision(service, assignment),
+            }
+            self.assertEqual([row["id"] for row in inbox_mailbox.list_messages(principal=principal)["messages"]], ["one"])
+            self.assertEqual(inbox_mailbox.preview(id="two", principal=principal)["error"], "not_found")
+            self.assertFalse(inbox_mailbox.list_messages(principal={**principal, "mailbox_account": "other"})["ok"])
+            path.unlink()
+            self.assertFalse(inbox_mailbox.list_messages(principal=principal)["ok"])
 
     def test_revoke_cancels_pending_grants(self):
         begin = self.rpc("mcp_auth_begin", {"service_id": "grokbot-inbox"})

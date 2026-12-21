@@ -98,13 +98,15 @@ class PasskeyApprovalTests(unittest.TestCase):
         self.assertEqual(status, 200)
         return json.loads(envelope["result"]["content"][0]["text"])
 
-    def enroll(self):
-        link = mcp_passkeys.issue_enrollment("relay-admin")
+    def enroll(self, account="relay-admin"):
+        link = mcp_passkeys.issue_enrollment(account)
         self.assertTrue(link.startswith(mcp_passkeys.PAGE_URL + "#enroll="))
         fields = {"enrollment": link.split("#enroll=", 1)[1]}
         options = mcp_passkeys.handle("enroll-options", fields)["options"]
         self.assertEqual(options["authenticatorSelection"]["residentKey"], "required")
         authenticator = TestAuthenticator()
+        if account != "relay-admin":
+            authenticator.id += account.encode()
         self.assertEqual(mcp_passkeys.handle("enroll-complete", {
             **fields, "credential": authenticator.register(options),
         }), {"ok": True})
@@ -285,6 +287,20 @@ class PasskeyApprovalTests(unittest.TestCase):
         self.assertEqual(mcp_auth.challenge_status(grant["challenge_id"])["status"], "denied")
         self.assertEqual([message.split()[2] for _, _, message in mcp_auth._pending_receipts()], ["requested", "denied"])
 
+    def test_management_cancels_only_the_selected_receipt(self):
+        authenticator = self.enroll()
+        first, second = self.begin(), self.begin()
+        revoke = mcp_passkeys.handle("manage-options", {
+            "operation": "revoke", "service_id": "grokbot-inbox", "receipt": first["challenge_id"],
+        })
+        result = mcp_passkeys.handle("manage-complete", {
+            "ticket": revoke["ticket"], "credential": authenticator.approve(revoke["options"]),
+            "receipt": second["challenge_id"],
+        })
+        self.assertEqual(result["canceled"], 1)
+        self.assertEqual(mcp_auth.challenge_status(first["challenge_id"])["status"], "denied")
+        self.assertEqual(mcp_auth.challenge_status(second["challenge_id"])["status"], "awaiting_passkey")
+
     def test_audit_waits_for_bridge_echo_and_retries(self):
         self.begin()
         bridge = mock.Mock()
@@ -406,6 +422,38 @@ class PasskeyApprovalTests(unittest.TestCase):
             profile.update(branch="other")
             path.write_text(json.dumps(catalog))
             self.assertFalse(mcp_auth.gateway_grant(token, "clevos-music-taste")["active"])
+
+    def test_music_import_requires_the_catalog_admin_and_dies_when_policy_changes(self):
+        profile = {
+            "authority": "relay-gateway", "issuer": mcp_passkeys.ORIGIN + "/mcp",
+            "authentication": "passkey-approval", "subject": "service:music-import",
+            "endpoint": "https://pub1.relaygateway.net/api/mcp/clevos-music",
+            "audience": "clevos-music", "branch": "main", "label": "Import into Clevertree Music",
+            "scope": "music.import.write", "allowed_accounts": ["clevertree"],
+            "tools": ["music_import_sources", "music_import_prepare", "music_import_batch", "music_import_status"],
+        }
+        path = Path(os.environ["CLEVERTREE_LIVE_ROOT"]) / "mcp-services.json"
+        path.parent.mkdir(parents=True)
+        catalog = {"schema": "relay.mcp-services.v1", "services": {"music-import": profile}}
+        path.write_text(json.dumps(catalog))
+        with mock.patch.dict(os.environ, {"RELAY_MCP_REGISTRY_PATH": str(path), "RELAY_GATEWAY_GRANT_KEY": "fixture"}):
+            self.admins.add("clevertree")
+            wrong_admin = self.enroll()
+            authorized_admin = self.enroll("clevertree")
+            grant = self.rpc("mcp_auth_begin", {"service_id": "music-import", "approval_method": "passkey"})
+            request = {"challenge_id": grant["challenge_id"]}
+            options = mcp_passkeys.handle("approve-options", request)["options"]
+            with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "account_not_allowed"):
+                mcp_passkeys.handle("approve-complete", {**request, "credential": wrong_admin.approve(options)})
+            mcp_passkeys.handle("approve-complete", {**request, "credential": authorized_admin.approve(options)})
+            token = self.rpc("mcp_auth_redeem", {**request, "request_proof": grant["request_proof"]})["access_token"]
+            access = mcp_auth.gateway_grant(token, "clevos-music")
+            self.assertEqual(access["account"], "clevertree")
+            self.assertEqual(access["tools"], profile["tools"])
+            self.assertFalse(mcp_auth.gateway_grant(token, "clevos-music-taste")["active"])
+            profile["allowed_accounts"] = []
+            path.write_text(json.dumps(catalog))
+            self.assertFalse(mcp_auth.gateway_grant(token, "clevos-music")["active"])
 
     def test_myproblem_grant_has_its_own_consumer_and_tool(self):
         profile = {

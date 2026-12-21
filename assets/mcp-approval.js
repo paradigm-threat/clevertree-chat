@@ -19,6 +19,7 @@ const errors = {
   recovery_required: 'This administrator already has a passkey. Use SSH recovery to replace it.',
   rate_limited: 'Relay is busy. Try again in a few minutes.',
   credential_already_registered: 'This passkey is already registered.',
+  account_not_allowed: 'This passkey belongs to an administrator who cannot approve this request.',
   invalid_credential: 'The passkey could not be verified. Use an enrolled Relay administrator passkey and try again.',
 };
 
@@ -43,12 +44,24 @@ function renderGrants(services) {
     const item = document.createElement('li');
     const description = document.createElement('p');
     description.textContent = `${service.label} · ${service.scope} · ${service.active} active · ${service.pending} pending`;
-    const revoke = document.createElement('button');
-    revoke.type = 'button';
-    revoke.textContent = `Revoke ${service.label}`;
-    revoke.disabled = service.active + service.pending === 0;
-    revoke.addEventListener('click', () => manage('revoke', service));
-    item.append(description, revoke);
+    item.append(description);
+    if (service.requests?.length) {
+      const requests = document.createElement('ul');
+      for (const grant of service.requests) {
+        const row = document.createElement('li');
+        const detail = document.createElement('p');
+        detail.textContent = `Request ${grant.receipt} · ${grant.state}` + (grant.expires_at
+          ? ` · Expires ${new Date(grant.expires_at).toLocaleString()}` : '');
+        const revoke = document.createElement('button');
+        revoke.type = 'button';
+        revoke.textContent = grant.state === 'active' ? 'Revoke grant' : 'Cancel request';
+        revoke.setAttribute('aria-label', `${revoke.textContent} ${grant.receipt} for ${service.label}`);
+        revoke.addEventListener('click', () => manage('revoke', service, grant.receipt));
+        row.append(detail, revoke);
+        requests.append(row);
+      }
+      item.append(requests);
+    }
     return item;
   }));
   document.getElementById('grants').hidden = false;
@@ -56,15 +69,15 @@ function renderGrants(services) {
 
 let managing = false;
 
-async function manage(operation, service) {
+async function manage(operation, service, receipt = '') {
   if (managing) return;
   managing = true;
   error.textContent = '';
   status.textContent = service
-    ? `Verify your passkey to revoke ${service.label}.`
-    : 'Verify your passkey to review Inbox grants.';
+    ? `Verify your passkey to manage request ${receipt} for ${service.label}.`
+    : 'Verify your passkey to review Relay grants.';
   try {
-    const initial = await api('manage-options', { operation, service_id: service?.id || '' });
+    const initial = await api('manage-options', { operation, service_id: service?.id || '', receipt });
     const credential = await navigator.credentials.get({
       publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(initial.options),
     });
@@ -73,7 +86,7 @@ async function manage(operation, service) {
     renderGrants(result.services);
     status.textContent = service
       ? `${service.label}: ${result.revoked} sessions revoked and ${result.canceled} requests canceled.`
-      : 'Inbox grants loaded.';
+      : 'Relay grants loaded.';
     status.focus();
     button.hidden = true;
   } catch (err) {
@@ -86,7 +99,7 @@ async function manage(operation, service) {
 
 async function start() {
   if ([Boolean(enrollment), Boolean(request), management].filter(Boolean).length !== 1) {
-    instructions.textContent = 'Open the approval link from your app or use Manage Inbox grants.';
+    instructions.textContent = 'Open the approval link from your app or use Manage Relay grants.';
     return;
   }
   if (
@@ -100,8 +113,8 @@ async function start() {
 
   if (management) {
     document.getElementById('manage-link').hidden = true;
-    instructions.textContent = 'Verify an administrator passkey to see and revoke active Inbox grants.';
-    button.textContent = 'Review Inbox grants';
+    instructions.textContent = 'Verify an administrator passkey to see and revoke Relay grants.';
+    button.textContent = 'Review Relay grants';
     button.hidden = false;
     button.addEventListener('click', () => manage('list'));
     return;
@@ -117,6 +130,7 @@ async function start() {
     document.getElementById('request').textContent = initial.challenge_id;
     document.getElementById('service').textContent = initial.service;
     document.getElementById('scope').textContent = initial.scope;
+    document.getElementById('expires').textContent = initial.expires_at ? new Date(initial.expires_at).toLocaleString() : 'See request in your app';
     document.getElementById('review').hidden = false;
   }
   button.hidden = false;

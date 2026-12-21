@@ -144,8 +144,8 @@ def _pending(cid: str) -> dict:
     ):
         raise PasskeyError("request_unavailable")
     if record["service_id"] in service_registry.MAIL_SERVICES:
-        config = inbox_mailbox.assignment()
-        if config is None or inbox_mailbox.revision(config) != record.get("mailbox_revision"):
+        config = inbox_mailbox.scoped_assignment(record["service_id"])
+        if config is None or inbox_mailbox.scoped_revision(record["service_id"], config) != record.get("mailbox_revision"):
             raise PasskeyError("request_unavailable")
     return record
 
@@ -182,7 +182,7 @@ def _grant_summary() -> list[dict]:
         profile = service_registry.profile(service)
         rows[service] = {
             "id": service, "label": profile.get("label", "Grokbot Inbox"),
-            "scope": profile["scope"], "active": 0, "pending": 0,
+            "scope": profile["scope"], "active": 0, "pending": 0, "requests": [],
         }
     subjects = {service_registry.profile(id)["subject"]: id for id in rows}
     for path in (mcp_auth.auth_root() / "sessions").glob("*.json"):
@@ -191,11 +191,19 @@ def _grant_summary() -> list[dict]:
         if service in rows and not row.get("revoked") and row.get("expires_epoch", 0) > time.time():
             if active_credential(row.get("approver_credential")):
                 rows[service]["active"] += 1
+                receipt = row.get("challenge_id") or ""
+                if CHALLENGE_ID.fullmatch(receipt):
+                    rows[service]["requests"].append({
+                        "receipt": receipt, "state": "active", "expires_at": row.get("expires_at"),
+                    })
     for path in (mcp_auth.auth_root() / "challenges").glob("*.json"):
         row = mcp_auth._expire_challenge(mcp_auth._read_json(path) or {})
         service = row.get("service_id")
         if service in rows and row.get("status") in {mcp_auth.STATUS_PASSKEY_PENDING, mcp_auth.STATUS_PASSKEY_APPROVED}:
             rows[service]["pending"] += 1
+            rows[service]["requests"].append({
+                "receipt": row["challenge_id"], "state": "pending", "expires_at": row.get("expires_at"),
+            })
     return list(rows.values())
 
 
@@ -206,7 +214,10 @@ def _manage(action: str, data: dict) -> dict:
     if action == "manage-options":
         operation = data.get("operation")
         service = data.get("service_id", "")
-        if (operation, service) != ("list", "") and (
+        receipt = data.get("receipt", "")
+        if not isinstance(receipt, str) or (receipt and not CHALLENGE_ID.fullmatch(receipt)):
+            raise PasskeyError("invalid_request")
+        if (operation, service, receipt) != ("list", "", "") and (
             operation != "revoke" or service not in service_registry.scoped_services()
         ):
             raise PasskeyError("invalid_request")
@@ -222,7 +233,8 @@ def _manage(action: str, data: dict) -> dict:
         ticket = secrets.token_urlsafe(32)
         challenge = secrets.token_bytes(32)
         mcp_auth._write_json(_state() / f"manage-{mcp_auth._hash(ticket)}.json", {
-            "operation": operation, "service_id": service, "challenge": mcp_auth._base64url(challenge),
+            "operation": operation, "service_id": service, "receipt": receipt,
+            "challenge": mcp_auth._base64url(challenge),
             "expires": now + 120,
         })
         options = webauthn.generate_authentication_options(
@@ -242,6 +254,24 @@ def _manage(action: str, data: dict) -> dict:
         raise PasskeyError("request_unavailable")
     path.unlink()
     if row["operation"] == "revoke":
+        if row.get("receipt"):
+            receipt = row["receipt"]
+            pending = mcp_auth.get_challenge(receipt) or {}
+            if pending.get("service_id") != row["service_id"]:
+                raise PasskeyError("request_unavailable")
+            canceled = revoked = 0
+            if pending.get("status") in {mcp_auth.STATUS_PASSKEY_PENDING, mcp_auth.STATUS_PASSKEY_APPROVED}:
+                mcp_auth._cancel(mcp_auth._challenge_path(receipt), pending)
+                canceled = 1
+            else:
+                session_id = pending.get("session_id") or ""
+                if re.fullmatch(r"[a-f0-9]{32}", session_id):
+                    session_path = mcp_auth._session_path(session_id)
+                    session = mcp_auth._read_json(session_path) or {}
+                    if session.get("challenge_id") == receipt and not session.get("revoked"):
+                        mcp_auth._revoke_session(session_path, session)
+                        revoked = 1
+            return {"ok": True, "revoked": revoked, "canceled": canceled, "services": _grant_summary()}
         revoked = mcp_auth.revoke_inbox_service(row["service_id"])
         return {**revoked, "services": _grant_summary()}
     return {"ok": True, "services": _grant_summary()}
@@ -306,15 +336,26 @@ def handle(action: str, data: dict) -> dict:
                 service_registry.INBOX_ROLE: "List and preview one triage inbox",
                 service_registry.MAIL_ROLE: "List and preview the configured personal mailbox addresses",
                 service_registry.COORDINATOR_ROLE: "Start and track Inbox sign-in requests",
-                service_registry.GATEWAY_ROLE: f'Write {profile.get("audience", "")} via {", ".join(profile["tools"])}',
+                service_registry.GATEWAY_ROLE: (
+                    f'Import audio into {profile["audience"]} ({profile["branch"]})'
+                    if service == service_registry.MUSIC_IMPORT_SERVICE
+                    else f'Write {profile.get("audience", "")} via {", ".join(profile["tools"])}'
+                ),
             }[service_registry.role(service)]
             return {
                 "ok": True, "challenge_id": cid, "service": profile.get("label", "Grokbot Inbox"),
                 "scope": scope,
+                "expires_at": record.get("expires_at"),
                 "options": json.loads(webauthn.options_to_json(opts)),
             }
         account, principal_id, key = _verify(data.get("credential"), challenge)
         record = _pending(cid)  # Recheck expiry after signature verification.
+        if not service_registry.account_allowed(record["service_id"], account):
+            raise PasskeyError("account_not_allowed")
+        if record["service_id"] in service_registry.MAIL_SERVICES:
+            assignment = inbox_mailbox.scoped_assignment(record["service_id"])
+            if assignment is None or assignment[0] not in (None, account):
+                raise PasskeyError("account_not_allowed")
         record.update(
             status=mcp_auth.STATUS_PASSKEY_APPROVED, allowed_by=account,
             approver_principal=principal_id, approver_credential=key, passkey_challenge=None,

@@ -51,7 +51,9 @@ COORDINATOR = "grokbot-login-coordinator"
 COORDINATOR_ROLE = "login_coordinator"
 COORDINATOR_TOOLS = frozenset({"mcp_login_request", "mcp_login_status"})
 COORDINATED_SERVICES = ("clevertree-inbox",)
-GATEWAY_SERVICES = ("music-ratings", "music-index")
+MUSIC_IMPORT_SERVICE = "music-import"
+MUSIC_IMPORT_TOOLS = ["music_import_sources", "music_import_prepare", "music_import_batch", "music_import_status"]
+GATEWAY_SERVICES = ("music-ratings", "music-index", MUSIC_IMPORT_SERVICE)
 GATEWAY_ROLE = "relay_gateway_writer"
 MYPROBLEM_SERVICE = "myproblem-ticket-write"
 PRODUCT_WRITE_SERVICES = (*GATEWAY_SERVICES, MYPROBLEM_SERVICE)
@@ -106,6 +108,24 @@ def profile(service: str) -> dict | None:
             and isinstance(row.get("label"), str)
         ):
             return row
+    elif service == MUSIC_IMPORT_SERVICE:
+        accounts = row.get("allowed_accounts")
+        if (
+            row.get("authority") == "relay-gateway"
+            and row.get("issuer") == SERVICES[INBOX_SERVICE]["endpoint"]
+            and row.get("endpoint") == "https://pub1.relaygateway.net/api/mcp/clevos-music"
+            and row.get("audience") == "clevos-music"
+            and row.get("branch") == "main"
+            and row.get("authentication") == "passkey-approval"
+            and row.get("subject") == "service:" + service
+            and row.get("scope") == "music.import.write"
+            and row.get("tools") == MUSIC_IMPORT_TOOLS
+            and isinstance(accounts, list)
+            and len(accounts) == 1
+            and accounts[0] == "clevertree"
+            and isinstance(row.get("label"), str)
+        ):
+            return row
     elif service in GATEWAY_SERVICES:
         audience = row.get("audience")
         tools = row.get("tools")
@@ -128,6 +148,13 @@ def profile(service: str) -> dict | None:
     return None
 
 
+def account_allowed(service: str, account: str) -> bool:
+    if service != MUSIC_IMPORT_SERVICE:
+        return True
+    row = profile(service)
+    return row is not None and account in row["allowed_accounts"]
+
+
 def role(service: str) -> str:
     if service == INBOX_SERVICE:
         return INBOX_ROLE
@@ -148,4 +175,7 @@ def list_mcp_services() -> dict:
             entries.setdefault(key, row)
     if inbox_cutover():
         entries[INBOX_SERVICE]["authentication"] = "passkey-approval"
-    return {"ok": True, "services": [{"id": key, **entry} for key, entry in entries.items()]}
+    return {"ok": True, "services": [
+        {"id": key, **{field: value for field, value in entry.items() if field != "allowed_accounts"}}
+        for key, entry in entries.items()
+    ]}

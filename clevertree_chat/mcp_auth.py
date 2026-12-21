@@ -447,10 +447,10 @@ def begin_challenge(
     if service_id in service_registry.MAIL_SERVICES:
         if approval_method != "passkey" or durable:
             return {"ok": False, "error": "passkey_required"}
-        config = inbox_mailbox.assignment()
+        config = inbox_mailbox.scoped_assignment(service_id)
         if config is None:
             return {"ok": False, "error": "scoped_grant_unavailable"}
-        mailbox_revision = inbox_mailbox.revision(config)
+        mailbox_revision = inbox_mailbox.scoped_revision(service_id, config)
     if service_id == service_registry.INBOX_SERVICE and (durable or inbox_triage.queue() is None):
         return {"ok": False, "error": "scoped_grant_unavailable"}
     if not _rate_ok():
@@ -631,6 +631,7 @@ def _mint_session_locked(
     challenge_id: str = "",
     auth_via: str = "irc_session",
     mailbox_revision: str | None = None,
+    mailbox_account: str | None = None,
     approver_credential: str | None = None,
     service_id: str | None = None,
     gateway_account: str | None = None,
@@ -652,6 +653,7 @@ def _mint_session_locked(
         "agent_label": agent_label or None,
         "auth_via": auth_via,
         "mailbox_revision": mailbox_revision,
+        "mailbox_account": mailbox_account,
         "created_at": _utc_iso(now),
         "expires_at": _utc_iso(now + SESSION_TTL_S),
         "expires_epoch": now + SESSION_TTL_S,
@@ -806,12 +808,16 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str) -> dict[str,
         service_id = ch["service_id"]
         mailbox_revision = ch.get("mailbox_revision")
         is_mailbox = service_id in service_registry.MAIL_SERVICES
+        mailbox_account = None
         if is_mailbox:
-            config = inbox_mailbox.assignment()
-            if config is None or inbox_mailbox.revision(config) != mailbox_revision:
+            config = inbox_mailbox.scoped_assignment(service_id)
+            if config is None or inbox_mailbox.scoped_revision(service_id, config) != mailbox_revision:
                 return {"ok": False, "error": "mailbox_access_unavailable"}
+            mailbox_account = config[0]
+            if mailbox_account is not None and mailbox_account != ch.get("allowed_by"):
+                return {"ok": False, "error": "approval_revoked"}
         profile = service_registry.profile(service_id)
-        if not profile:
+        if not profile or not service_registry.account_allowed(service_id, ch.get("allowed_by", "")):
             return {"ok": False, "error": "scoped_grant_unavailable"}
         role = service_registry.role(service_id)
         gateway = role == service_registry.GATEWAY_ROLE
@@ -827,7 +833,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str) -> dict[str,
         }[role]
         minted = _mint_session_locked(
             subject, role=role, repos=[], challenge_id=challenge_id, auth_via=source,
-            mailbox_revision=mailbox_revision, approver_credential=ch["approver_credential"],
+            mailbox_revision=mailbox_revision, mailbox_account=mailbox_account, approver_credential=ch["approver_credential"],
             service_id=service_id, gateway_account=account, gateway_policy=ch.get("gateway_policy"),
         )
         ch.update(
@@ -850,13 +856,16 @@ def gateway_grant(token: str, audience: str, *, authority: str = "relay-gateway"
     profile = service_registry.profile(service_id)
     account = principal.get("gateway_account")
     if (
-        not profile or not account or profile.get("audience") != audience or profile.get("authority") != authority
+        not profile or not account or not service_registry.account_allowed(service_id, account)
+        or profile.get("audience") != audience or profile.get("authority") != authority
         or principal.get("gateway_policy") != _gateway_revision(profile)
     ):
         return {"active": False}
     return {
         "active": True, "account": account, "repo": audience, "branch": profile.get("branch"),
-        "tool": profile["tools"][0], "scope": profile["scope"],
+        **({"tools": profile["tools"]} if service_id == service_registry.MUSIC_IMPORT_SERVICE
+           else {"tool": profile["tools"][0]}),
+        "scope": profile["scope"],
     }
 
 
@@ -1025,6 +1034,7 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
                 "authenticated": True,
                 "auth_via": s.get("auth_via") or "irc_session",
                 "mailbox_revision": s.get("mailbox_revision"),
+                "mailbox_account": s.get("mailbox_account"),
                 "session_id": s.get("session_id"),
                 "service_id": s.get("service_id"),
                 "gateway_account": s.get("gateway_account"),
