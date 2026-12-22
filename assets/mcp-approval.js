@@ -38,6 +38,54 @@ async function api(action, fields) {
   return payload;
 }
 
+function decodeBase64url(value) {
+  return Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
+}
+
+function encodeBase64url(buffer) {
+  return btoa(Array.from(new Uint8Array(buffer), byte => String.fromCharCode(byte)).join(''))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function publicKeyOptions(options, creating = false) {
+  if (creating && PublicKeyCredential.parseCreationOptionsFromJSON) {
+    return PublicKeyCredential.parseCreationOptionsFromJSON(options);
+  }
+  if (!creating && PublicKeyCredential.parseRequestOptionsFromJSON) {
+    return PublicKeyCredential.parseRequestOptionsFromJSON(options);
+  }
+  // Relay options use binary challenges, user IDs and credential descriptor IDs.
+  const result = { ...options, challenge: decodeBase64url(options.challenge) };
+  if (creating) result.user = { ...options.user, id: decodeBase64url(options.user.id) };
+  const descriptors = creating ? 'excludeCredentials' : 'allowCredentials';
+  if (options[descriptors]) {
+    result[descriptors] = options[descriptors].map(entry => ({ ...entry, id: decodeBase64url(entry.id) }));
+  }
+  return result;
+}
+
+function credentialJSON(credential) {
+  if (credential.toJSON) return credential.toJSON();
+  const response = credential.response;
+  const fields = { clientDataJSON: encodeBase64url(response.clientDataJSON) };
+  if (response.attestationObject) {
+    fields.attestationObject = encodeBase64url(response.attestationObject);
+    if (response.getTransports) fields.transports = response.getTransports();
+  } else {
+    fields.authenticatorData = encodeBase64url(response.authenticatorData);
+    fields.signature = encodeBase64url(response.signature);
+    if (response.userHandle) fields.userHandle = encodeBase64url(response.userHandle);
+  }
+  return { id: credential.id, type: credential.type, rawId: encodeBase64url(credential.rawId), response: fields };
+}
+
+function passkeyError(error, creating = false) {
+  if (error.name !== 'NotAllowedError') return error.message;
+  return creating
+    ? 'Passkey setup was canceled or timed out. Try again and follow your device’s instructions to save it.'
+    : 'No passkey was selected. Try again in the browser and password manager where you saved the Relay passkey, or choose another device when prompted.';
+}
+
 function renderGrants(services) {
   const list = document.getElementById('grant-list');
   list.replaceChildren(...services.map(service => {
@@ -79,10 +127,10 @@ async function manage(operation, service, receipt = '') {
   try {
     const initial = await api('manage-options', { operation, service_id: service?.id || '', receipt });
     const credential = await navigator.credentials.get({
-      publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(initial.options),
+      publicKey: publicKeyOptions(initial.options),
     });
     if (!credential) throw new Error('Passkey verification was canceled.');
-    const result = await api('manage-complete', { ticket: initial.ticket, credential: credential.toJSON() });
+    const result = await api('manage-complete', { ticket: initial.ticket, credential: credentialJSON(credential) });
     renderGrants(result.services);
     status.textContent = service
       ? `${service.label}: ${result.revoked} sessions revoked and ${result.canceled} requests canceled.`
@@ -91,7 +139,7 @@ async function manage(operation, service, receipt = '') {
     button.hidden = true;
   } catch (err) {
     status.textContent = '';
-    error.textContent = err.name === 'NotAllowedError' ? 'Passkey verification was canceled or timed out. Try again.' : err.message;
+    error.textContent = passkeyError(err);
   } finally {
     managing = false;
   }
@@ -102,11 +150,8 @@ async function start() {
     instructions.textContent = 'Open the approval link from your app or use Manage Relay grants.';
     return;
   }
-  if (
-    !window.PublicKeyCredential || !navigator.credentials ||
-    (enrollment ? !PublicKeyCredential.parseCreationOptionsFromJSON : !PublicKeyCredential.parseRequestOptionsFromJSON) ||
-    !PublicKeyCredential.prototype.toJSON
-  ) {
+  if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials?.get ||
+      (enrollment && !navigator.credentials.create)) {
     instructions.textContent = 'Open this link in a current browser that supports passkeys.';
     return;
   }
@@ -141,10 +186,10 @@ async function start() {
     status.textContent = 'Waiting for passkey verification…';
     try {
       const credential = enrollment
-        ? await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(initial.options) })
-        : await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(initial.options) });
+        ? await navigator.credentials.create({ publicKey: publicKeyOptions(initial.options, true) })
+        : await navigator.credentials.get({ publicKey: publicKeyOptions(initial.options) });
       if (!credential) throw new Error('Passkey verification was canceled.');
-      await api(mode + '-complete', { ...input, credential: credential.toJSON() });
+      await api(mode + '-complete', { ...input, credential: credentialJSON(credential) });
       status.textContent = enrollment
         ? 'Administrator passkey enrolled.'
         : 'Approved. Return to your app to complete the pairing.';
@@ -152,7 +197,7 @@ async function start() {
       button.hidden = true;
     } catch (err) {
       status.textContent = '';
-      error.textContent = err.name === 'NotAllowedError' ? 'Passkey verification was canceled or timed out. Try again.' : err.message;
+      error.textContent = passkeyError(err, Boolean(enrollment));
       button.removeAttribute('aria-disabled');
     }
   });

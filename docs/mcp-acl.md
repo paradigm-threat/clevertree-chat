@@ -145,9 +145,9 @@ Grokbot Inbox is a dedicated read-only connector grant. Provision a private dire
 
 Scoped Inbox requests and explicitly public legacy requests (`public: true`) emit requested, approved, active, and denied lifecycle messages to `#staff`, even when staff approve by private message. Events contain the challenge ID, registered service, and role. Delivery uses the existing connected IRC bridge. The private proof, approval code, bearer, and mailbox content are excluded from channel messages.
 
-### Approve a Grokbot Inbox request from Android
+### Approve a Relay request with a passkey
 
-Relay administrators can enroll a phone passkey and approve Grokbot Inbox pairing in Chrome on Android. Relay continues to publish the request, approval, and activation to `#staff` through its IRC bridge. Inbox sessions expire after four hours. The first successful administrator enrollment permanently switches Inbox pairing to passkeys. QuizGate continues to use its existing email/UUID credentials and endpoint.
+Relay administrators can approve Grokbot Inbox pairing from a browser with WebAuthn. The phone can open the approval link directly, or a desktop browser can use its built-in option to scan a QR code with a nearby phone that holds the passkey. Relay continues to publish the request, approval, and activation to `#staff` through its IRC bridge. Inbox sessions expire after four hours. The first successful administrator enrollment permanently switches Inbox pairing to passkeys. QuizGate continues to use its existing email/UUID credentials and endpoint.
 
 1. Deploy this release and install its Python requirements. Set `CLEVERTREE_MCP_PASSKEY_APPROVAL=1` in the Chat Host service environment and restart that service. The approval origin is `https://api.clevertree.chat`.
 2. On the Relay host, use an account listed under **Administrators** in the active staff configuration. From the deployed app directory, run the following command with the **same** `CLEVERTREE_LIVE_ROOT` and staff configuration as Chat Host:
@@ -163,6 +163,8 @@ Relay administrators can enroll a phone passkey and approve Grokbot Inbox pairin
 3. In the dedicated Grokbot Inbox connection, call `mcp_auth_begin` with `{"service_id":"grokbot-inbox","approval_method":"passkey"}`. Save the returned `request_proof` privately and show the user only the `approval_url` and `challenge_id`.
 4. On your phone, open the approval URL, compare the displayed request ID with Grokbot's request, confirm the connector and scope, then tap **Approve with a passkey**. The phone verifies you using its screen lock or biometrics.
 5. In Grokbot, poll `mcp_auth_status` until it returns `passkey_approved`, then call `mcp_auth_redeem` with the original `challenge_id` and `request_proof` before the request expires. Store the returned bearer privately and use it for `inbox_triage_list` and `inbox_triage_preview`.
+
+If the browser says no passkeys are available, open the approval link using the password manager and account where you saved the passkey, or choose another device in the system picker. A passkey enrolled at `api.clevertree.chat` works for that origin. Music staging uses `music-stage.pub1.relaygateway.net` and its own enrollment. If the enrolled passkey is unavailable on every device, use the pinned SSH recovery procedure below.
 
 ### Inbox cutover and recovery
 
