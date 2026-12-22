@@ -71,7 +71,9 @@ def enabled() -> bool:
     if os.environ.get("CLEVERTREE_MCP_PASSKEY_APPROVAL") != "1":
         return False
     try:
-        import webauthn  # noqa: F401
+        # A directory without a readable __init__.py can import as an empty namespace.
+        from webauthn import generate_registration_options  # noqa: F401
+        from webauthn.helpers.structs import UserVerificationRequirement  # noqa: F401
     except ImportError:
         return False
     return True

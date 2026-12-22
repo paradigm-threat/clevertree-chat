@@ -120,6 +120,17 @@ class PasskeyApprovalTests(unittest.TestCase):
         self.assertEqual(grant["approval_url"], mcp_passkeys.PAGE_URL + "#request=" + grant["challenge_id"])
         return grant
 
+    def test_unreadable_webauthn_namespace_is_not_available(self):
+        import sys
+        from types import ModuleType
+
+        with mock.patch.dict(sys.modules, {"webauthn": ModuleType("webauthn")}):
+            self.assertFalse(mcp_passkeys.enabled())
+            response = self.rpc("mcp_auth_begin", {
+                "service_id": "grokbot-inbox", "approval_method": "passkey",
+            })
+        self.assertEqual(response["error"], "passkeys_unavailable")
+
     def test_phone_confirmation_delivers_only_one_scoped_bearer(self):
         authenticator = self.enroll()
         grant = self.begin()
