@@ -28,6 +28,7 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "mail_read": ("id",),
     "inbox_triage_preview": ("id",),
     "inbox_mail_preview": ("id",),
+    "inbox_mail_asset": ("id", "url", "kind"),
     "mail_mark_read": ("id",),
     "set_agent_cursor": ("agent_id", "cursor"),
     "mcp_auth_status": ("challenge_id",),
@@ -1686,6 +1687,7 @@ TOOL_DISPATCH: dict[str, Any] = {
     "inbox_triage_list": inbox_triage.list_messages,
     "inbox_mail_list": inbox_mailbox.list_messages,
     "inbox_mail_preview": inbox_mailbox.preview,
+    "inbox_mail_asset": inbox_mailbox.preview_asset,
     "inbox_triage_preview": inbox_triage.preview,
     "mail_list": mail_list,
     "mail_read": mail_read,
@@ -1784,7 +1786,8 @@ def tool_schemas() -> list[dict[str, Any]]:
         "irc_resync": "[fleet.manage] IRC mesh RESYNC on #relay (default tip catch-up; no SSH).",
         "list_mcp_services": "List registered service endpoints and authentication methods.",
         "inbox_mail_list": "List the newest messages delivered to your assigned personal mailbox addresses.",
-        "inbox_mail_preview": "Read plain text from an assigned message without marking it read.",
+        "inbox_mail_preview": "Read an assigned message without marking it read.",
+        "inbox_mail_asset": "Load an approved display resource referenced in a personal Inbox message.",
         "inbox_triage_list": "List metadata in the assigned Grokbot triage inbox.",
         "inbox_triage_preview": "Preview an assigned triage message without changing read state.",
         "mail_list": "[admin] Email inbox list.",
@@ -1896,7 +1899,11 @@ def tool_schemas() -> list[dict[str, Any]]:
             "cursor": {"type": "string", "description": "The next_cursor from the previous page."},
             "received_after": {"type": "string", "format": "date-time", "description": "Exclusive delivery time. Reuse this filter for subsequent pages."},
         },
-        "inbox_mail_preview": {"id": {"type": "string"}},
+        "inbox_mail_preview": {"id": {"type": "string"}, "include_html": {"type": "boolean"}},
+        "inbox_mail_asset": {
+            "id": {"type": "string"}, "url": {"type": "string"},
+            "kind": {"type": "string", "enum": ["image", "stylesheet"]},
+        },
         "mail_mark_read": {"id": {"type": "string"}},
         "write_drain_report": {"date": {"type": "string"}, "body": {"type": "string"}},
         "get_drain_report": {"date": {"type": "string"}},
@@ -2018,7 +2025,7 @@ def tool_schemas() -> list[dict[str, Any]]:
             annotations["scope"] = "inbox.triage.read"
         elif name in service_registry.COORDINATOR_TOOLS:
             annotations["scope"] = "login.request"
-        elif name in service_registry.MAIL_TOOLS:
+        elif name in service_registry.MAIL_TOOLS or name == service_registry.MAIL_ASSET_TOOL:
             annotations["scope"] = "inbox.mail.read"
         elif name in admin:
             annotations["scope"] = "admin"
@@ -2083,7 +2090,7 @@ def call_tool(
             out["hint"] = gate["hint"]
         return out
     fn = TOOL_DISPATCH[name]
-    if name in service_registry.MAIL_TOOLS or name in service_registry.COORDINATOR_TOOLS:
+    if name in service_registry.MAIL_TOOLS or name == service_registry.MAIL_ASSET_TOOL or name in service_registry.COORDINATOR_TOOLS:
         args["principal"] = principal
     if name == "list_approvals":
         args["principal"] = principal

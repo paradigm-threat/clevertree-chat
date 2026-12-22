@@ -20,6 +20,7 @@ MAX_ROWS = 100
 MAX_HEADERS = 65536
 MAX_MESSAGE = 1024 * 1024
 MAX_BODY = 16000
+MAX_HTML = 200_000
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})")
 
@@ -91,7 +92,7 @@ def _recipient(stream) -> str:
 
 def _read(
     folder: Path, name: str, config: tuple[Path, frozenset[str]], *,
-    body: bool, expected_mtime: int | None = None,
+    body: bool, expected_mtime: int | None = None, include_html: bool = False,
 ) -> dict | None:
     # Never accept path separators or dot pseudo-entries. Pin the directory descriptor too.
     if not isinstance(name, str) or not MESSAGE_ID.fullmatch(name) or name in {".", ".."}:
@@ -130,6 +131,14 @@ def _read(
                     text = part.get_content()
                     item["body"] = text[:MAX_BODY]
                     item["body_truncated"] = len(text) > MAX_BODY
+                if include_html:
+                    html_part = parsed.get_body(preferencelist=("html",))
+                    if html_part is not None and html_part.get_content_type() == "text/html":
+                        html = html_part.get_content()
+                        if len(html) <= MAX_HTML:
+                            item["html"] = html
+                        else:
+                            item["html_omitted"] = True
         return item
     except (OSError, ValueError, LookupError, TypeError):
         return None
@@ -235,12 +244,28 @@ def list_messages(
     return {"ok": True, "messages": rows, "next_cursor": next_cursor}
 
 
-def preview(*, id: str, principal: dict) -> dict:
+def preview(*, id: str, principal: dict, include_html: bool = False) -> dict:
     config = _authorized(principal)
     if config is None:
         return {"ok": False, "error": "mailbox_access_unavailable"}
     for folder in ("new", "cur"):
-        item = _read(config[0] / folder, id, config, body=True)
+        rich = include_html is True and principal.get('service_id') == 'clevertree-inbox'
+        item = _read(config[0] / folder, id, config, body=True, include_html=rich)
         if item:
             return {"ok": True, "message": item}
     return {"ok": False, "error": "not_found"}
+
+
+def preview_asset(*, id: str, url: str, kind: str, principal: dict) -> dict:
+    from clevertree_chat import inbox_asset
+
+    if principal.get("service_id") != "clevertree-inbox":
+        return {"ok": False, "error": "mailbox_scope_required"}
+    if kind not in ("image", "stylesheet") or not isinstance(url, str) or len(url) > 4096:
+        return {"ok": False, "error": "invalid_mail_asset"}
+    result = preview(id=id, principal=principal, include_html=True)
+    if not result["ok"]:
+        return result
+    if not inbox_asset.referenced(result["message"], url, kind):
+        return {"ok": False, "error": "mail_asset_not_referenced"}
+    return inbox_asset.fetch(url, kind)
