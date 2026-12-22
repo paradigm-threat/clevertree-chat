@@ -47,6 +47,8 @@ PUBLIC_READ_TOOLS = frozenset(
         "mcp_auth_status",
         "mcp_auth_complete",
         "mcp_auth_redeem",
+        "mcp_auth_resume_inbox",
+        "mcp_auth_forget_inbox",
         # Fleet observe (sanitized for anonymous callers).
         "fleet_snapshot",
         "fleet_drift",
@@ -99,7 +101,7 @@ ADMIN_ONLY_TOOLS = frozenset(
 )
 
 _SECRET_RE = re.compile(
-    r"(?i)(api[_-]?key|request[_-]?proof|secret|token|password|authorization|bearer)\s*[:=]\s*\S+"
+    r"(?i)(api[_-]?key|request[_-]?proof|remember[_-]?credential|secret|token|password|authorization|bearer)\s*[:=]\s*\S+"
 )
 _BEARER_RE = re.compile(r"(?i)bearer\s+[a-z0-9._\-]{12,}")
 
@@ -120,7 +122,7 @@ def redact_obj(value: Any) -> Any:
         out: dict[str, Any] = {}
         for k, v in value.items():
             kl = str(k).lower()
-            if any(s in kl for s in ("token", "secret", "password", "authorization", "api_key", "request_proof")):
+            if any(s in kl for s in ("token", "secret", "password", "authorization", "api_key", "request_proof", "remember_credential")):
                 out[k] = "[REDACTED]"
             else:
                 out[k] = redact_obj(v)

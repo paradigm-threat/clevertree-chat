@@ -190,13 +190,14 @@ def _grant_summary() -> list[dict]:
     for path in (mcp_auth.auth_root() / "sessions").glob("*.json"):
         row = mcp_auth._read_json(path) or {}
         service = row.get("service_id") or subjects.get(row.get("subject"))
-        if service in rows and not row.get("revoked") and row.get("expires_epoch", 0) > time.time():
+        expiry = max(row.get("expires_epoch", 0), row.get("remember_until_epoch", 0))
+        if service in rows and not row.get("revoked") and expiry > time.time():
             if active_credential(row.get("approver_credential")):
                 rows[service]["active"] += 1
                 receipt = row.get("challenge_id") or ""
                 if CHALLENGE_ID.fullmatch(receipt):
                     rows[service]["requests"].append({
-                        "receipt": receipt, "state": "active", "expires_at": row.get("expires_at"),
+                        "receipt": receipt, "state": "active", "expires_at": mcp_auth._utc_iso(expiry),
                     })
     for path in (mcp_auth.auth_root() / "challenges").glob("*.json"):
         row = mcp_auth._expire_challenge(mcp_auth._read_json(path) or {})
@@ -258,21 +259,22 @@ def _manage(action: str, data: dict) -> dict:
     if row["operation"] == "revoke":
         if row.get("receipt"):
             receipt = row["receipt"]
-            pending = mcp_auth.get_challenge(receipt) or {}
-            if pending.get("service_id") != row["service_id"]:
-                raise PasskeyError("request_unavailable")
-            canceled = revoked = 0
-            if pending.get("status") in {mcp_auth.STATUS_PASSKEY_PENDING, mcp_auth.STATUS_PASSKEY_APPROVED}:
-                mcp_auth._cancel(mcp_auth._challenge_path(receipt), pending)
-                canceled = 1
-            else:
-                session_id = pending.get("session_id") or ""
-                if re.fullmatch(r"[a-f0-9]{32}", session_id):
-                    session_path = mcp_auth._session_path(session_id)
-                    session = mcp_auth._read_json(session_path) or {}
-                    if session.get("challenge_id") == receipt and not session.get("revoked"):
-                        mcp_auth._revoke_session(session_path, session)
-                        revoked = 1
+            with mcp_auth._lock():
+                pending = mcp_auth.get_challenge(receipt) or {}
+                if pending.get("service_id") != row["service_id"]:
+                    raise PasskeyError("request_unavailable")
+                canceled = revoked = 0
+                if pending.get("status") in {mcp_auth.STATUS_PASSKEY_PENDING, mcp_auth.STATUS_PASSKEY_APPROVED}:
+                    mcp_auth._cancel(mcp_auth._challenge_path(receipt), pending)
+                    canceled = 1
+                else:
+                    session_id = pending.get("session_id") or ""
+                    if re.fullmatch(r"[a-f0-9]{32}", session_id):
+                        session_path = mcp_auth._session_path(session_id)
+                        session = mcp_auth._read_json(session_path) or {}
+                        if session.get("challenge_id") == receipt and not session.get("revoked"):
+                            mcp_auth._revoke_session(session_path, session)
+                            revoked = 1
             return {"ok": True, "revoked": revoked, "canceled": canceled, "services": _grant_summary()}
         revoked = mcp_auth.revoke_inbox_service(row["service_id"])
         return {**revoked, "services": _grant_summary()}

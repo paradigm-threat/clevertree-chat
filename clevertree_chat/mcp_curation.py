@@ -33,6 +33,8 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "mcp_auth_status": ("challenge_id",),
     "mcp_auth_complete": ("challenge_id", "code"),
     "mcp_auth_redeem": ("challenge_id", "request_proof"),
+    "mcp_auth_resume_inbox": ("remember_credential",),
+    "mcp_auth_forget_inbox": ("remember_credential",),
     "mcp_login_request": ("service_id", "device_proof_hash"),
     "mcp_login_status": ("challenge_id",),
     "flag_translations": ("target_lang", "message_ids"),
@@ -1525,10 +1527,22 @@ def mcp_login_status(*, challenge_id: str, principal: dict) -> dict[str, Any]:
     }
 
 
-def mcp_auth_redeem(*, challenge_id: str, request_proof: str) -> dict[str, Any]:
+def mcp_auth_redeem(*, challenge_id: str, request_proof: str, remember_mac: bool = False) -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
-    return mcp_auth.redeem_passkey_challenge(challenge_id, request_proof)
+    return mcp_auth.redeem_passkey_challenge(challenge_id, request_proof, remember_mac=remember_mac)
+
+
+def mcp_auth_resume_inbox(*, remember_credential: str) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    return mcp_auth.resume_inbox(remember_credential)
+
+
+def mcp_auth_forget_inbox(*, remember_credential: str) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    return mcp_auth.forget_inbox(remember_credential)
 
 
 def get_drain_report(*, date: str = "") -> dict[str, Any]:
@@ -1686,6 +1700,8 @@ TOOL_DISPATCH: dict[str, Any] = {
     "mcp_auth_status": mcp_auth_status,
     "mcp_auth_complete": mcp_auth_complete,
     "mcp_auth_redeem": mcp_auth_redeem,
+    "mcp_auth_resume_inbox": mcp_auth_resume_inbox,
+    "mcp_auth_forget_inbox": mcp_auth_forget_inbox,
     "mcp_login_request": mcp_login_request,
     "mcp_login_status": mcp_login_status,
 }
@@ -1794,6 +1810,8 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mcp_login_request": "Start an approved client login with a digest supplied by the receiving device.",
         "mcp_login_status": "Check an Inbox request started by this coordinator session.",
         "mcp_auth_redeem": "Redeem a verified passkey approval using the private requester proof.",
+        "mcp_auth_resume_inbox": "Renew personal Inbox access using a remembered Mac credential.",
+        "mcp_auth_forget_inbox": "Revoke a remembered Mac and its Inbox session.",
         "mcp_auth_complete": (
             "Exchange challenge_id + Fleet/IRC code for short-lived Bearer. Public."
         ),
@@ -1929,7 +1947,10 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mcp_auth_redeem": {
             "challenge_id": {"type": "string"},
             "request_proof": {"type": "string"},
+            "remember_mac": {"type": "boolean", "description": "Issue a remembered credential for Clevertree Inbox."},
         },
+        "mcp_auth_resume_inbox": {"remember_credential": {"type": "string"}},
+        "mcp_auth_forget_inbox": {"remember_credential": {"type": "string"}},
         "mcp_auth_complete": {
             "request_proof": {"type": "string", "description": "Private proof returned when a scoped request was created."},
             "challenge_id": {"type": "string"},
@@ -1984,13 +2005,14 @@ def tool_schemas() -> list[dict[str, Any]]:
             "assessment_id": {"type": "string"},
         },
     }
+    changes_session = {"mcp_auth_resume_inbox", "mcp_auth_forget_inbox"}
     required_map = {k: list(v) for k, v in TOOL_REQUIRED_ARGS.items()}
     tools = []
     for name, description in desc.items():
         schema_props = props.get(name) or {}
         annotations: dict[str, Any] = {
-            "readOnlyHint": name not in write and name not in admin and name not in assess_write,
-            "destructiveHint": name in write or name in admin,
+            "readOnlyHint": name not in write | admin | assess_write | changes_session,
+            "destructiveHint": name in write or name in admin or name == "mcp_auth_forget_inbox",
         }
         if name in service_registry.INBOX_TOOLS:
             annotations["scope"] = "inbox.triage.read"
@@ -2105,9 +2127,12 @@ def call_tool(
             safe["request_proof"] = proof
             return safe
         preserve_token = None
-        if name in {"mcp_auth_complete", "mcp_auth_redeem"} and result.get("access_token"):
+        if name in {"mcp_auth_complete", "mcp_auth_redeem", "mcp_auth_resume_inbox"} and result.get("access_token"):
             preserve_token = result.get("access_token")
+        remember_credential = result.get("remember_credential") if name == "mcp_auth_redeem" else None
         result = mcp_acl.redact_obj(result)
+        if remember_credential:
+            result["remember_credential"] = remember_credential
         if preserve_token:
             result["access_token"] = preserve_token
         result.setdefault("ok", True)

@@ -404,6 +404,58 @@ class PasskeyApprovalTests(unittest.TestCase):
             })["error"], "invalid_request_proof")
             device = self.rpc("mcp_auth_redeem", {**request, "request_proof": proof})
             self.assertEqual(device["role"], "inbox_mail_reader")
+            self.assertNotIn("remember_credential", device)
+
+    def test_remembered_mac_renews_expired_access_and_is_revocable_by_receipt(self):
+        root = Path(os.environ["CLEVERTREE_LIVE_ROOT"])
+        for folder in ("new", "cur"):
+            (root / "mail" / folder).mkdir(parents=True)
+        catalog = root / "mcp-services.json"
+        catalog.write_text(json.dumps({"schema": "relay.mcp-services.v1", "services": {}}))
+        with mock.patch.dict(os.environ, {
+            "RELAY_MCP_REGISTRY_PATH": str(catalog),
+            "CLEVERTREE_PERSONAL_MAILDIR": str(root / "mail"),
+            "CLEVERTREE_PERSONAL_MAIL_ADDRESSES": "ari@example.org",
+        }):
+            authenticator = self.enroll()
+            grant = self.rpc("mcp_auth_begin", {
+                "service_id": "clevertree-inbox", "approval_method": "passkey",
+            })
+            request = {"challenge_id": grant["challenge_id"]}
+            options = mcp_passkeys.handle("approve-options", request)["options"]
+            mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options)})
+            session = self.rpc("mcp_auth_redeem", {
+                **request, "request_proof": grant["request_proof"], "remember_mac": True,
+            })
+            credential = session["remember_credential"]
+            args = {"remember_credential": credential}
+            self.assertIsNone(mcp_auth.resolve_session_token(credential))
+            record = mcp_auth._session_path(session["session_id"])
+            self.assertNotIn(credential, record.read_text())
+            self.assertNotIn(credential, str(mcp_auth._pending_receipts()))
+            row = mcp_auth._read_json(record)
+            deadline = row["remember_until_epoch"]
+            row["expires_epoch"] = 0
+            mcp_auth._write_json(record, row)
+            self.assertIsNone(mcp_auth.resolve_session_token(session["access_token"]))
+            summary = next(s for s in mcp_passkeys._grant_summary() if s["id"] == "clevertree-inbox")
+            self.assertEqual(summary["requests"][0]["receipt"], grant["challenge_id"])
+            renewed = self.rpc("mcp_auth_resume_inbox", args)
+            self.assertEqual(renewed["session_id"], session["session_id"])
+            self.assertEqual(mcp_auth._read_json(record)["remember_until_epoch"], deadline)
+            self.assertNotIn("remember_credential", renewed)
+            self.assertTrue(self.rpc("inbox_mail_list", token=renewed["access_token"])["ok"])
+            self.assertFalse(self.rpc("mail_list", token=renewed["access_token"])["ok"])
+
+            manage = mcp_passkeys.handle("manage-options", {
+                "operation": "revoke", "service_id": "clevertree-inbox", "receipt": grant["challenge_id"],
+            })
+            self.assertEqual(mcp_passkeys.handle("manage-complete", {
+                "ticket": manage["ticket"], "credential": authenticator.approve(manage["options"], count=2),
+            })["revoked"], 1)
+            self.assertIsNone(mcp_auth.resolve_session_token(renewed["access_token"]))
+            self.assertEqual(self.rpc("mcp_auth_resume_inbox", args)["error"], "remembered_mac_unavailable")
+            self.assertTrue(self.rpc("mcp_auth_forget_inbox", args)["ok"])
 
     def test_gateway_grant_has_one_repo_tool_actor_and_immutable_policy(self):
         profile = {
