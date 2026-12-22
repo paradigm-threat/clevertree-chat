@@ -348,6 +348,8 @@ def handle(action: str, data: dict) -> dict:
             }[service_registry.role(service)]
             if service == "clevertree-inbox" and record.get("mail_mark_read") is True:
                 scope += "; mark individual messages as read"
+                if record.get("mail_mark_unread") is True:
+                    scope += " or unread"
             return {
                 "ok": True, "challenge_id": cid, "service": profile.get("label", "Grokbot Inbox"),
                 "scope": scope,

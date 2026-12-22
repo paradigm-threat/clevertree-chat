@@ -30,6 +30,7 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "inbox_mail_preview": ("id",),
     "inbox_mail_asset": ("id", "url", "kind"),
     "inbox_mail_mark_read": ("id",),
+    "inbox_mail_mark_unread": ("id",),
     "mail_mark_read": ("id",),
     "set_agent_cursor": ("agent_id", "cursor"),
     "mcp_auth_status": ("challenge_id",),
@@ -1474,6 +1475,7 @@ def mcp_auth_begin(
     public: bool = False,
     approval_method: str = "irc",
     allow_mark_read: bool = False,
+    allow_mark_unread: bool = False,
 ) -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
@@ -1485,6 +1487,7 @@ def mcp_auth_begin(
         public=public is True,
         approval_method=approval_method,
         allow_mark_read=allow_mark_read,
+        allow_mark_unread=allow_mark_unread,
     )
 
 
@@ -1692,6 +1695,7 @@ TOOL_DISPATCH: dict[str, Any] = {
     "inbox_mail_preview": inbox_mailbox.preview,
     "inbox_mail_asset": inbox_mailbox.preview_asset,
     "inbox_mail_mark_read": inbox_mailbox.mark_read,
+    "inbox_mail_mark_unread": inbox_mailbox.mark_unread,
     "inbox_triage_preview": inbox_triage.preview,
     "mail_list": mail_list,
     "mail_read": mail_read,
@@ -1793,6 +1797,7 @@ def tool_schemas() -> list[dict[str, Any]]:
         "inbox_mail_preview": "Read an assigned message without marking it read.",
         "inbox_mail_asset": "Load an approved display resource referenced in a personal Inbox message.",
         "inbox_mail_mark_read": "Mark one assigned Inbox message as read after passkey approval.",
+        "inbox_mail_mark_unread": "Mark one assigned Inbox message as unread after passkey approval.",
         "inbox_triage_list": "List metadata in the assigned Grokbot triage inbox.",
         "inbox_triage_preview": "Preview an assigned triage message without changing read state.",
         "mail_list": "[admin] Email inbox list.",
@@ -1910,6 +1915,7 @@ def tool_schemas() -> list[dict[str, Any]]:
             "kind": {"type": "string", "enum": ["image", "stylesheet"]},
         },
         "inbox_mail_mark_read": {"id": {"type": "string"}},
+        "inbox_mail_mark_unread": {"id": {"type": "string"}},
         "mail_mark_read": {"id": {"type": "string"}},
         "write_drain_report": {"date": {"type": "string"}, "body": {"type": "string"}},
         "get_drain_report": {"date": {"type": "string"}},
@@ -1934,6 +1940,7 @@ def tool_schemas() -> list[dict[str, Any]]:
         },
         "mcp_auth_begin": {
             "approval_method": {"type": "string", "enum": ["irc", "passkey"]},
+            "allow_mark_unread": {"type": "boolean", "description": "Allow marking individual messages unread in an Inbox passkey grant."},
             "allow_mark_read": {"type": "boolean", "description": "Request permission to mark one assigned Inbox message at a time as read."},
             "service_id": {"type": "string", "enum": list(service_registry.scoped_services())},
             "public": {"type": "boolean", "description": "Publish lifecycle metadata to #staff."},
@@ -2019,7 +2026,7 @@ def tool_schemas() -> list[dict[str, Any]]:
             "assessment_id": {"type": "string"},
         },
     }
-    changes_state = {"mcp_auth_resume_inbox", "mcp_auth_forget_inbox", service_registry.MAIL_MARK_READ_TOOL}
+    changes_state = {"mcp_auth_resume_inbox", "mcp_auth_forget_inbox", service_registry.MAIL_MARK_READ_TOOL, service_registry.MAIL_MARK_UNREAD_TOOL}
     required_map = {k: list(v) for k, v in TOOL_REQUIRED_ARGS.items()}
     tools = []
     for name, description in desc.items():
@@ -2034,6 +2041,8 @@ def tool_schemas() -> list[dict[str, Any]]:
             annotations["scope"] = "login.request"
         elif name == service_registry.MAIL_MARK_READ_TOOL:
             annotations["scope"] = "inbox.mail.mark_read"
+        elif name == service_registry.MAIL_MARK_UNREAD_TOOL:
+            annotations["scope"] = "inbox.mail.mark_unread"
         elif name in service_registry.MAIL_TOOLS or name == service_registry.MAIL_ASSET_TOOL:
             annotations["scope"] = "inbox.mail.read"
         elif name in admin:
@@ -2100,7 +2109,7 @@ def call_tool(
         return out
     fn = TOOL_DISPATCH[name]
     if name in service_registry.MAIL_TOOLS | service_registry.COORDINATOR_TOOLS | {
-        service_registry.MAIL_ASSET_TOOL, service_registry.MAIL_MARK_READ_TOOL,
+        service_registry.MAIL_ASSET_TOOL, service_registry.MAIL_MARK_READ_TOOL, service_registry.MAIL_MARK_UNREAD_TOOL,
     }:
         args["principal"] = principal
     if name == "list_approvals":

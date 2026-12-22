@@ -115,6 +115,11 @@ def _recipient_info(stream, recipients):
     return (info, recipient) if recipient in recipients else None
 
 
+def _is_unread(folder: str, name: str) -> bool:
+    _, marker, flags = name.partition(":2,")
+    return folder == "new" or (bool(marker) and "S" not in flags)
+
+
 def _read(
     folder: Path, name: str, config: tuple[Path, frozenset[str]], *,
     body: bool, expected_mtime: int | None = None, include_html: bool = False,
@@ -140,7 +145,7 @@ def _read(
             "subject": str(message.get("Subject", ""))[:1024], "date": str(message.get("Date", ""))[:128],
             "received_at": datetime.fromtimestamp(info.st_mtime_ns // 1000000000, timezone.utc)
             .replace(microsecond=info.st_mtime_ns // 1000 % 1000000).isoformat().replace("+00:00", "Z"),
-            "unread": folder.name == "new",
+            "unread": _is_unread(folder.name, name),
         }
         if body:
             item["body"], item["body_truncated"] = "", len(raw) > MAX_MESSAGE
@@ -311,9 +316,18 @@ def _move_if_absent(source_fd: int, name: str, target_fd: int, target: str) -> N
 
 
 def mark_read(*, id: str, principal: dict) -> dict:
+    return _set_read_status(id, principal, unread=False)
+
+
+def mark_unread(*, id: str, principal: dict) -> dict:
+    return _set_read_status(id, principal, unread=True)
+
+
+def _set_read_status(id: str, principal: dict, *, unread: bool) -> dict:
     from clevertree_chat import mcp_auth
 
-    if principal.get("service_id") != "clevertree-inbox" or principal.get("mail_mark_read") is not True:
+    permission = "mail_mark_unread" if unread else "mail_mark_read"
+    if principal.get("service_id") != "clevertree-inbox" or principal.get(permission) is not True:
         return {"ok": False, "error": "mail_mark_read_approval_required"}
     if not _valid_name(id):
         return {"ok": False, "error": "not_found"}
@@ -322,35 +336,44 @@ def mark_read(*, id: str, principal: dict) -> dict:
         return {"ok": False, "error": "mailbox_access_unavailable"}
 
     root, recipients = config
-    unique, _, flags = id.partition(":2,")
-    seen = unique + ":2," + "".join(sorted(set(flags + "S")))
-    if not _valid_name(seen):
+    unique, _, existing_flags = id.partition(":2,")
+    flags = set(existing_flags)
+    if unread:
+        flags.discard("S")
+    else:
+        flags.add("S")
+    target = unique + ":2," + "".join(sorted(flags))
+    if not _valid_name(target):
         return {"ok": False, "error": "mail_mark_read_unavailable"}
 
     with mcp_auth._lock():
         try:
             with _maildir_fd(root / "new") as new_fd, _maildir_fd(root / "cur") as cur_fd:
-                try:
-                    fd = os.open(id, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=new_fd)
-                except FileNotFoundError:
-                    # Retried calls can still use the original name after the move.
-                    for name in (id, seen):
-                        if _read(root / "cur", name, config, body=False):
-                            return {"ok": True, "id": name, "unread": False}
-                    return {"ok": False, "error": "not_found"}
-                with os.fdopen(fd, "rb") as stream:
-                    authorized = _recipient_info(stream, recipients)
-                    if authorized is None:
-                        return {"ok": False, "error": "not_found"}
-                    original, _ = authorized
-                    current = os.stat(id, dir_fd=new_fd, follow_symlinks=False)
-                    if not os.path.samestat(original, current):
-                        return {"ok": False, "error": "mail_mark_read_unavailable"}
-                    _move_if_absent(new_fd, id, cur_fd, seen)
+                for folder, directory in (("new", new_fd), ("cur", cur_fd)):
+                    try:
+                        fd = os.open(id, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                    except FileNotFoundError:
+                        continue
+                    with os.fdopen(fd, "rb") as stream:
+                        authorized = _recipient_info(stream, recipients)
+                        if authorized is None:
+                            return {"ok": False, "error": "not_found"}
+                        if _is_unread(folder, id) == unread:
+                            return {"ok": True, "id": id, "unread": unread}
+                        original, _ = authorized
+                        current = os.stat(id, dir_fd=directory, follow_symlinks=False)
+                        if not os.path.samestat(original, current):
+                            return {"ok": False, "error": "mail_mark_read_unavailable"}
+                        _move_if_absent(directory, id, cur_fd, target)
+                        return {"ok": True, "id": target, "unread": unread}
+                # A retried request can still carry the preceding flag-bearing ID.
+                updated = _read(root / "cur", target, config, body=False)
+                if updated and updated["unread"] == unread:
+                    return {"ok": True, "id": target, "unread": unread}
+                return {"ok": False, "error": "not_found"}
         except FileExistsError:
             return {"ok": False, "error": "mail_mark_read_conflict"}
         except OSError as error:
             if error.errno in (errno.ENOENT, errno.ELOOP):
                 return {"ok": False, "error": "not_found"}
             return {"ok": False, "error": "mail_mark_read_unavailable"}
-    return {"ok": True, "id": seen, "unread": False}

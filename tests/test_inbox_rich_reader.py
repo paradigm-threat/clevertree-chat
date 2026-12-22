@@ -124,3 +124,22 @@ class InboxReaderTests(unittest.TestCase):
         self.assertEqual(inbox_mailbox.mark_read(id="multipart", principal=with_permission), result)
         self.assertEqual(inbox_mailbox.mark_read(id=result["id"], principal=with_permission), result)
         self.assertFalse(inbox_mailbox.preview(id=result["id"], principal=with_permission)["message"]["unread"])
+
+
+    def test_unread_toggle_keeps_other_flags_and_requires_its_own_permission(self):
+        original = (self.root / "new" / "multipart").read_bytes()
+        seen = self.root / "cur" / "multipart:2,RS"
+        (self.root / "new" / "multipart").rename(seen)
+        read_only = {**self.principal, "mail_mark_read": True}
+        self.assertFalse(mcp_acl.authorize_tool("inbox_mail_mark_unread", read_only, repo="fixture")["ok"])
+        self.assertEqual(inbox_mailbox.mark_unread(id=seen.name, principal=read_only)["error"],
+                         "mail_mark_read_approval_required")
+        approved = {**read_only, "mail_mark_unread": True}
+        self.assertTrue(mcp_acl.authorize_tool("inbox_mail_mark_unread", approved, repo="fixture")["ok"])
+        unmarked = inbox_mailbox.mark_unread(id=seen.name, principal=approved)
+        self.assertEqual(unmarked, {"ok": True, "id": "multipart:2,R", "unread": True})
+        self.assertEqual(inbox_mailbox.mark_unread(id=seen.name, principal=approved), unmarked)
+        self.assertTrue(inbox_mailbox.preview(id=unmarked["id"], principal=approved)["message"]["unread"])
+        remade = inbox_mailbox.mark_read(id=unmarked["id"], principal=approved)
+        self.assertEqual(remade, {"ok": True, "id": seen.name, "unread": False})
+        self.assertEqual(seen.read_bytes(), original)
