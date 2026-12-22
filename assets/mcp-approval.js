@@ -1,11 +1,16 @@
 'use strict';
 
 const params = new URLSearchParams(location.hash.slice(1));
-if (!params.has('manage')) history.replaceState(null, '', location.pathname);
-window.addEventListener('hashchange', () => location.reload());
 const enrollment = params.get('enroll');
-const request = params.get('request');
 const management = params.has('manage');
+const incomingRequest = params.get('request');
+const request = location.hash ? incomingRequest : history.state?.relayRequest;
+if (!management) {
+  // Keep only the public receipt when reloading or retrying an approval.
+  const state = !enrollment && /^[a-f0-9]{12}$/.test(request || '') ? { relayRequest: request } : null;
+  history.replaceState(state, '', location.pathname);
+}
+window.addEventListener('hashchange', () => location.reload());
 const instructions = document.getElementById('instructions');
 const button = document.getElementById('confirm');
 const status = document.getElementById('status');
@@ -177,6 +182,7 @@ async function start() {
     document.getElementById('scope').textContent = initial.scope;
     document.getElementById('expires').textContent = initial.expires_at ? new Date(initial.expires_at).toLocaleString() : 'See request in your app';
     document.getElementById('review').hidden = false;
+    document.getElementById('phone-help').hidden = false;
   }
   button.hidden = false;
   button.addEventListener('click', async () => {

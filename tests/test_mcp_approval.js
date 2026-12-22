@@ -12,7 +12,7 @@ const credentialId = '-_8';
 const challenge = 'AQID';
 const request = '0123456789ab';
 
-function page(hash, options, credential) {
+function page(hash, options, credential, savedState = null) {
   const elements = new Map();
   const calls = [];
   const submissions = [];
@@ -32,9 +32,10 @@ function page(hash, options, credential) {
     return elements.get(id);
   };
   function PublicKeyCredential() {}
+  const history = { state: savedState, replaceState(state) { this.state = state; } };
   const context = {
     location: { hash, pathname: '/mcp/approve' },
-    history: { replaceState() {} },
+    history,
     window: { PublicKeyCredential, isSecureContext: true, addEventListener() {} },
     document: { getElementById },
     PublicKeyCredential, URLSearchParams, atob, btoa,
@@ -53,7 +54,7 @@ function page(hash, options, credential) {
       }) };
     },
   };
-  return { ready: vm.runInNewContext(source, context), getElementById, calls, submissions };
+  return { ready: vm.runInNewContext(source, context), getElementById, calls, submissions, history };
 }
 
 test('enrolls when the browser supports WebAuthn without its JSON helpers', async () => {
@@ -68,6 +69,7 @@ test('enrolls when the browser supports WebAuthn without its JSON helpers', asyn
   await fixture.getElementById('confirm').click();
   const [[method, options]] = fixture.calls;
   assert.equal(method, 'create');
+  assert.equal(fixture.history.state, null);
   assert.deepEqual([...options.challenge], [1, 2, 3]);
   assert.deepEqual([...options.user.id], [...keyBytes]);
   assert.equal(options.authenticatorSelection.userVerification, 'required');
@@ -88,6 +90,8 @@ test('approves a discoverable passkey and submits its user handle on older brows
   });
   await fixture.ready;
   assert.equal(fixture.getElementById('request').textContent, request);
+  assert.equal(fixture.getElementById('phone-help').hidden, false);
+  assert.equal(fixture.history.state.relayRequest, request);
   await fixture.getElementById('confirm').click();
   const [[method, options]] = fixture.calls;
   assert.equal(method, 'get');
@@ -115,4 +119,17 @@ test('explains a missing or canceled passkey and leaves the approval retryable',
   assert.match(fixture.getElementById('error').textContent, /browser and password manager/);
   assert.equal(confirm.getAttribute('aria-disabled'), undefined);
   assert.equal(fixture.submissions.length, 1);
+});
+
+
+test('reloads an approval from its public receipt after removing the URL fragment', async () => {
+  const initial = page('#request=' + request, { challenge });
+  await initial.ready;
+  assert.deepEqual(Object.keys(initial.history.state), ['relayRequest']);
+  const reloaded = page('', { challenge }, null, initial.history.state);
+  await reloaded.ready;
+  assert.equal(reloaded.getElementById('confirm').hidden, false);
+  assert.deepEqual(reloaded.submissions[0], {
+    url: '/mcp/passkey/approve-options', body: { challenge_id: request },
+  });
 });

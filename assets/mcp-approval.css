@@ -10,7 +10,8 @@ button {
   border: 2px solid ButtonText; border-radius: .5rem; background: ButtonFace; color: ButtonText;
   font: inherit; cursor: pointer;
 }
-button:focus-visible { outline: 2px solid CanvasText; outline-offset: 4px; }
+summary { min-block-size: 44px; align-content: center; cursor: pointer; }
+button:focus-visible, summary:focus-visible { outline: 2px solid CanvasText; outline-offset: 4px; }
 [hidden] { display: none; }
 
 #grant-list li { margin-block: 1rem; }
