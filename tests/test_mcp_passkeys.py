@@ -419,10 +419,12 @@ class PasskeyApprovalTests(unittest.TestCase):
         }):
             authenticator = self.enroll()
             grant = self.rpc("mcp_auth_begin", {
-                "service_id": "clevertree-inbox", "approval_method": "passkey",
+                "service_id": "clevertree-inbox", "approval_method": "passkey", "allow_mark_read": True,
             })
             request = {"challenge_id": grant["challenge_id"]}
-            options = mcp_passkeys.handle("approve-options", request)["options"]
+            approval = mcp_passkeys.handle("approve-options", request)
+            self.assertIn("mark individual messages as read", approval["scope"])
+            options = approval["options"]
             mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options)})
             session = self.rpc("mcp_auth_redeem", {
                 **request, "request_proof": grant["request_proof"], "remember_mac": True,
@@ -444,7 +446,11 @@ class PasskeyApprovalTests(unittest.TestCase):
             self.assertEqual(renewed["session_id"], session["session_id"])
             self.assertEqual(mcp_auth._read_json(record)["remember_until_epoch"], deadline)
             self.assertNotIn("remember_credential", renewed)
+            self.assertTrue(mcp_auth.resolve_session_token(renewed["access_token"])["mail_mark_read"])
             self.assertTrue(self.rpc("inbox_mail_list", token=renewed["access_token"])["ok"])
+            (root / "mail" / "new" / "fixture").write_text("Delivered-To: ari@example.org\nSubject: Fixture\n\nMessage")
+            marked = self.rpc("inbox_mail_mark_read", {"id": "fixture"}, renewed["access_token"])
+            self.assertEqual(marked, {"ok": True, "id": "fixture:2,S", "unread": False})
             self.assertFalse(self.rpc("mail_list", token=renewed["access_token"])["ok"])
 
             manage = mcp_passkeys.handle("manage-options", {

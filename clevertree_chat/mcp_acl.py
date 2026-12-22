@@ -358,7 +358,7 @@ def authorize_tool(
             and service_registry.profile(service_registry.COORDINATOR) is not None
         )
         return {"ok": allowed, "error": "" if allowed else "login_scope_required"}
-    if name == service_registry.MAIL_ASSET_TOOL:
+    if name in {service_registry.MAIL_ASSET_TOOL, service_registry.MAIL_MARK_READ_TOOL}:
         allowed = (
             role == service_registry.MAIL_ROLE
             and principal.get("authenticated") is True
@@ -366,6 +366,8 @@ def authorize_tool(
             and principal.get("service_id") == "clevertree-inbox"
             and principal.get("subject") == "service:clevertree-inbox"
         )
+        if allowed and name == service_registry.MAIL_MARK_READ_TOOL and principal.get("mail_mark_read") is not True:
+            return {"ok": False, "error": "mail_mark_read_approval_required"}
         return {"ok": allowed, "error": "" if allowed else "mailbox_scope_required"}
     if name in service_registry.MAIL_TOOLS or role == service_registry.MAIL_ROLE:
         allowed = (

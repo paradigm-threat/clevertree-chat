@@ -420,7 +420,12 @@ def begin_challenge(
     approval_method: str = "irc",
     device_proof_hash: str = "",
     coordinator_session: str = "",
+    allow_mark_read: bool = False,
 ) -> dict[str, Any]:
+    if not isinstance(allow_mark_read, bool) or (
+        allow_mark_read and (service_id != "clevertree-inbox" or approval_method != "passkey" or coordinator_session)
+    ):
+        return {"ok": False, "error": "invalid_mail_mark_read_request"}
     if approval_method not in ("irc", "passkey"):
         return {"ok": False, "error": "invalid_approval_method"}
     if approval_method == "passkey":
@@ -475,6 +480,7 @@ def begin_challenge(
         "coordinator_session": coordinator_session or None,
         "status": STATUS_PASSKEY_PENDING if approval_method == "passkey" else STATUS_AWAITING,
         "approval_method": approval_method,
+        "mail_mark_read": allow_mark_read,
         "mailbox_revision": mailbox_revision,
         "gateway_policy": _gateway_revision(service_registry.profile(service_id)) if service_id in service_registry.PRODUCT_WRITE_SERVICES else None,
         "passkey_challenge": secrets.token_urlsafe(32) if approval_method == "passkey" else None,
@@ -637,6 +643,7 @@ def _mint_session_locked(
     gateway_account: str | None = None,
     gateway_policy: str | None = None,
     remember_mac: bool = False,
+    mail_mark_read: bool = False,
 ) -> dict[str, Any]:
     """Create a live Bearer session. Caller holds ``_lock``."""
     acct = (account or "").strip().lower()
@@ -655,6 +662,7 @@ def _mint_session_locked(
         "auth_via": auth_via,
         "mailbox_revision": mailbox_revision,
         "mailbox_account": mailbox_account,
+        "mail_mark_read": mail_mark_read,
         "created_at": _utc_iso(now),
         "expires_at": _utc_iso(now + SESSION_TTL_S),
         "expires_epoch": now + SESSION_TTL_S,
@@ -848,6 +856,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str, *, remember_
             mailbox_revision=mailbox_revision, mailbox_account=mailbox_account, approver_credential=ch["approver_credential"],
             service_id=service_id, gateway_account=account, gateway_policy=ch.get("gateway_policy"),
             remember_mac=remember_mac,
+            mail_mark_read=service_id == "clevertree-inbox" and ch.get("mail_mark_read") is True,
         )
         ch.update(
             status=STATUS_COMPLETED, completed_at=_utc_iso(), session_id=minted["session_id"],
@@ -1112,6 +1121,7 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
                 "auth_via": s.get("auth_via") or "irc_session",
                 "mailbox_revision": s.get("mailbox_revision"),
                 "mailbox_account": s.get("mailbox_account"),
+                **({"mail_mark_read": True} if s.get("mail_mark_read") is True else {}),
                 "session_id": s.get("session_id"),
                 "service_id": s.get("service_id"),
                 "gateway_account": s.get("gateway_account"),

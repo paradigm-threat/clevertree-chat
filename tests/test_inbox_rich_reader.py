@@ -17,6 +17,7 @@ class InboxReaderTests(unittest.TestCase):
         (root / "new").mkdir()
         (root / "cur").mkdir()
         env = patch.dict(os.environ, {
+            "CLEVERTREE_LIVE_ROOT": str(root / "relay-state"),
             "CLEVERTREE_PERSONAL_MAILDIR": str(root),
             "CLEVERTREE_PERSONAL_MAIL_ADDRESSES": "reader@example.test",
         })
@@ -94,3 +95,32 @@ class InboxReaderTests(unittest.TestCase):
                 response.headers.get_content_type.return_value = mime
                 self.assertFalse(inbox_asset.fetch(self.url, "image")["ok"])
             response.read.assert_not_called()
+
+
+    def test_mark_read_moves_only_the_authorized_message_and_is_retryable(self):
+        source = self.root / "new" / "multipart"
+        original = source.read_bytes()
+        self.assertEqual(inbox_mailbox.mark_read(id="multipart", principal=self.principal)["error"],
+                         "mail_mark_read_approval_required")
+        with_permission = {**self.principal, "mail_mark_read": True}
+        self.assertFalse(mcp_acl.authorize_tool("inbox_mail_mark_read", self.principal, repo="fixture")["ok"])
+        self.assertTrue(mcp_acl.authorize_tool("inbox_mail_mark_read", with_permission, repo="fixture")["ok"])
+        bot = {**self.principal_for("grokbot-mailbox"), "mail_mark_read": True}
+        self.assertFalse(mcp_acl.authorize_tool("inbox_mail_mark_read", bot, repo="fixture")["ok"])
+        self.assertEqual(inbox_mailbox.mark_read(id="other", principal=with_permission)["error"], "not_found")
+        self.assertEqual(inbox_mailbox.mark_read(id="../multipart", principal=with_permission)["error"], "not_found")
+
+        with patch.object(inbox_mailbox, "_move_if_absent", side_effect=FileExistsError):
+            result = inbox_mailbox.mark_read(id="multipart", principal=with_permission)
+            self.assertEqual(result["error"], "mail_mark_read_conflict")
+        self.assertEqual(source.read_bytes(), original)
+
+        result = inbox_mailbox.mark_read(id="multipart", principal=with_permission)
+        self.assertEqual(result, {"ok": True, "id": "multipart:2,S", "unread": False})
+        destination = self.root / "cur" / result["id"]
+        self.assertEqual(destination.read_bytes(), original)
+        self.assertFalse(source.exists())
+        self.assertTrue((self.root / "new" / "other").exists())
+        self.assertEqual(inbox_mailbox.mark_read(id="multipart", principal=with_permission), result)
+        self.assertEqual(inbox_mailbox.mark_read(id=result["id"], principal=with_permission), result)
+        self.assertFalse(inbox_mailbox.preview(id=result["id"], principal=with_permission)["message"]["unread"])

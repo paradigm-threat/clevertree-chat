@@ -1,14 +1,18 @@
-"""Read-only access to explicitly assigned recipients of the local OpenSMTPD Maildir."""
+"""Scoped access to explicitly assigned recipients of the local OpenSMTPD Maildir."""
 
 from __future__ import annotations
 
 import base64
 import binascii
+import ctypes
+import errno
 import hashlib
 import json
 import os
 import re
 import stat
+import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesHeaderParser, BytesParser
@@ -90,27 +94,43 @@ def _recipient(stream) -> str:
     return line[len(b"Delivered-To: "):].strip().decode("ascii", errors="replace").lower()
 
 
+@contextmanager
+def _maildir_fd(folder: Path):
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _valid_name(name: str) -> bool:
+    return isinstance(name, str) and MESSAGE_ID.fullmatch(name) is not None and name not in {".", ".."}
+
+
+def _recipient_info(stream, recipients):
+    info = os.fstat(stream.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return None
+    recipient = _recipient(stream)
+    return (info, recipient) if recipient in recipients else None
+
+
 def _read(
     folder: Path, name: str, config: tuple[Path, frozenset[str]], *,
     body: bool, expected_mtime: int | None = None, include_html: bool = False,
 ) -> dict | None:
     # Never accept path separators or dot pseudo-entries. Pin the directory descriptor too.
-    if not isinstance(name, str) or not MESSAGE_ID.fullmatch(name) or name in {".", ".."}:
+    if not _valid_name(name):
         return None
     try:
-        dir_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
+        with _maildir_fd(folder) as dir_fd:
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-        finally:
-            os.close(dir_fd)
         with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            authorized = _recipient_info(stream, config[1])
+            if authorized is None:
                 return None
+            info, recipient = authorized
             if expected_mtime is not None and info.st_mtime_ns != expected_mtime:
-                return None
-            recipient = _recipient(stream)
-            if recipient not in config[1]:
                 return None
             stream.seek(0)
             raw = stream.read((MAX_MESSAGE + 1) if body else MAX_HEADERS)
@@ -269,3 +289,68 @@ def preview_asset(*, id: str, url: str, kind: str, principal: dict) -> dict:
     if not inbox_asset.referenced(result["message"], url, kind):
         return {"ok": False, "error": "mail_asset_not_referenced"}
     return inbox_asset.fetch(url, kind)
+
+
+def _move_if_absent(source_fd: int, name: str, target_fd: int, target: str) -> None:
+    # Maildir changes the name when setting the Seen flag. Use an atomic move
+    # that cannot overwrite another message when a destination already exists.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "linux":
+        rename, flags = getattr(libc, "renameat2", None), 1  # RENAME_NOREPLACE
+    elif sys.platform == "darwin":
+        rename, flags = getattr(libc, "renameatx_np", None), 4  # RENAME_EXCL
+    else:
+        rename = None
+    if rename is None:
+        raise OSError(errno.ENOTSUP, "Maildir move unavailable")
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(source_fd, os.fsencode(name), target_fd, os.fsencode(target), flags) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
+def mark_read(*, id: str, principal: dict) -> dict:
+    from clevertree_chat import mcp_auth
+
+    if principal.get("service_id") != "clevertree-inbox" or principal.get("mail_mark_read") is not True:
+        return {"ok": False, "error": "mail_mark_read_approval_required"}
+    if not _valid_name(id):
+        return {"ok": False, "error": "not_found"}
+    config = _authorized(principal)
+    if config is None:
+        return {"ok": False, "error": "mailbox_access_unavailable"}
+
+    root, recipients = config
+    unique, _, flags = id.partition(":2,")
+    seen = unique + ":2," + "".join(sorted(set(flags + "S")))
+    if not _valid_name(seen):
+        return {"ok": False, "error": "mail_mark_read_unavailable"}
+
+    with mcp_auth._lock():
+        try:
+            with _maildir_fd(root / "new") as new_fd, _maildir_fd(root / "cur") as cur_fd:
+                try:
+                    fd = os.open(id, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=new_fd)
+                except FileNotFoundError:
+                    # Retried calls can still use the original name after the move.
+                    for name in (id, seen):
+                        if _read(root / "cur", name, config, body=False):
+                            return {"ok": True, "id": name, "unread": False}
+                    return {"ok": False, "error": "not_found"}
+                with os.fdopen(fd, "rb") as stream:
+                    authorized = _recipient_info(stream, recipients)
+                    if authorized is None:
+                        return {"ok": False, "error": "not_found"}
+                    original, _ = authorized
+                    current = os.stat(id, dir_fd=new_fd, follow_symlinks=False)
+                    if not os.path.samestat(original, current):
+                        return {"ok": False, "error": "mail_mark_read_unavailable"}
+                    _move_if_absent(new_fd, id, cur_fd, seen)
+        except FileExistsError:
+            return {"ok": False, "error": "mail_mark_read_conflict"}
+        except OSError as error:
+            if error.errno in (errno.ENOENT, errno.ELOOP):
+                return {"ok": False, "error": "not_found"}
+            return {"ok": False, "error": "mail_mark_read_unavailable"}
+    return {"ok": True, "id": seen, "unread": False}

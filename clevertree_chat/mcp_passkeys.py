@@ -346,6 +346,8 @@ def handle(action: str, data: dict) -> dict:
                     else f'Write {profile.get("audience", "")} via {", ".join(profile["tools"])}'
                 ),
             }[service_registry.role(service)]
+            if service == "clevertree-inbox" and record.get("mail_mark_read") is True:
+                scope += "; mark individual messages as read"
             return {
                 "ok": True, "challenge_id": cid, "service": profile.get("label", "Grokbot Inbox"),
                 "scope": scope,

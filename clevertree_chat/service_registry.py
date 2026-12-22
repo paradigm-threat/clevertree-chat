@@ -33,6 +33,7 @@ INBOX_ROLE = "inbox_triage_reader"
 INBOX_TOOLS = frozenset(SERVICES[INBOX_SERVICE]["tools"])
 MAIL_ROLE = "inbox_mail_reader"
 MAIL_ASSET_TOOL = "inbox_mail_asset"
+MAIL_MARK_READ_TOOL = "inbox_mail_mark_read"
 MAIL_TOOLS = frozenset({"inbox_mail_list", "inbox_mail_preview"})
 MAIL_SERVICES = {
     "grokbot-mailbox": "Grokbot Mailbox",
@@ -46,7 +47,7 @@ for service_id, label in MAIL_SERVICES.items():
         "subject": f"service:{service_id}",
         "label": label,
         "scope": "inbox.mail.read",
-        "tools": tuple(sorted(MAIL_TOOLS | ({MAIL_ASSET_TOOL} if service_id == "clevertree-inbox" else set()))),
+        "tools": tuple(sorted(MAIL_TOOLS | ({MAIL_ASSET_TOOL, MAIL_MARK_READ_TOOL} if service_id == "clevertree-inbox" else set()))),
     }
 COORDINATOR = "grokbot-login-coordinator"
 COORDINATOR_ROLE = "login_coordinator"
