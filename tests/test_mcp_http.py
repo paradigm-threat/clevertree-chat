@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import tempfile
+from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from clevertree_chat import mcp_acl, mcp_curation, mcp_http
 
@@ -54,6 +57,37 @@ class McpHttpTests(unittest.TestCase):
         self.assertIn("modes", parsed)
         self.assertIn("audit", parsed["modes"])
         self.assertFalse(body["result"]["isError"])
+
+    def test_public_si_rulebook_projects_only_documented_fields(self):
+        document = {
+            "schema": "relay.si-rulebook.v1", "revision": 3,
+            "common": ["Review drafts with the host."], "internal": "do not present",
+            "products": {
+                "quizgate": {"policy": "Evaluator", "rules": ["Check evidence"], "internal": "omit"},
+                "clevos": {"policy": "Ledger", "rules": ["Ask for review"]},
+            },
+        }
+        tool = next(row for row in mcp_curation.tool_schemas() if row["name"] == "get_si_rulebook")
+        self.assertTrue(tool["annotations"]["readOnlyHint"])
+        self.assertEqual(tool["annotations"]["scope"], "public")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "si-rulebook.json"
+            path.write_text(json.dumps(document))
+            with patch.dict("os.environ", {"RELAY_SI_RULEBOOK_PATH": str(path)}):
+                index = mcp_curation.call_tool("get_si_rulebook")
+                self.assertEqual(index["products"], ["clevos", "quizgate"])
+                self.assertNotIn("internal", index)
+                profile = mcp_curation.call_tool("get_si_rulebook", {"product": "quizgate"})
+                self.assertEqual(profile["profile"], {"policy": "Evaluator", "rules": ["Check evidence"]})
+                self.assertEqual(profile["revision"], 3)
+                self.assertEqual(mcp_curation.call_tool("get_si_rulebook", {"product": "unknown"})["error"],
+                                 "unknown_product")
+                self.assertEqual(mcp_curation.call_tool("get_si_rulebook", {"product": "../"})["error"],
+                                 "invalid_product")
+                with self.assertRaises(mcp_curation.ToolValidationError):
+                    mcp_curation.call_tool("get_si_rulebook", {"path": str(path)})
+                path.write_text('{"schema":"relay.si-rulebook.v1"}')
+                self.assertEqual(mcp_curation.call_tool("get_si_rulebook")["error"], "si_rulebook_unavailable")
 
     def test_unknown_tool_is_rpc_error_not_auth(self):
         code, body = mcp_http.handle_jsonrpc(

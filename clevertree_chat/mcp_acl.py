@@ -22,6 +22,7 @@ ROLES = frozenset(
 PUBLIC_READ_TOOLS = frozenset(
     {
         "list_curation_tasks",
+        "get_si_rulebook",
         "list_fleet_tasks",
         "check_updates",
         "get_alert",

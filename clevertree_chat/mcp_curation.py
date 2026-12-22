@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from clevertree_chat import mcp_acl
+from clevertree_chat import mcp_acl, si_rulebook
 
 DEFAULT_REPO = "clevertree-chat-comments"
 
@@ -68,6 +68,7 @@ def list_curation_tasks() -> dict[str, Any]:
         ),
         "starter_tools": [
             "list_curation_tasks",
+            si_rulebook.TOOL,
             "get_rules",
             "check_updates",
             "list_queues",
@@ -84,6 +85,7 @@ def list_curation_tasks() -> dict[str, Any]:
             "default_tip": "web",
             "calls": [
                 {"tool": "list_curation_tasks", "arguments": {}},
+                {"tool": si_rulebook.TOOL, "arguments": {"product": "clevertree-chat"}},
                 {"tool": "get_rules", "arguments": {}},
                 {
                     "tool": "check_updates",
@@ -1594,6 +1596,7 @@ def list_pending_translations(*, tip: str = "", topic: str = "", limit: int = 20
 
 TOOL_DISPATCH: dict[str, Any] = {
     "list_curation_tasks": lambda **a: list_curation_tasks(),
+    si_rulebook.TOOL: si_rulebook.get_si_rulebook,
     "list_fleet_tasks": lambda **a: list_fleet_tasks(),
     "check_updates": check_updates,
     "get_alert": get_alert,
@@ -1681,6 +1684,7 @@ def tool_schemas() -> list[dict[str, Any]]:
             "Cold-start runbook: product, starter_tools, cold_start calls, "
             "audit deliverable, glossary, audit vs write modes (public)."
         ),
+        si_rulebook.TOOL: "Read the public Relay SI rules. Omit product for the index or provide a product ID for its profile.",
         "list_fleet_tasks": "Fleet/mesh tool map and auth (public).",
         "check_updates": (
             "Poll alert journal. cursor=last scanned seq (0=retained head). "
@@ -1780,6 +1784,7 @@ def tool_schemas() -> list[dict[str, Any]]:
             "chat_limit": {"type": "integer"},
         },
         "read_repo_file": {"path": {"type": "string"}, "repo": {"type": "string"}},
+        si_rulebook.TOOL: {"product": {"type": "string", "maxLength": 64}},
         "get_rules": {"tip": {"type": "string"}},
         "get_tip": {"tip": {"type": "string"}},
         "read_irc_history": {
@@ -1930,7 +1935,7 @@ def tool_schemas() -> list[dict[str, Any]]:
                     "type": "object",
                     "properties": schema_props,
                     "required": required_map.get(name) or [],
-                    "additionalProperties": True,
+                    "additionalProperties": name != si_rulebook.TOOL,
                 },
                 "annotations": annotations,
             }
@@ -1949,6 +1954,8 @@ def call_tool(
     name = (name or "").strip()
     if name not in TOOL_DISPATCH:
         return {"ok": False, "error": "unknown_tool", "tool": name}
+    if name == si_rulebook.TOOL and (args.keys() - {"product"} or ("product" in args and args["product"] is None)):
+        raise ToolValidationError("get_si_rulebook accepts only an optional product ID")
     if name == "get_assessment" and not args.get("assessment_id") and args.get("id"):
         args["assessment_id"] = args.get("id")
     for req in TOOL_REQUIRED_ARGS.get(name, ()):
