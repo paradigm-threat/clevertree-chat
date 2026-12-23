@@ -199,6 +199,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/mcp/ff-story":
+            return self._forgotten_future(parsed, method="GET")
         path = parsed.path or "/"
         if parsed.path in ("/api/chat/ws", "/api/chat/ws/"):
             return self._websocket(parsed)
@@ -273,6 +275,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/mcp/ff-story":
+            return self._forgotten_future(parsed, method="POST")
         if parsed.path in UPLOAD_PATHS:
             return self._media_upload(parsed)
         if parsed.path in {"/api/inbox/index", "/api/inbox/index/"}:
@@ -663,6 +667,35 @@ class ChatHandler(SimpleHTTPRequestHandler):
                 ),
             },
         )
+
+    def _forgotten_future(self, parsed, *, method):
+        from clevertree_chat.ff_public import rpc
+
+        origin = self.headers.get("Origin")
+        if origin and origin not in {"https://www.forgottenfuturebook.com", "https://forgottenfuturebook.com"}:
+            return self._json(403, {"error": "Origin is not allowed for Forgotten Future MCP."})
+
+        if method == "GET":
+            if parse_qs(parsed.query).get("health") != ["1"]:
+                return self._json(405, {"error": "Use POST for Forgotten Future MCP."})
+            code, body = rpc(None, health=True)
+        else:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if not 0 < length <= 16384:
+                    self.close_connection = True
+                    return self._json(400, {"error": "Expected a JSON request of up to 16 KiB."})
+                payload = json.loads(self.rfile.read(length))
+            except (ValueError, UnicodeError):
+                return self._json(400, {"jsonrpc": "2.0", "id": None,
+                                        "error": {"code": -32700, "message": "Parse error"}})
+            code, body = rpc(payload)
+        if code == 202:
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        return self._json(code, body)
 
     def _mcp_http(self, parsed, payload: dict, *, method: str = "GET"):
         """Public-read curation/fleet MCP over HTTP (Streamable HTTP + convenience)."""

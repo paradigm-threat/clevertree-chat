@@ -206,6 +206,8 @@ class IrcBridge:
                     "snesology",
                 ):
                     self.ensure_channel(topic)
+                if os.environ.get("FF_PUBLIC_GIT_REPO"):
+                    self.ensure_channel("forgotten-future")
                 # Public-read / admin-only-speak for #staff and #inbox
                 self._ensure_staff_modes()
                 self._ensure_inbox_modes()
