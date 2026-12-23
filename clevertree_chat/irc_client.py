@@ -527,6 +527,7 @@ CRAFT_CHANNELS: dict[str, str] = {
     "songwalker": "#songwalker",
     "snesology": "#snesology",
     "flashback": "#flashback",
+    "forgotten-future": "#forgotten-future",
 }
 
 # Old topic slugs that still resolve forward; never used for reverse lookup.
