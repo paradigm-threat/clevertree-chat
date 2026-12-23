@@ -32,6 +32,7 @@ BEATS = re.compile(
     r"^(?:\*\*(?:Chapter|Scene) Beats:\*\*|#{2,3}[ \t]+(?:Chapter|Scene) Beats:?)[ \t]*$",
     re.M | re.I,
 )
+ARCHIVE_NOTICE = re.compile(r"^> Archived draft[^\n]*\n*", re.I)
 BEATS_END = re.compile(
     r"^\*\*(?:YA Progress|13\+ Progress|POV|Draft|Structural choice|Witness|YA note).*|^#{1,3}[ \t]|^\*\*\*[ \t]*$",
     re.M,
@@ -134,7 +135,7 @@ class Snapshot:
         section = re.search(r"^## " + re.escape(title) + r"[ \t]*\n(.*?)(?=^#{1,2}[ \t]|\Z)", text, re.M | re.S)
         return section[1].strip() if section else ""
 
-    def chapter(self, row: dict, drafted_only: bool, synopses: dict, drafts: dict) -> dict:
+    def chapter(self, row: dict, drafted_only: bool, drafts: dict) -> dict:
         number = row["chapter"]
         result = dict(row)
         path = row["citation"]["path"]
@@ -153,6 +154,9 @@ class Snapshot:
             title, body = sections.get(number, ("", ""))
             draft = re.search(r"^## Draft\s*\n(.*?)(?=^#{1,2} |\Z)", body, re.M | re.S)
             prose = draft[1].strip().strip("-* \r\n") if draft else ""
+            notice = ARCHIVE_NOTICE.match(prose)
+            if notice:
+                prose = prose[notice.end():].lstrip()
             if title and title != row["title"]:
                 observations.append(f"{edition} titles this chapter “{title}”.")
             if not prose or re.match(r"(?:\[|\()?\s*(?:draft pending|no draft|to be written|todo)", prose, re.I):
@@ -160,10 +164,12 @@ class Snapshot:
                 continue
             # Preserve the authored wording instead of inferring events shared by both editions.
             excerpt = re.split(r"\n\s*\n", prose, maxsplit=1)[0]
-            result["drafted"].append({"status": "Drafted", "edition": edition, "excerpt": excerpt[:1400],
-                                       "citation": self.citation(edition_path, f"Chapter {number}: {title} / Draft")})
+            entry = {"status": "Archived draft", "edition": edition, "excerpt": excerpt[:1400],
+                     "citation": self.citation(edition_path, f"Chapter {number}: {title} / Draft")}
+            if notice:
+                entry["archive_note"] = notice[0].strip().removeprefix("> ")
+            result["drafted"].append(entry)
         if not drafted_only:
-            planned = re.search(r"^## Synopsis\s*\n(.*?)(?=^\*\*|^## |\Z)", chapter_text, re.M | re.S)
             beats = BEATS.search(chapter_text)
             raw_beats = BEATS_END.split(chapter_text[beats.end():], maxsplit=1)[0].rstrip() if beats else ""
             beat_text = raw_beats.strip()
@@ -173,20 +179,17 @@ class Snapshot:
                 end_line = chapter_text[:beats.end() + len(raw_beats)].count("\n") + 1
                 beats_citation = self.citation(path, "Chapter Beats")
                 beats_citation["url"] += f"#L{start_line}-{end_line}"
-            title, authored = synopses.get(number, ("", ""))
-            current = self.section(chapter_text, "Current Plan Summary")
-            if current:
-                synopsis = current
-                synopsis_citation = self.citation(path, "Current Plan Summary")
-                synopsis_citation["url"] += "#current-plan-summary"
-            elif authored:
-                synopsis = authored
-                synopsis_citation = self.citation(SYNOPSIS, f"Chapter {number}: {title}")
-                if title and title != row["title"]:
-                    observations.append(f"The synopsis titles this chapter “{title}”.")
-            else:
-                synopsis = planned[1].strip() if planned else ""
-                synopsis_citation = self.citation(path, "Synopsis")
+            section = "Current Plan Summary"
+            synopsis = self.section(chapter_text, section)
+            if not synopsis:
+                section = "Synopsis"
+                synopsis = self.section(chapter_text, section)
+                separator = re.search(r"^\*\*(?:Chapter|Scene) Beats:\*\*|^\*\*(?:YA Progress|13\+ Progress|POV):\*\*|^\*\*\*$|^---$", synopsis, re.M | re.I)
+                if separator:
+                    synopsis = synopsis[:separator.start()]
+            synopsis = re.sub(r"<!--.*?-->", "", synopsis, flags=re.S).strip()
+            synopsis_citation = self.citation(path, section)
+            synopsis_citation["url"] += "#" + section.lower().replace(" ", "-")
             result["planned"] = {
                 "status": "Planned",
                 "synopsis": synopsis,
@@ -205,11 +208,10 @@ class Snapshot:
             rows = [row for row in rows if row["chapter"] == number]
             if not rows:
                 raise ValueError("Chapter not found in the published snapshot.")
-        synopses = {} if drafted_only else self.chapter_sections(self.text(SYNOPSIS))
         drafts = {edition: (path, self.chapter_sections(self.text(path))) for edition, path in EDITIONS.items()}
-        items = [self.chapter(row, drafted_only, synopses, drafts) for row in rows[offset:offset + limit]]
+        items = [self.chapter(row, drafted_only, drafts) for row in rows[offset:offset + limit]]
         result = page(items, offset, limit, len(rows))
-        result["coverage"] = "The two editions are independent drafts. Planned synopsis and beats can differ from either draft."
+        result["coverage"] = "The chapter synopsis and beats are the current plan. Current Plan Summaries take priority where present. The YA and 13+ editions are archived drafts. Limited third-person prose is planned."
         if not drafted_only:
             timeline = self.text(TIMELINE)
             timeline_entries = []
