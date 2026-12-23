@@ -23,9 +23,9 @@ class ForgottenFutureTest(unittest.TestCase):
             }),
             ff.INDEX: json.dumps([{"id": 1, "title": "Transmission", "filename": "chapter_01_transmission.md"},
                                   {"id": 2, "title": "Moon", "filename": "chapter_02_moon.md"}]),
-            ff.SYNOPSIS: "## Chapter 1: Transmission\nLem leaves Earth.\n## Chapter 2: Moon\nLem sends the Broadcast.",
+            ff.SYNOPSIS: "## Chapter 1: Stale title\nLem leaves Earth.\n## Chapter 2: Moon\nLem sends the Broadcast.",
             ff.TIMELINE: "# Timeline\nLunar mission",
-            "chapters/chapter_01_transmission.md": "## Synopsis\nLem leaves Earth.\n\n**Chapter Beats:**\n1. Planned encounter.\n\n**YA Progress:** 10%.",
+            "chapters/chapter_01_transmission.md": "## Synopsis\n<!-- Private editorial rationale -->\nLem returns to Earth.\n\n**Chapter Beats:**\n1. Planned encounter.\n\n**YA Progress:** 10%.",
             "chapters/chapter_02_moon.md": (
                 "## Current Plan Summary\nRahu sends the Broadcast.\n\n"
                 "## Edition Differences\nThe archived 13+ draft has Lem send the Broadcast.\n\n"
@@ -38,6 +38,7 @@ class ForgottenFutureTest(unittest.TestCase):
         }
         for edition, path in ff.EDITIONS.items():
             files[path] = ("## Chapter 1: Transmission\n## Synopsis\nPlanned.\n## Draft\n"
+                           + "> Archived draft (superseded by the current plan).\n\n"
                            + ("First edition prose." if edition == "Young Adult" else "Other edition prose."))
         for path, content in files.items():
             name = repo / path
@@ -77,7 +78,13 @@ class ForgottenFutureTest(unittest.TestCase):
         row = result["items"][0]
         self.assertEqual(row["planned"]["status"], "Planned")
         self.assertIn("Planned encounter", row["planned"]["beats"])
-        self.assertEqual(result["recap"]["paragraphs"][0]["text"], "Lem leaves Earth.")
+        self.assertEqual(result["recap"]["paragraphs"][0]["text"], "Lem returns to Earth.")
+        self.assertEqual(row["planned"]["synopsis_citation"]["path"], "chapters/chapter_01_transmission.md")
+        self.assertTrue(row["planned"]["synopsis_citation"]["url"].endswith("#synopsis"))
+        self.assertEqual(row["source_notes"], [])
+        self.assertEqual(row["drafted"][0]["status"], "Archived draft")
+        self.assertEqual(row["drafted"][0]["excerpt"], "First edition prose.")
+        self.assertIn("superseded", row["drafted"][0]["archive_note"])
         self.assertEqual(result["recap"]["timeline"]["path"], ff.TIMELINE)
         self.assertEqual([entry["edition"] for entry in row["drafted"]], ["Young Adult", "13+"])
         self.assertEqual(row["drafted"][0]["citation"]["commit"], self.pin)
