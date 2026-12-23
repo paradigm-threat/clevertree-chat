@@ -28,7 +28,14 @@ EDITIONS = {
 }
 PUBLISHED = {FAQ, INDEX, SYNOPSIS, TIMELINE, *EDITIONS.values(), "README.md", "chapters/INDEX.md", "manuscript/FOREWORD.md"}
 CHAPTER = re.compile(r"^## Chapter (\d+):\s+(.+)$", re.M)
-BEATS = re.compile(r"^\*\*(?:Chapter|Scene) Beats:\*\*\s*$", re.M | re.I)
+BEATS = re.compile(
+    r"^(?:\*\*(?:Chapter|Scene) Beats:\*\*|#{2,3}[ \t]+(?:Chapter|Scene) Beats:?)[ \t]*$",
+    re.M | re.I,
+)
+BEATS_END = re.compile(
+    r"^\*\*(?:YA Progress|13\+ Progress|POV|Draft|Structural choice|Witness|YA note).*|^#{1,3}[ \t]|^\*\*\*[ \t]*$",
+    re.M,
+)
 TEXT = {".md", ".json"}
 MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".avif", ".gif", ".mp3", ".ogg", ".mp4"}
 
@@ -122,12 +129,27 @@ class Snapshot:
         return {int(match[1]): (match[2].strip(), source[match.end():matches[i + 1].start() if i + 1 < len(matches) else len(source)].strip())
                 for i, match in enumerate(matches)}
 
+    @staticmethod
+    def section(text: str, title: str) -> str:
+        section = re.search(r"^## " + re.escape(title) + r"[ \t]*\n(.*?)(?=^#{1,2}[ \t]|\Z)", text, re.M | re.S)
+        return section[1].strip() if section else ""
+
     def chapter(self, row: dict, drafted_only: bool, synopses: dict, drafts: dict) -> dict:
         number = row["chapter"]
         result = dict(row)
+        path = row["citation"]["path"]
+        chapter_text = self.text(path)
+        difference = self.section(chapter_text, "Edition Differences")
+        if difference:
+            result["edition_difference"] = {
+                "status": "Edition difference",
+                "text": difference,
+                "citation": {**self.citation(path, "Edition Differences"),
+                             "url": self.citation(path)["url"] + "#edition-differences"},
+            }
         observations = []
         result["drafted"] = []
-        for edition, (path, sections) in drafts.items():
+        for edition, (edition_path, sections) in drafts.items():
             title, body = sections.get(number, ("", ""))
             draft = re.search(r"^## Draft\s*\n(.*?)(?=^#{1,2} |\Z)", body, re.M | re.S)
             prose = draft[1].strip().strip("-* \r\n") if draft else ""
@@ -139,22 +161,38 @@ class Snapshot:
             # Preserve the authored wording instead of inferring events shared by both editions.
             excerpt = re.split(r"\n\s*\n", prose, maxsplit=1)[0]
             result["drafted"].append({"status": "Drafted", "edition": edition, "excerpt": excerpt[:1400],
-                                       "citation": self.citation(path, f"Chapter {number}: {title} / Draft")})
+                                       "citation": self.citation(edition_path, f"Chapter {number}: {title} / Draft")})
         if not drafted_only:
-            path = row["citation"]["path"]
-            text = self.text(path)
-            planned = re.search(r"^## Synopsis\s*\n(.*?)(?=^\*\*|^## |\Z)", text, re.M | re.S)
-            beats = BEATS.search(text)
-            beat_text = re.split(r"^\*\*(?:YA Progress|13\+ Progress|POV|Draft).*|^## |^\*\*\*$", text[beats.end():], maxsplit=1, flags=re.M)[0] if beats else ""
+            planned = re.search(r"^## Synopsis\s*\n(.*?)(?=^\*\*|^## |\Z)", chapter_text, re.M | re.S)
+            beats = BEATS.search(chapter_text)
+            raw_beats = BEATS_END.split(chapter_text[beats.end():], maxsplit=1)[0].rstrip() if beats else ""
+            beat_text = raw_beats.strip()
+            beats_citation = None
+            if beats and beat_text:
+                start_line = chapter_text.count("\n", 0, beats.start()) + 1
+                end_line = chapter_text[:beats.end() + len(raw_beats)].count("\n") + 1
+                beats_citation = self.citation(path, "Chapter Beats")
+                beats_citation["url"] += f"#L{start_line}-{end_line}"
             title, authored = synopses.get(number, ("", ""))
-            if title and title != row["title"]:
-                observations.append(f"The synopsis titles this chapter “{title}”.")
+            current = self.section(chapter_text, "Current Plan Summary")
+            if current:
+                synopsis = current
+                synopsis_citation = self.citation(path, "Current Plan Summary")
+                synopsis_citation["url"] += "#current-plan-summary"
+            elif authored:
+                synopsis = authored
+                synopsis_citation = self.citation(SYNOPSIS, f"Chapter {number}: {title}")
+                if title and title != row["title"]:
+                    observations.append(f"The synopsis titles this chapter “{title}”.")
+            else:
+                synopsis = planned[1].strip() if planned else ""
+                synopsis_citation = self.citation(path, "Synopsis")
             result["planned"] = {
                 "status": "Planned",
-                "synopsis": authored or (planned[1].strip() if planned else ""),
-                "synopsis_citation": self.citation(SYNOPSIS, f"Chapter {number}: {title}") if authored else self.citation(path, "Synopsis"),
-                "beats": beat_text.strip()[:8000],
-                "beats_citation": self.citation(path, "Chapter Beats") if beats else None,
+                "synopsis": synopsis,
+                "synopsis_citation": synopsis_citation,
+                "beats": beat_text[:8000],
+                "beats_citation": beats_citation,
             }
             if not result["planned"]["synopsis"]:
                 observations.append("No authored synopsis found in this snapshot.")
@@ -190,8 +228,12 @@ class Snapshot:
                                              "citation": self.citation(TIMELINE, heading)})
             result["recap"] = {
                 "status": "Planned",
-                "paragraphs": [{"chapter": row["chapter"], "text": row["planned"]["synopsis"], "citation": row["planned"]["synopsis_citation"]}
-                               for row in items if row["planned"]["synopsis"]],
+                "paragraphs": [
+                    {"chapter": row["chapter"], "text": row["planned"]["synopsis"],
+                     "citation": row["planned"]["beats_citation"] if row["planned"]["synopsis_citation"]["section"] == "Current Plan Summary"
+                                 and row["planned"]["beats_citation"] else row["planned"]["synopsis_citation"]}
+                    for row in items if row["planned"]["synopsis"]
+                ],
                 "timeline": self.citation(TIMELINE),
                 "timeline_context": timeline_entries,
             }
@@ -345,7 +387,21 @@ def execute(snapshot: Snapshot, name: str, args: dict) -> dict:
     if set(args).difference(properties) or set(required).difference(args):
         raise ValueError("Unexpected or missing tool arguments.")
     if name == "get_faq":
-        return {"entries": json.loads(snapshot.text(FAQ)), "citation": snapshot.citation(FAQ)}
+        entries = json.loads(snapshot.text(FAQ))
+        for rows in entries.values():
+            for entry in rows:
+                if "sources" not in entry:
+                    continue
+                citations = []
+                for source in entry["sources"]:
+                    path, _, anchor = source["path"].partition("#")
+                    if path not in snapshot.files or anchor != "chapter-beats":
+                        continue
+                    citation = snapshot.citation(path, "Chapter Beats")
+                    citation["url"] += "#" + anchor
+                    citations.append({"label": source["label"], **citation})
+                entry["sources"] = citations
+        return {"entries": entries, "citation": snapshot.citation(FAQ)}
     if name == "list_files" or name == "list_chapters":
         offset = integer(args, "offset", 0, 0, 10000)
         limit = integer(args, "limit", 30, 1, 100)

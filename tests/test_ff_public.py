@@ -16,13 +16,22 @@ class ForgottenFutureTest(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         repo = Path(cls.tmp.name)
         files = {
-            ff.FAQ: json.dumps({"project": [{"question": "What is Synodic tech?", "answer": "It grows."}]}),
+            ff.FAQ: json.dumps({
+                "project": [{"question": "What is Synodic tech?", "answer": "It grows."}],
+                "story": [{"question": "Who sends the Broadcast?", "answer": "Rahu.",
+                           "sources": [{"label": "Chapter 2 beats", "path": "chapters/chapter_02_moon.md#chapter-beats"}]}],
+            }),
             ff.INDEX: json.dumps([{"id": 1, "title": "Transmission", "filename": "chapter_01_transmission.md"},
                                   {"id": 2, "title": "Moon", "filename": "chapter_02_moon.md"}]),
-            ff.SYNOPSIS: "## Chapter 1: Transmission\nLem leaves Earth.\n## Chapter 2: Moon\nLem arrives.",
+            ff.SYNOPSIS: "## Chapter 1: Transmission\nLem leaves Earth.\n## Chapter 2: Moon\nLem sends the Broadcast.",
             ff.TIMELINE: "# Timeline\nLunar mission",
             "chapters/chapter_01_transmission.md": "## Synopsis\nLem leaves Earth.\n\n**Chapter Beats:**\n1. Planned encounter.\n\n**YA Progress:** 10%.",
-            "chapters/chapter_02_moon.md": "## Synopsis\nLem arrives.",
+            "chapters/chapter_02_moon.md": (
+                "## Current Plan Summary\nRahu sends the Broadcast.\n\n"
+                "## Edition Differences\nThe archived 13+ draft has Lem send the Broadcast.\n\n"
+                "## Synopsis\nLem arrives.\n\n## Chapter Beats:\n1. Rahu sends the Broadcast.\n\n"
+                "**Witness:** Ku.\n\n## Draft (13_PLUS)\nArchived prose."
+            ),
             "world-building/private.md": "Excluded working notes",
             "media/example.png": b"\x89PNG",
             "media/example.prompt.md": "Excluded generation notes",
@@ -78,6 +87,26 @@ class ForgottenFutureTest(unittest.TestCase):
         self.assertNotIn("planned", draft["items"][0])
         self.assertNotIn("recap", draft)
         self.assertEqual(len(draft["items"][0]["source_notes"]), 2)
+
+    def test_current_plan_and_faq_cite_beats_without_mixing_editions(self):
+        path = "chapters/chapter_02_moon.md"
+        data = ff.execute(self.snapshot, "get_story_outline", {"chapter": 2})
+        planned = data["items"][0]["planned"]
+        self.assertEqual(planned["synopsis"], "Rahu sends the Broadcast.")
+        self.assertEqual(planned["beats"], "1. Rahu sends the Broadcast.")
+        self.assertEqual(data["recap"]["paragraphs"][0]["citation"], planned["beats_citation"])
+        self.assertEqual(planned["beats_citation"]["path"], path)
+        self.assertTrue(planned["beats_citation"]["url"].endswith("#L10-11"))
+        difference = data["items"][0]["edition_difference"]
+        self.assertEqual(difference["status"], "Edition difference")
+        self.assertIn("13+ draft has Lem send", difference["text"])
+        draft_only = ff.execute(self.snapshot, "get_chapter", {"chapter": 2, "drafted_only": True})
+        self.assertNotIn("planned", draft_only)
+        self.assertEqual(draft_only["edition_difference"], difference)
+        faq_source = ff.execute(self.snapshot, "get_faq", {})["entries"]["story"][0]["sources"][0]
+        self.assertEqual(faq_source["path"], path)
+        self.assertEqual(faq_source["commit"], self.pin)
+        self.assertTrue(faq_source["url"].endswith("#chapter-beats"))
 
     def test_fixed_room_and_gateway_payload(self):
         self.assertEqual(channel_for_topic("pt", ff.TOPIC), ff.ROOM)
