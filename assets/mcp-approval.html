@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Relay passkey approval</title>
+  <title>Relay approval</title>
   <link rel="stylesheet" href="/assets/mcp-approval.css">
   <script src="/assets/mcp-approval.js" defer></script>
 </head>
 <body>
   <main>
-    <h1>Relay passkey approval</h1>
+    <h1>Relay approval</h1>
     <p id="instructions">Checking the request…</p>
     <form id="request-form" hidden>
       <label for="request-id">Request ID</label>
@@ -23,6 +23,27 @@
       <dt>Expires</dt><dd id="expires"></dd>
     </dl>
     <button id="confirm" type="button" hidden>Approve with a passkey</button>
+    <form id="totp-form" hidden>
+      <p>Or approve with an authenticator app.</p>
+      <label for="totp-account">Administrator account</label>
+      <input id="totp-account" name="account" autocomplete="username" required>
+      <label for="totp-code">Authenticator or recovery code</label>
+      <input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" required>
+      <button type="submit">Approve with authenticator</button>
+    </form>
+    <section id="totp-enroll" hidden>
+      <p>Add this key to your authenticator app, then enter the current code to finish enrollment.</p>
+      <p>Account <strong id="totp-enroll-account"></strong></p>
+      <p><code id="totp-secret"></code></p>
+      <p><a id="totp-uri" href="#"></a></p>
+      <p>Recovery codes, each usable once:</p>
+      <p><code id="totp-recovery"></code></p>
+      <form id="totp-enroll-form">
+        <label for="totp-enroll-code">Authenticator code</label>
+        <input id="totp-enroll-code" inputmode="numeric" autocomplete="one-time-code" required>
+        <button type="submit">Confirm authenticator</button>
+      </form>
+    </section>
     <section id="grants" aria-labelledby="grants-heading" hidden>
       <h2 id="grants-heading">Inbox grants</h2>
       <ul id="grant-list"></ul>

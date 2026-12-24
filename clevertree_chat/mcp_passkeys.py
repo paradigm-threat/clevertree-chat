@@ -48,7 +48,11 @@ def active_credential(key: str | None) -> bool:
     if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}", key):
         return False
     enrolled = mcp_auth._read_json(_state() / f"credential-{key}.json") or {}
-    return _administrator(enrolled.get("account", ""))
+    if _administrator(enrolled.get("account", "")):
+        return True
+    from clevertree_chat import mcp_totp
+
+    return mcp_totp.active(key)
 
 
 def initialize_cutover() -> None:
@@ -359,6 +363,10 @@ def handle(action: str, data: dict) -> dict:
             path.unlink()
             return {"ok": True}
 
+        if action in {"totp-enroll-options", "totp-enroll-complete", "approve-totp"}:
+            from clevertree_chat import mcp_totp
+
+            return mcp_totp.handle(action, data)
         if action not in {"approve-options", "approve-complete"}:
             raise PasskeyError("unknown_action")
         cid = data.get("challenge_id", "")
@@ -388,6 +396,10 @@ def handle(action: str, data: dict) -> dict:
                 "ok": True, "challenge_id": cid, "service": profile.get("label", "Grokbot Inbox"),
                 "scope": scope,
                 "expires_at": record.get("expires_at"),
+                "totp_available": any(
+                    path.name.startswith("totp-") and not path.name.startswith("totp-enroll-")
+                    for path in _state().glob("totp-*.json")
+                ),
                 "options": json.loads(webauthn.options_to_json(opts)),
             }
         account, principal_id, key = _verify(data.get("credential"), challenge)
@@ -412,11 +424,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Create a private, single-use Relay administrator enrollment link.")
     parser.add_argument("administrator")
     parser.add_argument("--recover", action="store_true", help="Revoke this administrator’s lost credentials and grants.")
+    parser.add_argument("--totp", action="store_true", help="Create a private authenticator-app enrollment link.")
+    parser.add_argument("--recover-totp", action="store_true", help="Remove this administrator’s authenticator and grants it approved.")
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.exit(2, "Run this on the Relay host as the service administrator.\n")
     try:
-        print(issue_enrollment(args.administrator, recovery=args.recover))
+        if args.totp or args.recover_totp:
+            from clevertree_chat import mcp_totp
+
+            print(mcp_totp.issue_enrollment(args.administrator, recovery=args.recover_totp))
+        else:
+            print(issue_enrollment(args.administrator, recovery=args.recover))
     except PasskeyError as exc:
         parser.exit(2, f"{exc}\n")
 

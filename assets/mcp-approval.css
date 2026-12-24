@@ -11,8 +11,9 @@ button {
   font: inherit; cursor: pointer;
 }
 button:focus-visible, input:focus-visible { outline: 2px solid CanvasText; outline-offset: 4px; }
-#request-form { display: grid; gap: .5rem; margin-block: 1rem; }
-#request-form input { min-block-size: 44px; padding: .5rem; font: inherit; }
+#request-form, #totp-form, #totp-enroll-form { display: grid; gap: .5rem; margin-block: 1rem; }
+#request-form input, #totp-form input, #totp-enroll-form input { min-block-size: 44px; padding: .5rem; font: inherit; }
+#totp-secret, #totp-recovery { user-select: all; overflow-wrap: anywhere; }
 [hidden] { display: none; }
 
 #grant-list li { margin-block: 1rem; }

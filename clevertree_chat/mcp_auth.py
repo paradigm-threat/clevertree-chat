@@ -509,7 +509,7 @@ def begin_challenge(
         f"{cid}  then paste the Fleet UI / IRC code into mcp_auth_complete."
     )
     if approval_method == "passkey":
-        how = "Confirm this request on the trusted Relay approval page, then redeem with mcp_auth_redeem."
+        how = "Confirm this request on the trusted Relay approval page with a passkey or authenticator code, then redeem with mcp_auth_redeem."
     if want_durable:
         how += (
             " This is a DURABLE auditor pair (~30d). "

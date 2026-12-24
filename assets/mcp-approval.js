@@ -6,6 +6,7 @@ const query = new URLSearchParams(location.search);
 if (!params.has('manage')) history.replaceState(null, '', location.pathname + location.search);
 window.addEventListener('hashchange', () => location.reload());
 const enrollment = params.get('enroll');
+const totpEnrollment = params.get('totp');
 const request = pathMatch?.[1] || params.get('request') || query.get('request') || '';
 const management = params.has('manage');
 const instructions = document.getElementById('instructions');
@@ -24,6 +25,7 @@ const errors = {
   credential_already_registered: 'This passkey is already registered.',
   account_not_allowed: 'This passkey belongs to an administrator who cannot approve this request.',
   invalid_credential: 'The passkey could not be verified. Use an enrolled Relay administrator passkey and try again.',
+  invalid_totp: 'That authenticator code was not accepted. Use the current code from the enrolled Relay authenticator, or a recovery code.',
 };
 
 function bytes(value) {
@@ -158,9 +160,9 @@ async function manage(operation, service, receipt = '') {
 }
 
 async function start() {
-  const chosen = [Boolean(enrollment), Boolean(request), management].filter(Boolean).length;
+  const chosen = [Boolean(enrollment), Boolean(totpEnrollment), Boolean(request), management].filter(Boolean).length;
   if (chosen === 0) {
-    instructions.textContent = 'Enter the request ID shown in Inbox, then approve with the enrolled Relay passkey.';
+    instructions.textContent = 'Enter the request ID shown in Inbox, then approve with an enrolled Relay passkey or authenticator code.';
     form.hidden = false;
     form.addEventListener('submit', event => {
       event.preventDefault();
@@ -173,7 +175,35 @@ async function start() {
     instructions.textContent = 'Open the approval link from your app or use Manage Relay grants.';
     return;
   }
-  if (!window.PublicKeyCredential || !navigator.credentials) {
+  if (totpEnrollment) {
+    const initial = await api('totp-enroll-options', { enrollment: totpEnrollment });
+    instructions.textContent = 'Enroll an authenticator app for this Relay administrator. Keep the key and recovery codes private.';
+    document.getElementById('totp-enroll-account').textContent = initial.account;
+    document.getElementById('totp-secret').textContent = initial.secret;
+    const uri = document.getElementById('totp-uri');
+    uri.href = initial.otpauth_uri;
+    uri.textContent = initial.otpauth_uri;
+    document.getElementById('totp-recovery').textContent = (initial.recovery_codes || []).join(' ');
+    document.getElementById('totp-enroll').hidden = false;
+    document.getElementById('totp-enroll-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      error.textContent = '';
+      try {
+        await api('totp-enroll-complete', {
+          enrollment: totpEnrollment,
+          code: document.getElementById('totp-enroll-code').value.trim(),
+        });
+        document.getElementById('totp-enroll').hidden = true;
+        status.textContent = 'Authenticator enrolled. You can approve Inbox requests with a code from that app.';
+        status.focus();
+      } catch (err) {
+        error.textContent = err.message;
+      }
+    });
+    return;
+  }
+
+  if (management && (!window.PublicKeyCredential || !navigator.credentials)) {
     instructions.textContent = 'Open this link in Safari or Chrome on the device that holds the Relay passkey.';
     return;
   }
@@ -200,29 +230,62 @@ async function start() {
     document.getElementById('expires').textContent = initial.expires_at ? new Date(initial.expires_at).toLocaleString() : 'See request in your app';
     document.getElementById('review').hidden = false;
   }
-  button.hidden = false;
-  button.addEventListener('click', async () => {
-    if (button.getAttribute('aria-disabled') === 'true') return;
-    button.setAttribute('aria-disabled', 'true');
-    error.textContent = '';
-    status.textContent = 'Waiting for passkey verification…';
-    try {
-      const credential = enrollment
-        ? await navigator.credentials.create({ publicKey: creationOptions(initial.options) })
-        : await navigator.credentials.get({ publicKey: requestOptions(initial.options) });
-      if (!credential) throw new Error('Passkey verification was canceled.');
-      await api(mode + '-complete', { ...input, credential: credentialJSON(credential) });
-      status.textContent = enrollment
-        ? 'Administrator passkey enrolled.'
-        : 'Approved. Return to your app to complete the pairing.';
-      status.focus();
-      button.hidden = true;
-    } catch (err) {
-      status.textContent = '';
-      error.textContent = passkeyFailure(err);
-      button.removeAttribute('aria-disabled');
-    }
-  });
+  const canPasskey = Boolean(window.PublicKeyCredential && navigator.credentials);
+  if (enrollment && !canPasskey) {
+    instructions.textContent = 'Open this enrollment link in Safari or Chrome to create the Relay passkey.';
+    return;
+  }
+  if (canPasskey) {
+    button.hidden = false;
+    button.addEventListener('click', async () => {
+      if (button.getAttribute('aria-disabled') === 'true') return;
+      button.setAttribute('aria-disabled', 'true');
+      error.textContent = '';
+      status.textContent = 'Waiting for passkey verification…';
+      try {
+        const credential = enrollment
+          ? await navigator.credentials.create({ publicKey: creationOptions(initial.options) })
+          : await navigator.credentials.get({ publicKey: requestOptions(initial.options) });
+        if (!credential) throw new Error('Passkey verification was canceled.');
+        await api(mode + '-complete', { ...input, credential: credentialJSON(credential) });
+        status.textContent = enrollment
+          ? 'Administrator passkey enrolled.'
+          : 'Approved. Return to your app to complete the pairing.';
+        status.focus();
+        button.hidden = true;
+        document.getElementById('totp-form').hidden = true;
+      } catch (err) {
+        status.textContent = '';
+        error.textContent = passkeyFailure(err);
+        button.removeAttribute('aria-disabled');
+      }
+    });
+  } else if (!enrollment) {
+    instructions.textContent = 'This browser cannot use a passkey. Approve with an authenticator code, or open the page in Safari or Chrome on the device that holds the Relay passkey.';
+  }
+  if (!enrollment) {
+    const totpForm = document.getElementById('totp-form');
+    totpForm.hidden = false;
+    totpForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      error.textContent = '';
+      status.textContent = 'Checking the authenticator code…';
+      try {
+        await api('approve-totp', {
+          challenge_id: request,
+          account: document.getElementById('totp-account').value.trim(),
+          code: document.getElementById('totp-code').value.trim(),
+        });
+        status.textContent = 'Approved. Return to your app to complete the pairing.';
+        status.focus();
+        button.hidden = true;
+        totpForm.hidden = true;
+      } catch (err) {
+        status.textContent = '';
+        error.textContent = err.message;
+      }
+    });
+  }
 }
 
 start().catch(err => {

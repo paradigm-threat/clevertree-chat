@@ -615,3 +615,66 @@ class PasskeyApprovalTests(unittest.TestCase):
             self.assertEqual(self.rpc("inbox_mail_list", {"cursor": "bad_base64"}, token)["error"], "invalid_cursor")
             self.assertEqual(self.rpc("inbox_mail_list", {"limit": True}, token)["error"], "invalid_limit")
             self.assertEqual(self.rpc("inbox_mail_list", {"received_after": "yesterday"}, token)["error"], "invalid_received_after")
+
+    def enroll_totp(self, account="relay-admin"):
+        from clevertree_chat import mcp_totp
+
+        link = mcp_totp.issue_enrollment(account)
+        self.assertTrue(link.startswith(mcp_passkeys.PAGE_URL + "#totp="))
+        fields = {"enrollment": link.split("#totp=", 1)[1]}
+        options = mcp_passkeys.handle("totp-enroll-options", fields)
+        code = mcp_totp.code_at(options["secret"], int(time.time()) // 30)
+        self.assertEqual(mcp_passkeys.handle("totp-enroll-complete", {**fields, "code": code})["account"], account)
+        with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_enrollment"):
+            mcp_passkeys.handle("totp-enroll-options", fields)
+        return options
+
+    def test_totp_matches_rfc6238_sha1_vector(self):
+        from clevertree_chat import mcp_totp
+
+        secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        self.assertEqual(mcp_totp.code_at(secret, 59 // 30), "287082")
+
+    def test_authenticator_code_approves_inbox_and_cannot_be_replayed(self):
+        from clevertree_chat import mcp_totp
+
+        enrolled = self.enroll_totp()
+        self.enroll()
+        grant = self.begin()
+        request = {"challenge_id": grant["challenge_id"]}
+        details = mcp_passkeys.handle("approve-options", request)
+        self.assertTrue(details["totp_available"])
+        with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_totp"):
+            mcp_passkeys.handle("approve-totp", {**request, "account": "relay-admin", "code": "000000"})
+        later = time.time() + 30
+        code = mcp_totp.code_at(enrolled["secret"], int(later) // 30)
+        with mock.patch("clevertree_chat.mcp_totp.time.time", return_value=later):
+            self.assertEqual(mcp_passkeys.handle("approve-totp", {
+                **request, "account": "relay-admin", "code": code,
+            })["status"], "passkey_approved")
+        token = self.rpc("mcp_auth_redeem", {**request, "request_proof": grant["request_proof"]})["access_token"]
+        self.assertEqual(self.rpc("inbox_triage_list", token=token)["messages"][0]["id"], "sample")
+        again = self.begin()
+        with mock.patch("clevertree_chat.mcp_totp.time.time", return_value=later):
+            with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_totp"):
+                mcp_passkeys.handle("approve-totp", {
+                    "challenge_id": again["challenge_id"], "account": "relay-admin", "code": code,
+                })
+
+    def test_recovery_code_approves_once_and_totp_recovery_revokes_the_session(self):
+        from clevertree_chat import mcp_totp
+
+        enrolled = self.enroll_totp()
+        grant = self.begin()
+        request = {"challenge_id": grant["challenge_id"]}
+        recovery = enrolled["recovery_codes"][0]
+        mcp_passkeys.handle("approve-totp", {**request, "account": "relay-admin", "code": recovery})
+        token = self.rpc("mcp_auth_redeem", {**request, "request_proof": grant["request_proof"]})["access_token"]
+        self.assertTrue(self.rpc("inbox_triage_list", token=token)["ok"])
+        again = self.begin()
+        with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_totp"):
+            mcp_passkeys.handle("approve-totp", {
+                "challenge_id": again["challenge_id"], "account": "relay-admin", "code": recovery,
+            })
+        mcp_totp.issue_enrollment("relay-admin", recovery=True)
+        self.assertIsNone(mcp_auth.resolve_session_token(token))
