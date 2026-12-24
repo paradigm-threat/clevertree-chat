@@ -1,1 +1,2 @@
 dulwich
+webauthn==2.7.0

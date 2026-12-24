@@ -131,3 +131,82 @@ Unlocked administrators poll pending challenges via room `/api/chat` action **`m
 ## Redaction
 
 Tokens/secrets are stripped from tool payloads. Do not publish secrets into public IRC or SoT — MCP public read mirrors that surface.
+
+## Service registry and Grokbot Inbox
+
+Call `list_mcp_services` on `https://api.clevertree.chat/mcp` to discover the registered service endpoints and auth methods. QuizGate continues to issue its own linked-family credentials at `https://api.quizgate.app/mcp`. The registry carries routing metadata and no credentials.
+
+Grokbot Inbox is a dedicated read-only connector grant. Provision a private directory readable by Chat Host and set `CLEVERTREE_GROKBOT_INBOX_DIR` to its absolute path. Use a separate export directory reserved for staff-approved messages. Publish one JSON file per message by atomically renaming it into that directory. Use an opaque ID as the filename stem and provide three string fields, `subject`, `received_at` (ISO 8601), and `body`. Only these approved excerpts should be copied into that directory. The shared Relay Maildir is outside this grant. An unset directory disables new triage pairing and mailbox access.
+
+1. Add a separate Grokbot connector for `https://api.clevertree.chat/mcp`. For the legacy route before passkey enrollment, call `mcp_auth_begin` with `{"service_id":"grokbot-inbox"}` and save the returned `request_proof` privately.
+2. A SASL administrator approves the challenge with `!mcp allow <challenge_id>`. Take the one-time code from the private reply or authenticated Staff MCP Auth panel.
+3. The requesting connector calls `mcp_auth_complete` with the challenge ID, one-time code, and its saved `request_proof`. Keep the resulting four-hour bearer in the connector's credential store.
+4. Use `inbox_triage_list` for metadata and `inbox_triage_preview` with the returned message ID for a read-only preview. Pair again to rotate the Inbox credential. `!mcp revoke grokbot-inbox` revokes its sessions and cancels pending requests. QuizGate and durable auditor credentials use separate authorities or grants.
+
+Scoped Inbox requests and explicitly public legacy requests (`public: true`) emit requested, approved, active, and denied lifecycle messages to `#staff`, even when staff approve by private message. Events contain the challenge ID, registered service, and role. Delivery uses the existing connected IRC bridge. The private proof, approval code, bearer, and mailbox content are excluded from channel messages.
+
+### Approve a Grokbot Inbox request from Android
+
+Relay administrators can enroll a phone passkey and approve Grokbot Inbox pairing in Chrome on Android. Relay continues to publish the request, approval, and activation to `#staff` through its IRC bridge. Inbox sessions expire after four hours. The first successful administrator enrollment permanently switches Inbox pairing to passkeys. QuizGate continues to use its existing email/UUID credentials and endpoint.
+
+1. Deploy this release and install its Python requirements. Set `CLEVERTREE_MCP_PASSKEY_APPROVAL=1` in the Chat Host service environment and restart that service. The approval origin is `https://api.clevertree.chat`.
+2. On the Relay host, use an account listed under **Administrators** in the active staff configuration. From the deployed app directory, run the following command with the **same** `CLEVERTREE_LIVE_ROOT` and staff configuration as Chat Host:
+
+   ```sh
+   cd /opt/clevertree-chat/app
+   sudo env CLEVERTREE_MCP_PASSKEY_APPROVAL=1 \
+     CLEVERTREE_LIVE_ROOT=/opt/clevertree-chat/var/clevertree-live \
+     /opt/clevertree-chat/venv/bin/python -m clevertree_chat.mcp_passkeys YOUR_ADMIN_NICK
+   ```
+
+   Open the printed enrollment link in Chrome on your phone and choose **Create administrator passkey**. Keep this link private. It expires after 10 minutes and works once.
+3. In the dedicated Grokbot Inbox connection, call `mcp_auth_begin` with `{"service_id":"grokbot-inbox","approval_method":"passkey"}`. Save the returned `request_proof` privately and show the user only the `approval_url` and `challenge_id`.
+4. On your phone, open the approval URL, compare the displayed request ID with Grokbot's request, confirm the connector and scope, then tap **Approve with a passkey**. The phone verifies you using its screen lock or biometrics.
+5. In Grokbot, poll `mcp_auth_status` until it returns `passkey_approved`, then call `mcp_auth_redeem` with the original `challenge_id` and `request_proof` before the request expires. Store the returned bearer privately and use it for `inbox_triage_list` and `inbox_triage_preview`.
+
+### Inbox cutover and recovery
+
+The first verified enrollment activates the Inbox passkey cutoff. Startup also recognizes an existing enrolled credential. The cutoff cancels legacy Inbox requests, revokes IRC-issued triage sessions, and blocks IRC-derived sessions from the legacy admin mail tools. IRC curation approvals remain available. Requests, decisions, and revocations are stored with their pending audit receipts. The IRC bridge retries unsent receipts and clears them on its own server echo. A replay carries the same event ID.
+
+Manage pending requests and live sessions at [Relay grant management](https://api.clevertree.chat/mcp/approve#manage). Review and revoke each require fresh passkey verification. Revocation cancels pending grants and revokes active sessions for the selected connector.
+
+Each administrator can enroll one passkey. For recovery, connect to the Relay host using the previously pinned SSH host key. Run the enrollment command above with `--recover YOUR_ADMIN_NICK` in place of the account argument. This invalidates the account's old enrollment links, removes its lost credentials, cancels approvals they granted, and revokes the sessions bound to those credentials. The new enrollment link is private and single-use. The Inbox cutoff remains active during recovery. Persist and back up the private `mcp-auth` state, including its cutoff marker, with Relay's other authorization data.
+
+### Personal mailboxes for the desktop app and Grokbot
+
+`clevertree-inbox` and `grokbot-mailbox` issue distinct short-lived grants for `inbox.mail.read`. The tools are `inbox_mail_list` and `inbox_mail_preview`. They return plain-text previews and leave Maildir read state untouched. The current server uses one assignment for both connectors.
+
+Configure `CLEVERTREE_PERSONAL_MAILDIR` with the absolute path of a Maildir written directly by the local OpenSMTPD delivery agent. Set `CLEVERTREE_PERSONAL_MAIL_ADDRESSES` to a space-delimited list of approved, exact addresses. Omit these settings to disable personal mailbox grants. A change to the path or address list invalidates the existing approvals and sessions for that assignment. There is no domain wildcard. Verify the deployment MDA uses the leading envelope-derived `Delivered-To` field. The reader skips messages without that delivery prefix and ignores later headers bearing the same name. [OpenSMTPD delivery implementation](https://raw.githubusercontent.com/OpenSMTPD/OpenSMTPD/7.4.0p1/usr.sbin/smtpd/mda.c)
+
+Use the phone approval flow above with the desired service ID and `approval_method: "passkey"`. Store the requester proof and bearer privately. Only the receipt and service are published to `#staff`. Use [Relay grant management](https://api.clevertree.chat/mcp/approve#manage) to revoke either connector independently. Test with multiple synthetic recipients and preserve the current curation, Grokbot triage, and QuizGate credentials.
+
+### Grokbot login coordinator
+
+Relay Master publishes the shared [MCP service directory](https://gitlab.com/clevertree/relay-master/-/blob/feat/mcp-service-catalog/catalog/mcp-services.json). Chat Host reads the local copy at `/opt/relay/src/relay-master/catalog/mcp-services.json` or the path in `RELAY_MCP_REGISTRY_PATH`.
+
+Pair `grokbot-login-coordinator` with `mcp_auth_begin` using `approval_method: "passkey"`. Keep this token separate from Grokbot’s mailbox and curation secrets. Its two tools are `mcp_login_request` and `mcp_login_status`. The first release allows coordination of `clevertree-inbox` only. The device receiving access generates a 32-byte random URL-safe proof, keeps it locally, and supplies its lowercase SHA-256 digest to Grokbot. Grokbot calls `mcp_login_request` with the service ID and `device_proof_hash`, then returns the request ID and public approval URL. Only the receiving device submits the original proof to `mcp_auth_redeem`, after the phone verifies the approval. Grokbot can check the requests started by its current coordinator session.
+
+### Music grants
+
+Pair `music-ratings` or `music-index` with the same passkey flow and use each bearer at the service’s canonical Gateway route from Relay Master. Ratings are limited to `batch_feedback` on `clevos-music-taste` and run as the authenticated account. Index authorization is limited to the existing `add_track` tool on `clevos-music`, with Gateway’s repo write policy still applied. This grant is for catalog writes. The native audio upload contract needs separate implementation and staging.
+
+Enable the Gateway grant bridge on a colocated Gateway and Chat Host by setting the same private `RELAY_GATEWAY_GRANT_KEY` in both service environments. Gateway validates scoped tokens against Chat Host over loopback and checks the repo, branch, tool, and operation before dispatch. Keep this key absent until both services are ready. The key and the Music bearers stay out of Relay Master, mesh repositories, and IRC.
+
+### MyProblem ticket writes
+
+Discover MyProblem through the Relay Master directory. Use `https://intake.myproblem.app/mcp` for the product, with `https://myproblem.app/api/mcp` as the site alias. Public board summaries are anonymous. Pair `myproblem-ticket-write` through this Relay issuer with `approval_method: "passkey"` for private draft creation. Its token is bound to the Intake worker and the `create_draft_ticket` tool.
+
+Intake validates the bearer on loopback at `/mcp/internal/myproblem-grant` with `RELAY_MYPROBLEM_GRANT_KEY`. Configure this key only once the actual Intake worker and private regional ticket stores are ready. Gateway Music credentials and validation keys cannot be used for MyProblem.
+
+### Smoke-test Grokbot with a real mailbox
+
+1. Enroll the Relay administrator passkey on Android. Use a separate Grokbot connection to `https://api.clevertree.chat/mcp` for `grokbot-mailbox`. Request passkey approval, then use the private requester proof to redeem only after the request reports `passkey_approved`. The bearer expires after four hours.
+2. Send yourself a plain-text message with a distinctive subject and no personal information. In Grokbot, call `inbox_mail_list` with `limit: 10`; optionally set `received_after` to the test start time in RFC 3339. The tool sorts by Maildir delivery time, provides `received_at`, and returns `next_cursor` when more matching mail exists. Pass it as `cursor` and keep the same `received_after` filter for subsequent pages.
+3. Pass the message ID to `inbox_mail_preview`. Verify the test body, then refresh and confirm the original unread state. Ask Grokbot to report only whether the fixture was found and previewed. Avoid quoting unrelated email.
+4. The `grokbot-inbox` service is the separate triage queue and uses `inbox_triage_list` / `inbox_triage_preview`. Use it for synthetic triage fixtures. The `grokbot-login-coordinator` token is only for starting and tracking device pairing.
+
+### Private catalog rollout for scoped Inbox connectors
+
+Set `CLEVERTREE_PRIVATE_MAILBOX_CATALOG` to an absolute path to a protected export from the private GitLab catalog. The service account needs read access to the file, with permissions of `0600` or stricter. Deploy this file atomically after reviewing the change in the private catalog. A configured catalog that is missing or invalid disables scoped mailbox access. Fleet-wide operator mail tools retain their own controls.
+
+Use schema `relay.private-mailboxes.v1` with a `connectors` object keyed by `clevertree-inbox` or `grokbot-mailbox`. Each connector has one canonical administrator `account` and a list of exact lower-case SMTP delivery `addresses`. The Maildir path remains a private host setting. Compare the new assignments with the current recipient list before enabling the catalog. After enabling it, pair the affected connectors again. Changed or removed assignments invalidate the old grants immediately. Keep the recipient list and account mapping out of the public service catalog and public approval events.

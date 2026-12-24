@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import sys
 import traceback
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -150,6 +151,15 @@ class ChatHandler(SimpleHTTPRequestHandler):
         if path.startswith("/fixtures/") or path.startswith("/fronts/"):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+        if path == "/mcp/approve" or path.startswith("/mcp/passkey/") or path.startswith("/assets/mcp-approval."):
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            )
         # Versioned room/site-chrome assets are immutable; cut Hobby CDN revalidation.
         if path.startswith("/fronts/room/") or path.startswith("/fronts/site-chrome/"):
             if parsed.query and "v=" in parsed.query:
@@ -202,6 +212,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/mcp/ff-story":
             return self._forgotten_future(parsed, method="GET")
         path = parsed.path or "/"
+        if path == "/mcp/approve":
+            return self._serve_approval_page()
         if parsed.path in ("/api/chat/ws", "/api/chat/ws/"):
             return self._websocket(parsed)
         if path in {"/mcp", "/mcp/", "/api/mcp", "/api/mcp/", "/api/mcp/tools"}:
@@ -277,6 +289,12 @@ class ChatHandler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/mcp/ff-story":
             return self._forgotten_future(parsed, method="POST")
+        if parsed.path == "/mcp/internal/gateway-grant":
+            return self._product_grant("relay-gateway", "RELAY_GATEWAY_GRANT_KEY")
+        if parsed.path == "/mcp/internal/myproblem-grant":
+            return self._product_grant("myproblem-intake", "RELAY_MYPROBLEM_GRANT_KEY")
+        if parsed.path.startswith("/mcp/passkey/"):
+            return self._passkey_approval(parsed.path.removeprefix("/mcp/passkey/"))
         if parsed.path in UPLOAD_PATHS:
             return self._media_upload(parsed)
         if parsed.path in {"/api/inbox/index", "/api/inbox/index/"}:
@@ -629,6 +647,69 @@ class ChatHandler(SimpleHTTPRequestHandler):
             source_user=str(result.get("source_user") or ""),
         )
         return self._json(200, result)
+
+    def _serve_approval_page(self):
+        raw = (ROOT / "assets" / "mcp-approval.html").read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _product_grant(self, authority, key_env):
+        from clevertree_chat import mcp_auth
+
+        expected = os.environ.get(key_env, "")
+        presented = self.headers.get("X-Relay-Grant-Key", "")
+        if (
+            self.client_address[0] not in ("127.0.0.1", "::1")
+            or self.headers.get("X-Forwarded-For") or self.headers.get("Forwarded")
+            or not expected or not secrets.compare_digest(expected.encode(), presented.encode())
+        ):
+            self.close_connection = True
+            return self._json(403, {"active": False})
+        length = self.headers.get("Content-Length", "")
+        if not length.isascii() or not length.isdigit() or len(length) > 4 or not 1 <= int(length) <= 4096:
+            self.close_connection = True
+            return self._json(400, {"active": False})
+        try:
+            data = json.loads(self.rfile.read(int(length)))
+        except (ValueError, UnicodeError):
+            return self._json(400, {"active": False})
+        if not isinstance(data, dict) or not isinstance(data.get("token"), str) or not isinstance(data.get("repo"), str):
+            return self._json(400, {"active": False})
+        return self._json(200, mcp_auth.gateway_grant(data["token"], data["repo"], authority=authority))
+
+    def _passkey_approval(self, action):
+        from clevertree_chat import mcp_passkeys
+
+        if self.headers.get("Origin") != mcp_passkeys.ORIGIN:
+            self.close_connection = True
+            return self._json(403, {"ok": False, "error": "invalid_origin"})
+        if self.headers.get_content_type() != "application/json":
+            self.close_connection = True
+            return self._json(415, {"ok": False, "error": "json_required"})
+        raw_length = self.headers.get("Content-Length", "")
+        if len(raw_length) > 5 or not raw_length.isascii() or not raw_length.isdigit():
+            self.close_connection = True
+            return self._json(400, {"ok": False, "error": "invalid_length"})
+        length = int(raw_length)
+        if not 1 <= length <= 32768:
+            self.close_connection = True
+            return self._json(413, {"ok": False, "error": "invalid_length"})
+        try:
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                return self._json(400, {"ok": False, "error": "invalid_request"})
+        except (ValueError, UnicodeError):
+            return self._json(400, {"ok": False, "error": "invalid_request"})
+        try:
+            return self._json(200, mcp_passkeys.handle(action, data))
+        except mcp_passkeys.PasskeyError as exc:
+            return self._json(400, {"ok": False, "error": str(exc)})
+        except Exception:
+            # Verification errors can include authenticator data. Keep it out of logs and responses.
+            return self._json(400, {"ok": False, "error": "invalid_credential"})
 
     def _mcp_auth_fleet(self):
         """Fleet UI snapshot (may include one-time codes).
@@ -1049,6 +1130,10 @@ def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     live.open_service()
     live.start_drain_worker()
+    from clevertree_chat import mcp_auth, mcp_passkeys
+
+    mcp_passkeys.initialize_cutover()
+    mcp_auth.start_audit_worker()
     try:
         from clevertree_chat.irc_bridge import enabled, start_bridge
 

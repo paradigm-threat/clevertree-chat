@@ -45,6 +45,10 @@ Disallow: /
 ` 200
 	}
 
+	# Product MCP: exact path to Intake. Auth is enforced by the ticket worker.
+	handle /mcp {
+		reverse_proxy 127.0.0.1:8787
+	}
 	handle /chat* {
 		reverse_proxy 127.0.0.1:8790
 	}

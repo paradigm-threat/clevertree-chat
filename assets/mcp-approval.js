@@ -1,0 +1,164 @@
+'use strict';
+
+const params = new URLSearchParams(location.hash.slice(1));
+if (!params.has('manage')) history.replaceState(null, '', location.pathname);
+window.addEventListener('hashchange', () => location.reload());
+const enrollment = params.get('enroll');
+const request = params.get('request');
+const management = params.has('manage');
+const instructions = document.getElementById('instructions');
+const button = document.getElementById('confirm');
+const status = document.getElementById('status');
+const error = document.getElementById('error');
+const mode = enrollment ? 'enroll' : 'approve';
+const input = enrollment ? { enrollment } : { challenge_id: request };
+const errors = {
+  request_unavailable: 'This request has expired or was already handled. Start a new request in the app.',
+  invalid_enrollment: 'This enrollment link is unavailable. Ask the Relay administrator for a fresh link.',
+  passkeys_unavailable: 'Passkey approval is unavailable on this Relay host.',
+  recovery_required: 'This administrator already has a passkey. Use SSH recovery to replace it.',
+  rate_limited: 'Relay is busy. Try again in a few minutes.',
+  credential_already_registered: 'This passkey is already registered.',
+  account_not_allowed: 'This passkey belongs to an administrator who cannot approve this request.',
+  invalid_credential: 'The passkey could not be verified. Use an enrolled Relay administrator passkey and try again.',
+};
+
+async function api(action, fields) {
+  const response = await fetch('/mcp/passkey/' + action, {
+    method: 'POST',
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(fields),
+  });
+  const payload = await response.json();
+  if (!response.ok || !payload.ok) {
+    throw new Error(errors[payload.error] || 'Relay could not complete the request. Try again.');
+  }
+  return payload;
+}
+
+function renderGrants(services) {
+  const list = document.getElementById('grant-list');
+  list.replaceChildren(...services.map(service => {
+    const item = document.createElement('li');
+    const description = document.createElement('p');
+    description.textContent = `${service.label} · ${service.scope} · ${service.active} active · ${service.pending} pending`;
+    item.append(description);
+    if (service.requests?.length) {
+      const requests = document.createElement('ul');
+      for (const grant of service.requests) {
+        const row = document.createElement('li');
+        const detail = document.createElement('p');
+        detail.textContent = `Request ${grant.receipt} · ${grant.state}` + (grant.expires_at
+          ? ` · Expires ${new Date(grant.expires_at).toLocaleString()}` : '');
+        const revoke = document.createElement('button');
+        revoke.type = 'button';
+        revoke.textContent = grant.state === 'active' ? 'Revoke grant' : 'Cancel request';
+        revoke.setAttribute('aria-label', `${revoke.textContent} ${grant.receipt} for ${service.label}`);
+        revoke.addEventListener('click', () => manage('revoke', service, grant.receipt));
+        row.append(detail, revoke);
+        requests.append(row);
+      }
+      item.append(requests);
+    }
+    return item;
+  }));
+  document.getElementById('grants').hidden = false;
+}
+
+let managing = false;
+
+async function manage(operation, service, receipt = '') {
+  if (managing) return;
+  managing = true;
+  error.textContent = '';
+  status.textContent = service
+    ? `Verify your passkey to manage request ${receipt} for ${service.label}.`
+    : 'Verify your passkey to review Relay grants.';
+  try {
+    const initial = await api('manage-options', { operation, service_id: service?.id || '', receipt });
+    const credential = await navigator.credentials.get({
+      publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(initial.options),
+    });
+    if (!credential) throw new Error('Passkey verification was canceled.');
+    const result = await api('manage-complete', { ticket: initial.ticket, credential: credential.toJSON() });
+    renderGrants(result.services);
+    status.textContent = service
+      ? `${service.label}: ${result.revoked} sessions revoked and ${result.canceled} requests canceled.`
+      : 'Relay grants loaded.';
+    status.focus();
+    button.hidden = true;
+  } catch (err) {
+    status.textContent = '';
+    error.textContent = err.name === 'NotAllowedError' ? 'Passkey verification was canceled or timed out. Try again.' : err.message;
+  } finally {
+    managing = false;
+  }
+}
+
+async function start() {
+  if ([Boolean(enrollment), Boolean(request), management].filter(Boolean).length !== 1) {
+    instructions.textContent = 'Open the approval link from your app or use Manage Relay grants.';
+    return;
+  }
+  if (
+    !window.PublicKeyCredential || !navigator.credentials ||
+    (enrollment ? !PublicKeyCredential.parseCreationOptionsFromJSON : !PublicKeyCredential.parseRequestOptionsFromJSON) ||
+    !PublicKeyCredential.prototype.toJSON
+  ) {
+    instructions.textContent = 'Open this link in a current browser that supports passkeys.';
+    return;
+  }
+
+  if (management) {
+    document.getElementById('manage-link').hidden = true;
+    instructions.textContent = 'Verify an administrator passkey to see and revoke Relay grants.';
+    button.textContent = 'Review Relay grants';
+    button.hidden = false;
+    button.addEventListener('click', () => manage('list'));
+    return;
+  }
+
+  const initial = await api(mode + '-options', input);
+  instructions.textContent = enrollment
+    ? 'Create a passkey for the Relay administrator account. Your device will ask you to verify.'
+    : 'Compare this request ID with the request you started in your app. Approve only if the connector and access below match.';
+  if (enrollment) {
+    button.textContent = 'Create administrator passkey';
+  } else {
+    document.getElementById('request').textContent = initial.challenge_id;
+    document.getElementById('service').textContent = initial.service;
+    document.getElementById('scope').textContent = initial.scope;
+    document.getElementById('expires').textContent = initial.expires_at ? new Date(initial.expires_at).toLocaleString() : 'See request in your app';
+    document.getElementById('review').hidden = false;
+  }
+  button.hidden = false;
+  button.addEventListener('click', async () => {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    button.setAttribute('aria-disabled', 'true');
+    error.textContent = '';
+    status.textContent = 'Waiting for passkey verification…';
+    try {
+      const credential = enrollment
+        ? await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(initial.options) })
+        : await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(initial.options) });
+      if (!credential) throw new Error('Passkey verification was canceled.');
+      await api(mode + '-complete', { ...input, credential: credential.toJSON() });
+      status.textContent = enrollment
+        ? 'Administrator passkey enrolled.'
+        : 'Approved. Return to your app to complete the pairing.';
+      status.focus();
+      button.hidden = true;
+    } catch (err) {
+      status.textContent = '';
+      error.textContent = err.name === 'NotAllowedError' ? 'Passkey verification was canceled or timed out. Try again.' : err.message;
+      button.removeAttribute('aria-disabled');
+    }
+  });
+}
+
+start().catch(err => {
+  instructions.textContent = '';
+  error.textContent = err.message;
+});

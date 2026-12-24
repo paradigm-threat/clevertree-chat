@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from clevertree_chat import mcp_acl, si_rulebook
+from clevertree_chat import inbox_mailbox, inbox_triage, mcp_acl, service_registry, si_rulebook
 
 DEFAULT_REPO = "clevertree-chat-comments"
 
@@ -26,10 +26,20 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "propose_sot": ("summary",),
     "decide_approval": ("approval_id", "decision"),
     "mail_read": ("id",),
+    "inbox_triage_preview": ("id",),
+    "inbox_mail_preview": ("id",),
+    "inbox_mail_asset": ("id", "url", "kind"),
+    "inbox_mail_mark_read": ("id",),
+    "inbox_mail_mark_unread": ("id",),
     "mail_mark_read": ("id",),
     "set_agent_cursor": ("agent_id", "cursor"),
     "mcp_auth_status": ("challenge_id",),
     "mcp_auth_complete": ("challenge_id", "code"),
+    "mcp_auth_redeem": ("challenge_id", "request_proof"),
+    "mcp_auth_resume_inbox": ("remember_credential",),
+    "mcp_auth_forget_inbox": ("remember_credential",),
+    "mcp_login_request": ("service_id", "device_proof_hash"),
+    "mcp_login_status": ("challenge_id",),
     "flag_translations": ("target_lang", "message_ids"),
     "get_translation_status": ("target_lang", "message_ids"),
     "submit_assessment": ("grade",),
@@ -1463,6 +1473,11 @@ def mcp_auth_begin(
     agent_label: str = "",
     requested_role: str = "admin",
     durable: bool = False,
+    service_id: str = "",
+    public: bool = False,
+    approval_method: str = "irc",
+    allow_mark_read: bool = False,
+    allow_mark_unread: bool = False,
 ) -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
@@ -1470,6 +1485,11 @@ def mcp_auth_begin(
         agent_label=agent_label or "agent",
         requested_role=requested_role or "admin",
         durable=bool(durable),
+        service_id=service_id,
+        public=public is True,
+        approval_method=approval_method,
+        allow_mark_read=allow_mark_read,
+        allow_mark_unread=allow_mark_unread,
     )
 
 
@@ -1481,14 +1501,57 @@ def mcp_auth_status(*, challenge_id: str = "") -> dict[str, Any]:
     return mcp_auth.challenge_status(challenge_id)
 
 
-def mcp_auth_complete(*, challenge_id: str = "", code: str = "") -> dict[str, Any]:
+def mcp_auth_complete(*, challenge_id: str = "", code: str = "", request_proof: str = "") -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
     if not str(challenge_id or "").strip():
         raise ToolValidationError("challenge_id is required")
     if not str(code or "").strip():
         raise ToolValidationError("code is required")
-    return mcp_auth.complete_challenge(challenge_id, code)
+    return mcp_auth.complete_challenge(challenge_id, code, request_proof=request_proof)
+
+
+def mcp_login_request(*, service_id: str, device_proof_hash: str, principal: dict) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    if not isinstance(device_proof_hash, str):
+        return {"ok": False, "error": "invalid_device_request"}
+    return mcp_auth.begin_challenge(
+        service_id=service_id, approval_method="passkey", device_proof_hash=device_proof_hash,
+        coordinator_session=principal["session_id"],
+    )
+
+
+def mcp_login_status(*, challenge_id: str, principal: dict) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    if not isinstance(challenge_id, str):
+        return {"ok": False, "error": "not_found"}
+    challenge = mcp_auth.get_challenge(challenge_id) or {}
+    if challenge.get("coordinator_session") != principal["session_id"]:
+        return {"ok": False, "error": "not_found"}
+    return {
+        "ok": True, "challenge_id": challenge_id, "status": challenge["status"],
+        "expires_at": challenge["expires_at"],
+    }
+
+
+def mcp_auth_redeem(*, challenge_id: str, request_proof: str, remember_mac: bool = False) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    return mcp_auth.redeem_passkey_challenge(challenge_id, request_proof, remember_mac=remember_mac)
+
+
+def mcp_auth_resume_inbox(*, remember_credential: str) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    return mcp_auth.resume_inbox(remember_credential)
+
+
+def mcp_auth_forget_inbox(*, remember_credential: str) -> dict[str, Any]:
+    from clevertree_chat import mcp_auth
+
+    return mcp_auth.forget_inbox(remember_credential)
 
 
 def get_drain_report(*, date: str = "") -> dict[str, Any]:
@@ -1629,6 +1692,14 @@ TOOL_DISPATCH: dict[str, Any] = {
     "ops_fix_repo_ownership": ops_fix_repo_ownership,
     "ops_known_hosts_reset": lambda **a: ops_known_hosts_reset(),
     "irc_resync": irc_resync,
+    "list_mcp_services": service_registry.list_mcp_services,
+    "inbox_triage_list": inbox_triage.list_messages,
+    "inbox_mail_list": inbox_mailbox.list_messages,
+    "inbox_mail_preview": inbox_mailbox.preview,
+    "inbox_mail_asset": inbox_mailbox.preview_asset,
+    "inbox_mail_mark_read": inbox_mailbox.mark_read,
+    "inbox_mail_mark_unread": inbox_mailbox.mark_unread,
+    "inbox_triage_preview": inbox_triage.preview,
     "mail_list": mail_list,
     "mail_read": mail_read,
     "mail_mark_read": mail_mark_read,
@@ -1641,6 +1712,11 @@ TOOL_DISPATCH: dict[str, Any] = {
     "mcp_auth_begin": mcp_auth_begin,
     "mcp_auth_status": mcp_auth_status,
     "mcp_auth_complete": mcp_auth_complete,
+    "mcp_auth_redeem": mcp_auth_redeem,
+    "mcp_auth_resume_inbox": mcp_auth_resume_inbox,
+    "mcp_auth_forget_inbox": mcp_auth_forget_inbox,
+    "mcp_login_request": mcp_login_request,
+    "mcp_login_status": mcp_login_status,
 }
 
 
@@ -1720,6 +1796,14 @@ def tool_schemas() -> list[dict[str, Any]]:
         "ops_fix_repo_ownership": "[fleet.manage][ssh-dev-only] chown relay repos — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "ops_known_hosts_reset": "[fleet.manage][ssh-dev-only] Reset known_hosts — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "irc_resync": "[fleet.manage] IRC mesh RESYNC on #relay (default tip catch-up; no SSH).",
+        "list_mcp_services": "List registered service endpoints and authentication methods.",
+        "inbox_mail_list": "List the newest messages delivered to your assigned personal mailbox addresses.",
+        "inbox_mail_preview": "Read an assigned message without marking it read.",
+        "inbox_mail_asset": "Load an approved display resource referenced in a personal Inbox message.",
+        "inbox_mail_mark_read": "Mark one assigned Inbox message as read after passkey approval.",
+        "inbox_mail_mark_unread": "Mark one assigned Inbox message as unread after passkey approval.",
+        "inbox_triage_list": "List metadata in the assigned Grokbot triage inbox.",
+        "inbox_triage_preview": "Preview an assigned triage message without changing read state.",
         "mail_list": "[admin] Email inbox list.",
         "mail_read": "[admin] Read one mail.",
         "mail_mark_read": "[admin] Mark mail read.",
@@ -1740,6 +1824,11 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mcp_auth_status": (
             "Poll auth challenge status (never returns the one-time code). Public."
         ),
+        "mcp_login_request": "Start an approved client login with a digest supplied by the receiving device.",
+        "mcp_login_status": "Check an Inbox request started by this coordinator session.",
+        "mcp_auth_redeem": "Redeem a verified passkey approval using the private requester proof.",
+        "mcp_auth_resume_inbox": "Renew personal Inbox access using a remembered Mac credential.",
+        "mcp_auth_forget_inbox": "Revoke a remembered Mac and its Inbox session.",
         "mcp_auth_complete": (
             "Exchange challenge_id + Fleet/IRC code for short-lived Bearer. Public."
         ),
@@ -1819,6 +1908,19 @@ def tool_schemas() -> list[dict[str, Any]]:
         "ops_point_dns": {"fqdn": {"type": "string"}},
         "irc_resync": {"node": {"type": "string"}},
         "mail_read": {"id": {"type": "string"}},
+        "inbox_triage_preview": {"id": {"type": "string"}},
+        "inbox_mail_list": {
+            "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+            "cursor": {"type": "string", "description": "The next_cursor from the previous page."},
+            "received_after": {"type": "string", "format": "date-time", "description": "Exclusive delivery time. Reuse this filter for subsequent pages."},
+        },
+        "inbox_mail_preview": {"id": {"type": "string"}, "include_html": {"type": "boolean"}},
+        "inbox_mail_asset": {
+            "id": {"type": "string"}, "url": {"type": "string"},
+            "kind": {"type": "string", "enum": ["image", "stylesheet"]},
+        },
+        "inbox_mail_mark_read": {"id": {"type": "string"}},
+        "inbox_mail_mark_unread": {"id": {"type": "string"}},
         "mail_mark_read": {"id": {"type": "string"}},
         "write_drain_report": {"date": {"type": "string"}, "body": {"type": "string"}},
         "get_drain_report": {"date": {"type": "string"}},
@@ -1842,6 +1944,11 @@ def tool_schemas() -> list[dict[str, Any]]:
             "limit": {"type": "integer"},
         },
         "mcp_auth_begin": {
+            "approval_method": {"type": "string", "enum": ["irc", "passkey"]},
+            "allow_mark_unread": {"type": "boolean", "description": "Allow marking individual messages unread in an Inbox passkey grant."},
+            "allow_mark_read": {"type": "boolean", "description": "Request permission to mark one assigned Inbox message at a time as read."},
+            "service_id": {"type": "string", "enum": list(service_registry.scoped_services())},
+            "public": {"type": "boolean", "description": "Publish lifecycle metadata to #staff."},
             "agent_label": {"type": "string", "description": "Label shown to admin (e.g. grok-soak)"},
             "requested_role": {
                 "type": "string",
@@ -1858,7 +1965,20 @@ def tool_schemas() -> list[dict[str, Any]]:
         "mcp_auth_status": {
             "challenge_id": {"type": "string"},
         },
+        "mcp_login_request": {
+            "service_id": {"type": "string", "enum": list(service_registry.COORDINATED_SERVICES)},
+            "device_proof_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        },
+        "mcp_login_status": {"challenge_id": {"type": "string"}},
+        "mcp_auth_redeem": {
+            "challenge_id": {"type": "string"},
+            "request_proof": {"type": "string"},
+            "remember_mac": {"type": "boolean", "description": "Issue a remembered credential for Clevertree Inbox."},
+        },
+        "mcp_auth_resume_inbox": {"remember_credential": {"type": "string"}},
+        "mcp_auth_forget_inbox": {"remember_credential": {"type": "string"}},
         "mcp_auth_complete": {
+            "request_proof": {"type": "string", "description": "Private proof returned when a scoped request was created."},
             "challenge_id": {"type": "string"},
             "code": {"type": "string", "description": "One-time code from Fleet UI / IRC PM"},
         },
@@ -1911,15 +2031,26 @@ def tool_schemas() -> list[dict[str, Any]]:
             "assessment_id": {"type": "string"},
         },
     }
+    changes_state = {"mcp_auth_resume_inbox", "mcp_auth_forget_inbox", service_registry.MAIL_MARK_READ_TOOL, service_registry.MAIL_MARK_UNREAD_TOOL}
     required_map = {k: list(v) for k, v in TOOL_REQUIRED_ARGS.items()}
     tools = []
     for name, description in desc.items():
         schema_props = props.get(name) or {}
         annotations: dict[str, Any] = {
-            "readOnlyHint": name not in write and name not in admin and name not in assess_write,
-            "destructiveHint": name in write or name in admin,
+            "readOnlyHint": name not in write | admin | assess_write | changes_state,
+            "destructiveHint": name in write or name in admin or name == "mcp_auth_forget_inbox",
         }
-        if name in admin:
+        if name in service_registry.INBOX_TOOLS:
+            annotations["scope"] = "inbox.triage.read"
+        elif name in service_registry.COORDINATOR_TOOLS:
+            annotations["scope"] = "login.request"
+        elif name == service_registry.MAIL_MARK_READ_TOOL:
+            annotations["scope"] = "inbox.mail.mark_read"
+        elif name == service_registry.MAIL_MARK_UNREAD_TOOL:
+            annotations["scope"] = "inbox.mail.mark_unread"
+        elif name in service_registry.MAIL_TOOLS or name == service_registry.MAIL_ASSET_TOOL:
+            annotations["scope"] = "inbox.mail.read"
+        elif name in admin:
             annotations["scope"] = "admin"
         elif name in assess_write:
             annotations["scope"] = "auditor"
@@ -1984,6 +2115,10 @@ def call_tool(
             out["hint"] = gate["hint"]
         return out
     fn = TOOL_DISPATCH[name]
+    if name in service_registry.MAIL_TOOLS | service_registry.COORDINATOR_TOOLS | {
+        service_registry.MAIL_ASSET_TOOL, service_registry.MAIL_MARK_READ_TOOL, service_registry.MAIL_MARK_UNREAD_TOOL,
+    }:
+        args["principal"] = principal
     if name == "list_approvals":
         args["principal"] = principal
         args["include_payloads"] = principal.get("role") == "admin"
@@ -2019,11 +2154,19 @@ def call_tool(
     except Exception as exc:
         return {"ok": False, "error": str(exc)[:400], "tool": name}
     if isinstance(result, dict):
-        # mcp_auth_complete must return the live Bearer once; redact_obj would wipe it.
+        # Return pairing credentials only from their issuing operation.
+        if name == "mcp_auth_begin" and result.get("request_proof"):
+            proof = result["request_proof"]
+            safe = mcp_acl.redact_obj(result)
+            safe["request_proof"] = proof
+            return safe
         preserve_token = None
-        if name == "mcp_auth_complete" and result.get("access_token"):
+        if name in {"mcp_auth_complete", "mcp_auth_redeem", "mcp_auth_resume_inbox"} and result.get("access_token"):
             preserve_token = result.get("access_token")
+        remember_credential = result.get("remember_credential") if name == "mcp_auth_redeem" else None
         result = mcp_acl.redact_obj(result)
+        if remember_credential:
+            result["remember_credential"] = remember_credential
         if preserve_token:
             result["access_token"] = preserve_token
         result.setdefault("ok", True)
