@@ -14,7 +14,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid CanvasText; outli
 #request-form, #totp-form, #totp-enroll-form { display: grid; gap: .5rem; margin-block: 1rem; }
 #request-form input, #totp-form input, #totp-enroll-form input { min-block-size: 44px; padding: .5rem; font: inherit; }
 #totp-secret, #totp-recovery { user-select: all; overflow-wrap: anywhere; }
-[hidden] { display: none; }
+[hidden] { display: none !important; }
 
 #grant-list li { margin-block: 1rem; }
 #grant-list p { margin-block: 0 .375rem; }
