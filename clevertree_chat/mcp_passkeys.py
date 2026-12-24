@@ -17,7 +17,7 @@ RP_ID = "api.clevertree.chat"
 PAGE_URL = ORIGIN + "/approve"
 CEREMONY_TIMEOUT_MS = 180000
 ENROLLMENT_TTL = 600
-CHALLENGE_ID = re.compile(r"[a-f0-9]{12}")
+CHALLENGE_ID = re.compile(r"[a-f0-9]{6}|[a-f0-9]{12}")
 ENROLLMENT = re.compile(r"[A-Za-z0-9_-]{43}")
 
 

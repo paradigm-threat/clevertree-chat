@@ -170,7 +170,7 @@ The first verified enrollment activates the Inbox passkey cutoff. Startup also r
 
 Manage pending requests and live sessions at [Relay grant management](https://api.clevertree.chat/approve#manage). Review and revoke each require fresh passkey verification. Revocation cancels pending grants and revokes active sessions for the selected connector.
 
-Each administrator can enroll more than one passkey. A new enrollment link adds a credential for another Mac, phone, or security key. Approval stays on `https://api.clevertree.chat/approve`. Enter the request ID there, or open `https://api.clevertree.chat/approve/<request-id>`. The same page can approve with a passkey or with an enrolled authenticator code.
+Each administrator can enroll more than one passkey. A new enrollment link adds a credential for another Mac, phone, or security key. Approval stays on `https://api.clevertree.chat/approve`. Enter the 6-character request ID there, or open `https://api.clevertree.chat/approve/<request-id>`. A request issued before this change can still use its 12-character ID until it expires. The same page can approve with a passkey or with an enrolled authenticator code.
 
 ### Authenticator app
 

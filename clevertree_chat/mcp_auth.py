@@ -89,6 +89,14 @@ def _challenge_path(challenge_id: str) -> Path:
     return auth_root() / "challenges" / f"{cid}.json"
 
 
+def _new_challenge_id() -> str:
+    for _ in range(16):
+        cid = secrets.token_hex(3)
+        if not _challenge_path(cid).exists():
+            return cid
+    raise RuntimeError("challenge_id_unavailable")
+
+
 def _session_path(session_id: str) -> Path:
     sid = (session_id or "").strip()
     if not sid or "/" in sid or ".." in sid:
@@ -203,9 +211,9 @@ def acknowledge_receipt(message: str) -> None:
     if not key:
         return
     source, _, _ = key.partition(".")
-    if len(source) not in (12, 32) or any(ch not in "0123456789abcdef" for ch in source):
+    if len(source) not in (6, 12, 32) or any(ch not in "0123456789abcdef" for ch in source):
         return
-    path = _challenge_path(source) if len(source) == 12 else _session_path(source)
+    path = _challenge_path(source) if len(source) in (6, 12) else _session_path(source)
     with _lock():
         row = _read_json(path) or {}
         events = row.get("audit_pending", {})
@@ -464,7 +472,6 @@ def begin_challenge(
     if not _rate_ok():
         return {"ok": False, "error": "rate_limited", "hint": "Wait before mcp_auth_begin again"}
     now = time.time()
-    cid = uuid.uuid4().hex[:12]
     role = (requested_role or "admin").strip().lower() or "admin"
     want_durable = bool(durable)
     if want_durable:
@@ -476,7 +483,7 @@ def begin_challenge(
     if service_id:
         role = service_registry.role(service_id)
     challenge = {
-        "challenge_id": cid,
+        "challenge_id": "",
         "service_id": service_id,
         "public": bool(public or service_id),
         "request_proof_hash": device_proof_hash if coordinator_session else (_hash(proof) if proof else None),
@@ -501,6 +508,11 @@ def begin_challenge(
     with _lock():
         if approval_method == "irc" and inbox_cutover() and _legacy_inbox(challenge):
             return {"ok": False, "error": "passkey_required"}
+        try:
+            cid = _new_challenge_id()
+        except RuntimeError:
+            return {"ok": False, "error": "rate_limited", "hint": "Wait before mcp_auth_begin again"}
+        challenge["challenge_id"] = cid
         _store_challenge(_challenge_path(cid), challenge, "requested")
     if approval_method == "irc":
         _notify_admins_pending(challenge)

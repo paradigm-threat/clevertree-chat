@@ -13,7 +13,7 @@
     <p id="instructions">Checking the request…</p>
     <form id="request-form" hidden>
       <label for="request-id">Request ID</label>
-      <input id="request-id" name="request" inputmode="text" autocomplete="one-time-code" maxlength="12" pattern="[a-f0-9]{12}" required>
+      <input id="request-id" name="request" inputmode="text" autocomplete="one-time-code" maxlength="12" pattern="[a-fA-F0-9]{6}|[a-fA-F0-9]{12}" required>
       <button type="submit">Continue</button>
     </form>
     <dl id="review" hidden>

@@ -118,6 +118,7 @@ class PasskeyApprovalTests(unittest.TestCase):
         grant = self.rpc("mcp_auth_begin", {"service_id": "grokbot-inbox", "approval_method": "passkey"})
         self.assertTrue(grant["ok"], grant)
         self.assertEqual(grant["approval_url"], mcp_passkeys.PAGE_URL + "/" + grant["challenge_id"])
+        self.assertRegex(grant["challenge_id"], r"^[a-f0-9]{6}$")
         return grant
 
     def test_unreadable_webauthn_namespace_is_not_available(self):

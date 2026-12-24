@@ -1,6 +1,6 @@
 'use strict';
 
-const pathMatch = location.pathname.match(/^\/(?:mcp\/)?approve\/([a-f0-9]{12})\/?$/);
+const pathMatch = location.pathname.match(/^\/(?:mcp\/)?approve\/([a-f0-9]{6}|[a-f0-9]{12})\/?$/);
 const params = new URLSearchParams(location.hash.slice(1));
 const query = new URLSearchParams(location.search);
 if (!params.has('manage')) history.replaceState(null, '', location.pathname + location.search);
@@ -166,8 +166,8 @@ async function start() {
     form.hidden = false;
     form.addEventListener('submit', event => {
       event.preventDefault();
-      const id = document.getElementById('request-id').value.trim();
-      if (/^[a-f0-9]{12}$/.test(id)) location.assign('/approve/' + id);
+      const id = document.getElementById('request-id').value.trim().toLowerCase();
+      if (/^(?:[a-f0-9]{6}|[a-f0-9]{12})$/.test(id)) location.assign('/approve/' + id);
     });
     return;
   }
