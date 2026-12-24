@@ -117,7 +117,7 @@ class PasskeyApprovalTests(unittest.TestCase):
     def begin(self):
         grant = self.rpc("mcp_auth_begin", {"service_id": "grokbot-inbox", "approval_method": "passkey"})
         self.assertTrue(grant["ok"], grant)
-        self.assertEqual(grant["approval_url"], mcp_passkeys.PAGE_URL + "#request=" + grant["challenge_id"])
+        self.assertEqual(grant["approval_url"], mcp_passkeys.PAGE_URL + "/" + grant["challenge_id"])
         return grant
 
     def test_unreadable_webauthn_namespace_is_not_available(self):
@@ -142,6 +142,8 @@ class PasskeyApprovalTests(unittest.TestCase):
         details = mcp_passkeys.handle("approve-options", request)
         self.assertEqual(details["service"], "Grokbot Inbox")
         self.assertEqual(details["options"]["userVerification"], "required")
+        self.assertEqual(details["options"].get("allowCredentials") or [], [])
+        self.assertEqual(details["options"]["timeout"], mcp_passkeys.CEREMONY_TIMEOUT_MS)
         assertion = authenticator.approve(details["options"])
         self.assertEqual(mcp_passkeys.handle("approve-complete", {
             **request, "credential": assertion,
@@ -333,10 +335,31 @@ class PasskeyApprovalTests(unittest.TestCase):
         mcp_auth.acknowledge_receipt(message)
         self.assertEqual(mcp_auth._pending_receipts(), [])
 
+    def test_second_enrollment_keeps_the_first_passkey(self):
+        first = self.enroll()
+        link = mcp_passkeys.issue_enrollment("relay-admin")
+        fields = {"enrollment": link.split("#enroll=", 1)[1]}
+        options = mcp_passkeys.handle("enroll-options", fields)["options"]
+        self.assertTrue(options.get("excludeCredentials"))
+        second = TestAuthenticator()
+        second.id = b"second-relay-credential"
+        self.assertEqual(mcp_passkeys.handle("enroll-complete", {
+            **fields, "credential": second.register(options),
+        }), {"ok": True})
+        grant = self.begin()
+        request = {"challenge_id": grant["challenge_id"]}
+        approve = mcp_passkeys.handle("approve-options", request)["options"]
+        self.assertEqual(approve.get("allowCredentials") or [], [])
+        mcp_passkeys.handle("approve-complete", {**request, "credential": first.approve(approve, count=0)})
+        again = self.begin()
+        pending = {"challenge_id": again["challenge_id"]}
+        options = mcp_passkeys.handle("approve-options", pending)["options"]
+        mcp_passkeys.handle("approve-complete", {**pending, "credential": second.approve(options, count=0)})
+
     def test_recovery_revokes_the_lost_passkey_and_its_grants(self):
         authenticator = self.enroll()
-        with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "recovery_required"):
-            mcp_passkeys.issue_enrollment("relay-admin")
+        second = mcp_passkeys.issue_enrollment("relay-admin")
+        self.assertTrue(second.startswith(mcp_passkeys.PAGE_URL + "#enroll="))
         grant = self.begin()
         request = {"challenge_id": grant["challenge_id"]}
         options = mcp_passkeys.handle("approve-options", request)["options"]

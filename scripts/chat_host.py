@@ -151,7 +151,13 @@ class ChatHandler(SimpleHTTPRequestHandler):
         if path.startswith("/fixtures/") or path.startswith("/fronts/"):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-        if path == "/mcp/approve" or path.startswith("/mcp/passkey/") or path.startswith("/assets/mcp-approval."):
+        if (
+            path in {"/mcp/approve", "/approve", "/approve/"}
+            or path.startswith("/mcp/approve/")
+            or path.startswith("/approve/")
+            or path.startswith("/mcp/passkey/")
+            or path.startswith("/assets/mcp-approval.")
+        ):
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -212,7 +218,11 @@ class ChatHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/mcp/ff-story":
             return self._forgotten_future(parsed, method="GET")
         path = parsed.path or "/"
-        if path == "/mcp/approve":
+        if (
+            path in {"/mcp/approve", "/approve", "/approve/"}
+            or path.startswith("/mcp/approve/")
+            or path.startswith("/approve/")
+        ):
             return self._serve_approval_page()
         if parsed.path in ("/api/chat/ws", "/api/chat/ws/"):
             return self._websocket(parsed)

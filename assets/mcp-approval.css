@@ -10,7 +10,9 @@ button {
   border: 2px solid ButtonText; border-radius: .5rem; background: ButtonFace; color: ButtonText;
   font: inherit; cursor: pointer;
 }
-button:focus-visible { outline: 2px solid CanvasText; outline-offset: 4px; }
+button:focus-visible, input:focus-visible { outline: 2px solid CanvasText; outline-offset: 4px; }
+#request-form { display: grid; gap: .5rem; margin-block: 1rem; }
+#request-form input { min-block-size: 44px; padding: .5rem; font: inherit; }
 [hidden] { display: none; }
 
 #grant-list li { margin-block: 1rem; }

@@ -14,7 +14,8 @@ from clevertree_chat import inbox_mailbox, mcp_auth, service_registry, staff_rol
 
 ORIGIN = "https://api.clevertree.chat"
 RP_ID = "api.clevertree.chat"
-PAGE_URL = ORIGIN + "/mcp/approve"
+PAGE_URL = ORIGIN + "/approve"
+CEREMONY_TIMEOUT_MS = 180000
 ENROLLMENT_TTL = 600
 CHALLENGE_ID = re.compile(r"[a-f0-9]{12}")
 ENROLLMENT = re.compile(r"[A-Za-z0-9_-]{43}")
@@ -86,14 +87,37 @@ def _account_credentials(account: str) -> list[Path]:
     ]
 
 
+def _user_handle(account: str) -> str:
+    for path in _account_credentials(account):
+        handle = (mcp_auth._read_json(path) or {}).get("user_handle")
+        if isinstance(handle, str) and handle:
+            return handle
+    return secrets.token_urlsafe(32)
+
+
+def _exclude_credentials(account: str) -> list:
+    from webauthn.helpers.structs import PublicKeyCredentialDescriptor
+
+    excluded = []
+    for path in _account_credentials(account):
+        credential_id = (mcp_auth._read_json(path) or {}).get("credential_id")
+        if isinstance(credential_id, str) and credential_id:
+            excluded.append(PublicKeyCredentialDescriptor(id=webauthn_bytes(credential_id)))
+    return excluded
+
+
+def webauthn_bytes(value: str) -> bytes:
+    import webauthn
+
+    return webauthn.base64url_to_bytes(value)
+
+
 def issue_enrollment(account: str, *, recovery: bool = False) -> str:
     account = account.strip().lower()
     if not enabled() or not _administrator(account):
         raise PasskeyError("enrollment_unavailable")
     with mcp_auth._lock():
         credentials = _account_credentials(account)
-        if credentials and not recovery:
-            raise PasskeyError("recovery_required")
         if recovery:
             # Remove the credentials first so that tokens bound to them fail closed.
             keys = {path.stem.removeprefix("credential-") for path in credentials}
@@ -114,7 +138,7 @@ def issue_enrollment(account: str, *, recovery: bool = False) -> str:
         mcp_auth._write_json(_enrollment(token), {
             "account": account,
             "principal_id": _principal(account),
-            "user_handle": secrets.token_urlsafe(32),
+            "user_handle": _user_handle(account),
             "challenge": secrets.token_urlsafe(32),
             "expires": time.time() + ENROLLMENT_TTL,
         })
@@ -126,8 +150,6 @@ def _registration(token: str) -> tuple[Path, dict]:
     record = mcp_auth._read_json(path) or {}
     if record.get("expires", 0) <= time.time() or not _administrator(record.get("account", "")):
         raise PasskeyError("invalid_enrollment")
-    if _account_credentials(record["account"]):
-        raise PasskeyError("recovery_required")
     return path, record
 
 
@@ -242,6 +264,7 @@ def _manage(action: str, data: dict) -> dict:
         })
         options = webauthn.generate_authentication_options(
             rp_id=RP_ID, challenge=challenge, user_verification=UserVerificationRequirement.REQUIRED,
+            timeout=CEREMONY_TIMEOUT_MS,
         )
         return {"ok": True, "ticket": ticket, "options": json.loads(webauthn.options_to_json(options))}
 
@@ -302,6 +325,8 @@ def handle(action: str, data: dict) -> dict:
                     user_name=record["account"],
                     user_id=webauthn.base64url_to_bytes(record["user_handle"]),
                     challenge=challenge,
+                    timeout=CEREMONY_TIMEOUT_MS,
+                    exclude_credentials=_exclude_credentials(record["account"]),
                     authenticator_selection=AuthenticatorSelectionCriteria(
                         resident_key=ResidentKeyRequirement.REQUIRED,
                         user_verification=uv,
@@ -316,12 +341,19 @@ def handle(action: str, data: dict) -> dict:
             target = _credential(credential_id)
             if target.exists():
                 raise PasskeyError("credential_already_registered")
+            transports = []
+            response = data.get("credential") if isinstance(data.get("credential"), dict) else {}
+            raw_transports = (response.get("response") or {}).get("transports") if isinstance(response.get("response"), dict) else None
+            if isinstance(raw_transports, list):
+                transports = [item for item in raw_transports if isinstance(item, str)]
             mcp_auth._write_json(target, {
                 "account": record["account"],
                 "principal_id": record.get("principal_id") or _principal(record["account"]),
                 "user_handle": record["user_handle"],
+                "credential_id": credential_id,
                 "public_key": mcp_auth._base64url(verified.credential_public_key),
                 "sign_count": verified.sign_count,
+                "transports": transports,
             })
             mcp_auth.enforce_inbox_cutover()
             path.unlink()
@@ -333,7 +365,9 @@ def handle(action: str, data: dict) -> dict:
         record = _pending(cid)
         challenge = webauthn.base64url_to_bytes(record["passkey_challenge"])
         if action == "approve-options":
-            opts = webauthn.generate_authentication_options(rp_id=RP_ID, challenge=challenge, user_verification=uv)
+            opts = webauthn.generate_authentication_options(
+                rp_id=RP_ID, challenge=challenge, user_verification=uv, timeout=CEREMONY_TIMEOUT_MS,
+            )
             service = record["service_id"]
             profile = service_registry.profile(service)
             scope = {

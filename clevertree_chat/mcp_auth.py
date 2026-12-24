@@ -519,7 +519,7 @@ def begin_challenge(
         "ok": True,
         "challenge_id": cid,
         "status": challenge["status"],
-        **({"approval_url": f"{mcp_passkeys.PAGE_URL}#request={cid}"} if approval_method == "passkey" else {}),
+        **({"approval_url": f"{mcp_passkeys.PAGE_URL}/{cid}"} if approval_method == "passkey" else {}),
         "expires_at": challenge["expires_at"],
         "agent_label": challenge["agent_label"],
         "requested_role": role,
@@ -857,14 +857,25 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str, *, remember_
             service_registry.COORDINATOR_ROLE: "coordinator_service",
             service_registry.GATEWAY_ROLE: "gateway_service",
         }[role]
+        from clevertree_chat.mcp_acl import inbox_access
+
+        access = inbox_access(mailbox_account) if mailbox_account else "write"
+        if is_mailbox and mailbox_account and access not in {"read", "write"}:
+            return {"ok": False, "error": "mailbox_access_unavailable"}
+        can_write = access == "write"
         minted = _mint_session_locked(
             subject, role=role, repos=[], challenge_id=challenge_id, auth_via=source,
             mailbox_revision=mailbox_revision, mailbox_account=mailbox_account, approver_credential=ch["approver_credential"],
             service_id=service_id, gateway_account=account, gateway_policy=ch.get("gateway_policy"),
             remember_mac=remember_mac,
-            mail_mark_read=service_id == "clevertree-inbox" and ch.get("mail_mark_read") is True,
-            mail_mark_unread=service_id == "clevertree-inbox" and ch.get("mail_mark_unread") is True,
+            mail_mark_read=can_write and service_id == "clevertree-inbox" and ch.get("mail_mark_read") is True,
+            mail_mark_unread=can_write and service_id == "clevertree-inbox" and ch.get("mail_mark_unread") is True,
         )
+        minted["inbox_access"] = access if is_mailbox else ""
+        if can_write and service_id == "clevertree-inbox" and ch.get("mail_mark_read") is True:
+            minted["mail_mark_read"] = True
+        if can_write and service_id == "clevertree-inbox" and ch.get("mail_mark_unread") is True:
+            minted["mail_mark_unread"] = True
         ch.update(
             status=STATUS_COMPLETED, completed_at=_utc_iso(), session_id=minted["session_id"],
             request_proof_hash=None,
@@ -923,9 +934,16 @@ def resume_inbox(remember_credential: str) -> dict[str, Any]:
         lifetime = min(SESSION_TTL_S, row["remember_until_epoch"] - now)
         row.update(token_hash=_hash(token), expires_epoch=now + lifetime, expires_at=_utc_iso(now + lifetime))
         _write_json(path, row)
+        from clevertree_chat.mcp_acl import inbox_access
+
+        access = inbox_access(row.get("mailbox_account")) if row.get("mailbox_account") else "write"
+        can_write = access == "write"
         return {
             "ok": True, "access_token": token, "role": row["role"], "session_id": row["session_id"],
             "expires_in": lifetime, "expires_at": row["expires_at"],
+            "inbox_access": access,
+            **({"mail_mark_read": True} if can_write and row.get("mail_mark_read") is True else {}),
+            **({"mail_mark_unread": True} if can_write and row.get("mail_mark_unread") is True else {}),
         }
 
 

@@ -195,6 +195,44 @@ def load_acl() -> dict[str, Any]:
     return {"version": 1, "subjects": subjects}
 
 
+def inbox_access(account: str | None) -> str:
+    """Return ``read``, ``write``, or ``""`` for one permissions.json inbox assignment.
+
+    ``access`` is the explicit level. A legacy ``readonly`` flag maps to ``read``.
+    An admin catch-all with no level stays ``write`` so the current administrator
+    mailbox keeps mark-read until the catalog is rewritten.
+    """
+    acct = str(account or "").strip().lower()
+    if not acct:
+        return ""
+    row = load_permissions()["users"].get(acct) or {}
+    best = ""
+    for spec in row.get("inboxes") or []:
+        if not isinstance(spec, dict):
+            continue
+        access = str(spec.get("access") or "").strip().lower()
+        if access not in {"read", "write"}:
+            if spec.get("readonly") is True:
+                access = "read"
+            elif str(row.get("mcp_role") or "").strip().lower() == "admin":
+                access = "write"
+            else:
+                access = "read"
+        if access == "write":
+            return "write"
+        if access == "read":
+            best = "read"
+    return best
+
+
+def mailbox_account_allowed(principal: dict[str, Any], *, write: bool = False) -> bool:
+    account = principal.get("mailbox_account")
+    if not account:
+        return True
+    access = inbox_access(str(account))
+    return access == "write" if write else access in {"read", "write"}
+
+
 def has_grant(principal: dict[str, Any], grant: str) -> bool:
     """True when the principal's account holds ``grant`` in ``permissions.json``.
 
@@ -371,6 +409,8 @@ def authorize_tool(
             service_registry.MAIL_MARK_READ_TOOL: "mail_mark_read",
             service_registry.MAIL_MARK_UNREAD_TOOL: "mail_mark_unread",
         }.get(name)
+        if allowed and not mailbox_account_allowed(principal, write=bool(permission)):
+            return {"ok": False, "error": "mailbox_scope_required" if not permission else "mail_mark_read_approval_required"}
         if allowed and permission and principal.get(permission) is not True:
             return {"ok": False, "error": "mail_mark_read_approval_required"}
         return {"ok": allowed, "error": "" if allowed else "mailbox_scope_required"}
@@ -381,6 +421,7 @@ def authorize_tool(
             and principal.get("authenticated") is True
             and principal.get("auth_via") == "mailbox_service"
             and principal.get("subject") in {f"service:{id}" for id in service_registry.MAIL_SERVICES}
+            and mailbox_account_allowed(principal)
         )
         return {"ok": allowed, "error": "" if allowed else "mailbox_scope_required"}
     if name in service_registry.INBOX_TOOLS or role == service_registry.INBOX_ROLE:

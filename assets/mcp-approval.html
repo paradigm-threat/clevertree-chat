@@ -11,6 +11,11 @@
   <main>
     <h1>Relay passkey approval</h1>
     <p id="instructions">Checking the request…</p>
+    <form id="request-form" hidden>
+      <label for="request-id">Request ID</label>
+      <input id="request-id" name="request" inputmode="text" autocomplete="one-time-code" maxlength="12" pattern="[a-f0-9]{12}" required>
+      <button type="submit">Continue</button>
+    </form>
     <dl id="review" hidden>
       <dt>Request ID</dt><dd id="request"></dd>
       <dt>Connector</dt><dd id="service"></dd>
@@ -22,7 +27,7 @@
       <h2 id="grants-heading">Inbox grants</h2>
       <ul id="grant-list"></ul>
     </section>
-    <p><a id="manage-link" href="/mcp/approve#manage">Manage Relay grants</a></p>
+    <p><a id="manage-link" href="/approve#manage">Manage Relay grants</a></p>
     <p id="status" role="status" aria-atomic="true" tabindex="-1"></p>
     <p id="error" role="alert"></p>
   </main>

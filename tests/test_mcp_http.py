@@ -125,6 +125,65 @@ class McpHttpTests(unittest.TestCase):
         gate = mcp_acl.authorize_tool("typo_tool", {"role": "anonymous", "authenticated": False})
         self.assertEqual(gate["error"], "unknown_tool")
 
+    def test_anonymous_public_reads_and_denied_writes(self):
+        anon = {"role": "anonymous", "authenticated": False}
+        for name in ("list_mcp_services", "fleet_snapshot", "get_rules"):
+            self.assertTrue(mcp_acl.authorize_tool(name, anon)["ok"], name)
+        self.assertEqual(
+            mcp_acl.authorize_tool("irc_resync", anon)["error"],
+            "authentication_required_for_write",
+        )
+        self.assertEqual(
+            mcp_acl.authorize_tool("inbox_mail_list", anon)["error"],
+            "mailbox_scope_required",
+        )
+        classified = (
+            mcp_acl.PUBLIC_READ_TOOLS
+            | mcp_acl.WRITE_TOOLS
+            | mcp_acl.ADMIN_ONLY_TOOLS
+            | mcp_acl.ASSESSMENT_WRITE_TOOLS
+        )
+        from clevertree_chat import service_registry
+
+        scoped = (
+            set(service_registry.MAIL_TOOLS)
+            | set(service_registry.INBOX_TOOLS)
+            | set(service_registry.COORDINATOR_TOOLS)
+            | {
+                service_registry.MAIL_ASSET_TOOL,
+                service_registry.MAIL_MARK_READ_TOOL,
+                service_registry.MAIL_MARK_UNREAD_TOOL,
+            }
+        )
+        missing = set(mcp_curation.TOOL_DISPATCH) - classified - scoped
+        self.assertEqual(missing, set())
+
+    def test_inbox_access_levels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "permissions.json"
+            path.write_text(json.dumps({
+                "users": {
+                    "reader": {"inboxes": [{"catch_all": True, "access": "read"}]},
+                    "writer": {"inboxes": [{"catch_all": True, "access": "write"}]},
+                }
+            }))
+            with patch.dict("os.environ", {"RELAY_PERMISSIONS_PATH": str(path)}):
+                self.assertEqual(mcp_acl.inbox_access("reader"), "read")
+                self.assertEqual(mcp_acl.inbox_access("writer"), "write")
+                self.assertEqual(mcp_acl.inbox_access("nobody"), "")
+                reader = {
+                    "role": "inbox_mail_reader", "authenticated": True, "auth_via": "mailbox_service",
+                    "service_id": "clevertree-inbox", "subject": "service:clevertree-inbox",
+                    "mailbox_account": "reader", "mail_mark_read": True,
+                }
+                self.assertTrue(mcp_acl.authorize_tool("inbox_mail_list", reader)["ok"])
+                self.assertEqual(
+                    mcp_acl.authorize_tool("inbox_mail_mark_read", reader)["error"],
+                    "mail_mark_read_approval_required",
+                )
+                writer = {**reader, "mailbox_account": "writer"}
+                self.assertTrue(mcp_acl.authorize_tool("inbox_mail_mark_read", writer)["ok"])
+
     def test_check_updates_cursor_not_persisted_by_default(self):
         # Smoke: function accepts persist_cursor and returns cursor_meaning
         out = mcp_curation.check_updates(cursor="0", limit=1, include_queues=True, persist_cursor=False)
