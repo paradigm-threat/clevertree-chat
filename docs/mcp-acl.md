@@ -187,7 +187,7 @@ An administrator can approve the same Inbox request with a six-digit authenticat
 
 2. Open the printed link. It expires after 10 minutes and works once. Add the key to an authenticator app, store the recovery codes, and confirm with the current six-digit code.
 3. In Inbox, choose **Connect with a passkey or authenticator**.
-4. On the approval page, enter the administrator account and the current authenticator code, or a recovery code.
+4. Enter the administrator account and the current authenticator code, or a recovery code, in Inbox. The app calls `mcp_auth_approve_totp` with the private request proof. Passkey approval, and authenticator approval from another device, stay on `https://api.clevertree.chat/approve`.
 
 A used authenticator code cannot approve a second request in the same time step. Five rejected codes cancel further authenticator attempts on that request. Grant review and revocation still require a passkey.
 

@@ -35,6 +35,7 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "set_agent_cursor": ("agent_id", "cursor"),
     "mcp_auth_status": ("challenge_id",),
     "mcp_auth_complete": ("challenge_id", "code"),
+    "mcp_auth_approve_totp": ("challenge_id", "request_proof", "account", "code"),
     "mcp_auth_redeem": ("challenge_id", "request_proof"),
     "mcp_auth_resume_inbox": ("remember_credential",),
     "mcp_auth_forget_inbox": ("remember_credential",),
@@ -1537,6 +1538,34 @@ def mcp_login_status(*, challenge_id: str, principal: dict) -> dict[str, Any]:
     }
 
 
+def mcp_auth_approve_totp(
+    *, challenge_id: str, request_proof: str, account: str, code: str
+) -> dict[str, Any]:
+    import secrets
+
+    from clevertree_chat import mcp_auth, mcp_passkeys, mcp_totp
+
+    if not mcp_passkeys.enabled():
+        return {"ok": False, "error": "passkeys_unavailable"}
+    if not isinstance(challenge_id, str) or not mcp_passkeys.CHALLENGE_ID.fullmatch(challenge_id):
+        return {"ok": False, "error": "not_found"}
+    if not isinstance(request_proof, str) or not request_proof.strip():
+        return {"ok": False, "error": "invalid_request_proof"}
+    with mcp_auth._lock():
+        challenge = mcp_auth.get_challenge(challenge_id) or {}
+        expected = challenge.get("request_proof_hash")
+        if not isinstance(expected, str) or not secrets.compare_digest(mcp_auth._hash(request_proof), expected):
+            return {"ok": False, "error": "invalid_request_proof"}
+    try:
+        return mcp_totp.handle("approve-totp", {
+            "challenge_id": challenge_id,
+            "account": account,
+            "code": code,
+        })
+    except mcp_passkeys.PasskeyError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def mcp_auth_redeem(*, challenge_id: str, request_proof: str, remember_mac: bool = False) -> dict[str, Any]:
     from clevertree_chat import mcp_auth
 
@@ -1714,6 +1743,7 @@ TOOL_DISPATCH: dict[str, Any] = {
     "mcp_auth_begin": mcp_auth_begin,
     "mcp_auth_status": mcp_auth_status,
     "mcp_auth_complete": mcp_auth_complete,
+    "mcp_auth_approve_totp": mcp_auth_approve_totp,
     "mcp_auth_redeem": mcp_auth_redeem,
     "mcp_auth_resume_inbox": mcp_auth_resume_inbox,
     "mcp_auth_forget_inbox": mcp_auth_forget_inbox,
@@ -1833,6 +1863,10 @@ def tool_schemas() -> list[dict[str, Any]]:
         ),
         "mcp_login_request": "Start an approved client login with a digest supplied by the receiving device.",
         "mcp_login_status": "Check an Inbox request started by this coordinator session.",
+        "mcp_auth_approve_totp": (
+            "Approve a pending Inbox request with an enrolled authenticator or recovery code "
+            "and the private requester proof."
+        ),
         "mcp_auth_redeem": "Redeem a verified passkey approval using the private requester proof.",
         "mcp_auth_resume_inbox": "Renew personal Inbox access using a remembered Mac credential.",
         "mcp_auth_forget_inbox": "Revoke a remembered Mac and its Inbox session.",
@@ -1977,6 +2011,12 @@ def tool_schemas() -> list[dict[str, Any]]:
             "device_proof_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
         },
         "mcp_login_status": {"challenge_id": {"type": "string"}},
+        "mcp_auth_approve_totp": {
+            "challenge_id": {"type": "string"},
+            "request_proof": {"type": "string"},
+            "account": {"type": "string", "description": "Relay administrator account enrolled for the authenticator."},
+            "code": {"type": "string", "description": "Current authenticator code or a one-time recovery code."},
+        },
         "mcp_auth_redeem": {
             "challenge_id": {"type": "string"},
             "request_proof": {"type": "string"},
@@ -2041,7 +2081,10 @@ def tool_schemas() -> list[dict[str, Any]]:
             "service_id": {"type": "string", "description": "Registered MCP service id"},
         },
     }
-    changes_state = {"mcp_auth_resume_inbox", "mcp_auth_forget_inbox", service_registry.MAIL_MARK_READ_TOOL, service_registry.MAIL_MARK_UNREAD_TOOL}
+    changes_state = {
+        "mcp_auth_approve_totp", "mcp_auth_resume_inbox", "mcp_auth_forget_inbox",
+        service_registry.MAIL_MARK_READ_TOOL, service_registry.MAIL_MARK_UNREAD_TOOL,
+    }
     required_map = {k: list(v) for k, v in TOOL_REQUIRED_ARGS.items()}
     tools = []
     for name, description in desc.items():

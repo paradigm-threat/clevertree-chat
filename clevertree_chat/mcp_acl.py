@@ -48,6 +48,7 @@ PUBLIC_READ_TOOLS = frozenset(
         "mcp_auth_begin",
         "mcp_auth_status",
         "mcp_auth_complete",
+        "mcp_auth_approve_totp",
         "mcp_auth_redeem",
         "mcp_auth_resume_inbox",
         "mcp_auth_forget_inbox",

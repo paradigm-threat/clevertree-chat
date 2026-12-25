@@ -679,3 +679,35 @@ class PasskeyApprovalTests(unittest.TestCase):
             })
         mcp_totp.issue_enrollment("relay-admin", recovery=True)
         self.assertIsNone(mcp_auth.resolve_session_token(token))
+
+    def test_in_app_authenticator_requires_the_requester_proof(self):
+        from clevertree_chat import mcp_totp
+
+        enrolled = self.enroll_totp()
+        grant = self.begin()
+        later = time.time() + 30
+        request = {
+            "challenge_id": grant["challenge_id"],
+            "account": "relay-admin",
+            "code": mcp_totp.code_at(enrolled["secret"], int(later) // 30),
+        }
+        denied = self.rpc("mcp_auth_approve_totp", {**request, "request_proof": "x" * 43})
+        self.assertEqual(denied["error"], "invalid_request_proof")
+        self.assertEqual(self.rpc("mcp_auth_status", {"challenge_id": grant["challenge_id"]})["status"], "awaiting_passkey")
+        with mock.patch("clevertree_chat.mcp_totp.time.time", return_value=later):
+            approved = self.rpc("mcp_auth_approve_totp", {**request, "request_proof": grant["request_proof"]})
+        self.assertEqual(approved["status"], "passkey_approved")
+        self.assertNotIn("secret", approved)
+        self.assertNotIn("code", approved)
+        token = self.rpc("mcp_auth_redeem", {
+            "challenge_id": grant["challenge_id"], "request_proof": grant["request_proof"],
+        })["access_token"]
+        self.assertEqual(self.rpc("inbox_triage_list", token=token)["messages"][0]["id"], "sample")
+        rejected = self.begin()
+        wrong = self.rpc("mcp_auth_approve_totp", {
+            "challenge_id": rejected["challenge_id"],
+            "request_proof": rejected["request_proof"],
+            "account": "relay-admin",
+            "code": "000000",
+        })
+        self.assertEqual(wrong["error"], "invalid_totp")

@@ -127,7 +127,7 @@ class McpHttpTests(unittest.TestCase):
 
     def test_anonymous_public_reads_and_denied_writes(self):
         anon = {"role": "anonymous", "authenticated": False}
-        for name in ("list_mcp_services", "list_mcp_service_tools", "fleet_snapshot", "get_rules"):
+        for name in ("list_mcp_services", "list_mcp_service_tools", "fleet_snapshot", "get_rules", "mcp_auth_approve_totp"):
             self.assertTrue(mcp_acl.authorize_tool(name, anon)["ok"], name)
         self.assertEqual(
             mcp_acl.authorize_tool("irc_resync", anon)["error"],
