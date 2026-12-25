@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 SERVICES = {
@@ -182,3 +186,167 @@ def list_mcp_services() -> dict:
         {"id": key, **{field: value for field, value in entry.items() if field != "allowed_accounts"}}
         for key, entry in entries.items()
     ]}
+
+
+_DISCOVERY_TIMEOUT = 6
+_MAX_TOOLS = 400
+_MAX_BODY = 1_000_000
+_CHAT_HOST = "api.clevertree.chat"
+_CHAT_HOST_PATHS = frozenset({"/mcp", "/api/mcp"})
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _is_chat_host(endpoint: str) -> bool:
+    parsed = urlsplit(endpoint)
+    return (
+        parsed.scheme == "https"
+        and parsed.netloc == _CHAT_HOST
+        and parsed.path.rstrip("/") in _CHAT_HOST_PATHS
+        and not parsed.query
+        and not parsed.fragment
+    )
+
+
+def _access(tool: dict[str, Any], authentication: str) -> str:
+    annotations = tool.get("annotations") if isinstance(tool.get("annotations"), dict) else {}
+    read_only = bool(annotations.get("readOnlyHint"))
+    scope = str(annotations.get("scope") or "")
+    if read_only and scope in {"", "public"}:
+        return "public"
+    if read_only:
+        return "read-only"
+    if authentication == "anonymous" and not annotations:
+        return "public"
+    return "auth"
+
+
+def _normalize_tool(tool: Any, authentication: str) -> dict[str, str] | None:
+    if isinstance(tool, str) and tool.strip():
+        access = "public" if authentication == "anonymous" else "auth"
+        return {"name": tool.strip()[:128], "description": "", "access": access}
+    if not isinstance(tool, dict) or not str(tool.get("name") or "").strip():
+        return None
+    return {
+        "name": str(tool["name"]).strip()[:128],
+        "description": str(tool.get("description") or "")[:400],
+        "access": _access(tool, authentication),
+    }
+
+
+def _fallback_tools(entry: dict[str, Any]) -> list[dict[str, str]]:
+    authentication = str(entry.get("authentication") or "")
+    rows: list[dict[str, str]] = []
+    for item in entry.get("tools") or []:
+        row = _normalize_tool(item, authentication)
+        if row:
+            rows.append(row)
+    return rows
+
+
+def _parse_mcp_payload(raw: bytes) -> dict[str, Any]:
+    text = raw.decode("utf-8", "replace").strip()
+    if text.startswith("{"):
+        data = json.loads(text)
+        if isinstance(data, dict):
+            return data
+        raise ValueError("invalid_tools_list")
+    for line in text.splitlines():
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload.startswith("{"):
+            data = json.loads(payload)
+            if isinstance(data, dict):
+                return data
+    raise ValueError("invalid_tools_list")
+
+
+def _fetch_remote_tools(endpoint: str) -> list[Any]:
+    parsed = urlsplit(endpoint)
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("invalid_endpoint")
+    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}).encode()
+    request = urllib.request.Request(
+        endpoint,
+        data=payload,
+        method="POST",
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=_DISCOVERY_TIMEOUT) as response:
+        final = urlsplit(response.geturl())
+        if final.scheme != "https" or final.netloc != parsed.netloc:
+            raise ValueError("redirect_blocked")
+        raw = response.read(_MAX_BODY + 1)
+    if len(raw) > _MAX_BODY:
+        raise ValueError("response_too_large")
+    body = _parse_mcp_payload(raw)
+    tools = (body.get("result") or {}).get("tools") if isinstance(body.get("result"), dict) else None
+    if not isinstance(tools, list):
+        raise ValueError("invalid_tools_list")
+    return tools
+
+
+def list_mcp_service_tools(service_id: str = "") -> dict[str, Any]:
+    """Public read: live tools/list for one registered endpoint. Never forwards credentials."""
+    service_id = str(service_id or "").strip()
+    entries = {
+        str(row["id"]): row
+        for row in list_mcp_services().get("services") or []
+        if isinstance(row, dict) and row.get("id")
+    }
+    entry = entries.get(service_id)
+    if not entry:
+        return {"ok": False, "error": "unknown_service", "service_id": service_id}
+    endpoint = str(entry.get("endpoint") or "").strip()
+    authentication = str(entry.get("authentication") or "")
+    fallback = _fallback_tools(entry)
+    source = "registry"
+    remote_error = ""
+    tools = fallback
+    try:
+        if not endpoint:
+            raise ValueError("invalid_endpoint")
+        if _is_chat_host(endpoint):
+            from clevertree_chat import mcp_curation
+
+            live = mcp_curation.tool_schemas()
+        else:
+            live = _fetch_remote_tools(endpoint)
+        normalized = [
+            row
+            for row in (_normalize_tool(tool, authentication) for tool in live)
+            if row
+        ][:_MAX_TOOLS]
+        tools = normalized
+        source = "live"
+    except (OSError, TimeoutError, ValueError, urllib.error.URLError, json.JSONDecodeError):
+        remote_error = "unreachable"
+        tools = fallback
+        source = "registry"
+    out: dict[str, Any] = {
+        "ok": True,
+        "service_id": service_id,
+        "label": str(entry.get("label") or service_id),
+        "endpoint": endpoint,
+        "authentication": authentication,
+        "source": source,
+        "tools": tools,
+        "count": len(tools),
+        "updated_at": _utc_now(),
+    }
+    if remote_error:
+        out["remote_error"] = remote_error
+    return out

@@ -127,7 +127,7 @@ class McpHttpTests(unittest.TestCase):
 
     def test_anonymous_public_reads_and_denied_writes(self):
         anon = {"role": "anonymous", "authenticated": False}
-        for name in ("list_mcp_services", "fleet_snapshot", "get_rules"):
+        for name in ("list_mcp_services", "list_mcp_service_tools", "fleet_snapshot", "get_rules"):
             self.assertTrue(mcp_acl.authorize_tool(name, anon)["ok"], name)
         self.assertEqual(
             mcp_acl.authorize_tool("irc_resync", anon)["error"],
@@ -191,6 +191,29 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual(out.get("cursor_meaning"), "last_scanned_journal_seq")
         self.assertFalse(out.get("cursor_persisted"))
         self.assertIn("work_remaining", out)
+
+    def test_list_mcp_service_tools_chat_host_and_unknown(self):
+        listed = mcp_curation.call_tool("list_mcp_service_tools", {"service_id": "clevertree-curation"})
+        self.assertTrue(listed["ok"])
+        self.assertEqual(listed["source"], "live")
+        names = [row["name"] for row in listed["tools"]]
+        self.assertIn("list_mcp_services", names)
+        self.assertIn("list_mcp_service_tools", names)
+        self.assertGreaterEqual(listed["count"], 63)
+        unknown = mcp_curation.call_tool("list_mcp_service_tools", {"service_id": "not-a-service"})
+        self.assertFalse(unknown["ok"])
+        self.assertEqual(unknown["error"], "unknown_service")
+        schemas = {t["name"]: t for t in mcp_curation.tool_schemas()}
+        self.assertIn("service_id", schemas["list_mcp_service_tools"]["inputSchema"]["required"])
+        self.assertTrue(schemas["list_mcp_service_tools"]["annotations"]["readOnlyHint"])
+
+    def test_list_mcp_service_tools_falls_back_when_remote_fails(self):
+        with patch("clevertree_chat.service_registry._fetch_remote_tools", side_effect=OSError("down")):
+            listed = mcp_curation.call_tool("list_mcp_service_tools", {"service_id": "quizgate"})
+        self.assertTrue(listed["ok"])
+        self.assertEqual(listed["source"], "registry")
+        self.assertEqual(listed["remote_error"], "unreachable")
+        self.assertEqual(listed["service_id"], "quizgate")
 
     def test_tool_schema_required(self):
         schemas = {t["name"]: t for t in mcp_curation.tool_schemas()}

@@ -134,7 +134,7 @@ Tokens/secrets are stripped from tool payloads. Do not publish secrets into publ
 
 ## Service registry and Grokbot Inbox
 
-Call `list_mcp_services` on `https://api.clevertree.chat/mcp` to discover the registered service endpoints and auth methods. QuizGate continues to issue its own linked-family credentials at `https://api.quizgate.app/mcp`. The registry carries routing metadata and no credentials.
+Call `list_mcp_services` on `https://api.clevertree.chat/mcp` to discover the registered service endpoints and auth methods. Call `list_mcp_service_tools` with a registered `service_id` to list that endpoint's live `tools/list` commands. Unknown ids are rejected. The discovery fetch uses a short timeout and forwards no credentials. If the remote list fails, the response includes any registry `tools` fallback and `remote_error`. QuizGate continues to issue its own linked-family credentials at `https://api.quizgate.app/mcp`. The registry carries routing metadata and no credentials.
 
 Grokbot Inbox is a dedicated read-only connector grant. Provision a private directory readable by Chat Host and set `CLEVERTREE_GROKBOT_INBOX_DIR` to its absolute path. Use a separate export directory reserved for staff-approved messages. Publish one JSON file per message by atomically renaming it into that directory. Use an opaque ID as the filename stem and provide three string fields, `subject`, `received_at` (ISO 8601), and `body`. Only these approved excerpts should be copied into that directory. The shared Relay Maildir is outside this grant. An unset directory disables new triage pairing and mailbox access.
 

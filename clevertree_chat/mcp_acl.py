@@ -44,6 +44,7 @@ PUBLIC_READ_TOOLS = frozenset(
         "list_assessments",
         "get_assessment",
         "list_mcp_services",
+        "list_mcp_service_tools",
         "mcp_auth_begin",
         "mcp_auth_status",
         "mcp_auth_complete",

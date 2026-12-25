@@ -40,6 +40,7 @@ TOOL_REQUIRED_ARGS: dict[str, tuple[str, ...]] = {
     "mcp_auth_forget_inbox": ("remember_credential",),
     "mcp_login_request": ("service_id", "device_proof_hash"),
     "mcp_login_status": ("challenge_id",),
+    "list_mcp_service_tools": ("service_id",),
     "flag_translations": ("target_lang", "message_ids"),
     "get_translation_status": ("target_lang", "message_ids"),
     "submit_assessment": ("grade",),
@@ -1693,6 +1694,7 @@ TOOL_DISPATCH: dict[str, Any] = {
     "ops_known_hosts_reset": lambda **a: ops_known_hosts_reset(),
     "irc_resync": irc_resync,
     "list_mcp_services": service_registry.list_mcp_services,
+    "list_mcp_service_tools": service_registry.list_mcp_service_tools,
     "inbox_triage_list": inbox_triage.list_messages,
     "inbox_mail_list": inbox_mailbox.list_messages,
     "inbox_mail_preview": inbox_mailbox.preview,
@@ -1797,6 +1799,11 @@ def tool_schemas() -> list[dict[str, Any]]:
         "ops_known_hosts_reset": "[fleet.manage][ssh-dev-only] Reset known_hosts — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "irc_resync": "[fleet.manage] IRC mesh RESYNC on #relay (default tip catch-up; no SSH).",
         "list_mcp_services": "List registered service endpoints and authentication methods.",
+        "list_mcp_service_tools": (
+            "List live tools/list commands for one registered MCP service. Public. "
+            "Does not invoke tools or forward credentials. Unknown ids are rejected. "
+            "If the remote list fails, returns the registry tools fallback plus remote_error."
+        ),
         "inbox_mail_list": "List the newest messages delivered to your assigned personal mailbox addresses.",
         "inbox_mail_preview": "Read an assigned message without marking it read.",
         "inbox_mail_asset": "Load an approved display resource referenced in a personal Inbox message.",
@@ -2029,6 +2036,9 @@ def tool_schemas() -> list[dict[str, Any]]:
         },
         "get_assessment": {
             "assessment_id": {"type": "string"},
+        },
+        "list_mcp_service_tools": {
+            "service_id": {"type": "string", "description": "Registered MCP service id"},
         },
     }
     changes_state = {"mcp_auth_resume_inbox", "mcp_auth_forget_inbox", service_registry.MAIL_MARK_READ_TOOL, service_registry.MAIL_MARK_UNREAD_TOOL}

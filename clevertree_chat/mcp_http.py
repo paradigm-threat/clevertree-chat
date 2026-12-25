@@ -36,6 +36,7 @@ COLD START (do this first, in order)
    (fleet_* / mail_* / irc_resync need admin Bearer — use case 2).
 
 SERVICE DISCOVERY — list_mcp_services returns registered MCP endpoints and identity flows.
+list_mcp_service_tools lists live commands for one registered service_id.
 Inbox pairing: use mcp_auth_begin with approval_method="passkey" and an assigned
 service_id: grokbot-inbox for triage, grokbot-mailbox for personal mail, or clevertree-inbox
 for the Inbox app. Show only the approval URL and request ID. After phone approval,
