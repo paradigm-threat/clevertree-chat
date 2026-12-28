@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -73,6 +74,13 @@ CURRICULUM_TOOLS = (
     "list_curriculum_questions", "get_curriculum_question",
     "record_curriculum_decision", "edit_curriculum_question",
 )
+STORAGE_SERVICE = "clevertree-storage"
+STORAGE_ROLE = "relay_storage_device"
+STORAGE_PREPARE = "prepare_storage_transfer"
+STORAGE_REDEEM = "redeem_storage_transfer"
+STORAGE_TOOLS = frozenset({STORAGE_PREPARE, STORAGE_REDEEM})
+_STORAGE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
 PRODUCT_WRITE_SERVICES = (*GATEWAY_SERVICES, MYPROBLEM_SERVICE, *CURRICULUM_SERVICES)
 
 
@@ -109,12 +117,47 @@ def _read_registry(path: Path) -> dict:
     return {key: row for key, row in services.items() if isinstance(row, dict)}
 
 
+def _storage_profile() -> dict | None:
+    path = Path(os.environ.get("RELAY_STORAGE_CATALOG_PATH", "/opt/relay/src/relay-master/catalog/storage-access.json"))
+    try:
+        row = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(row, dict) or row.keys() != {"schema", "accounts"} or row["schema"] != "relay.storage-access.v1":
+        return None
+    accounts = row["accounts"]
+    if not isinstance(accounts, dict) or not accounts:
+        return None
+    for account, replicas in accounts.items():
+        if not _STORAGE_ID.fullmatch(account) or not isinstance(replicas, dict) or not replicas:
+            return None
+        for replica, collections in replicas.items():
+            if not _STORAGE_ID.fullmatch(replica) or not isinstance(collections, dict) or not collections:
+                return None
+            for collection, actions in collections.items():
+                if not _STORAGE_ID.fullmatch(collection) or actions not in (["read"], ["replicate"], ["read", "replicate"]):
+                    return None
+    return {
+        "authority": "clevertree-chat",
+        "endpoint": SERVICES[INBOX_SERVICE]["endpoint"],
+        "authentication": "passkey-approval",
+        "subject": f"service:{STORAGE_SERVICE}",
+        "label": "CleverTree Storage",
+        "scope": "storage.private",
+        "tools": sorted(STORAGE_TOOLS),
+        "allowed_accounts": sorted(accounts),
+        "storage_accounts": accounts,
+    }
+
+
 def scoped_services() -> tuple[str, ...]:
-    extra = tuple(id for id in (COORDINATOR, *PRODUCT_WRITE_SERVICES) if profile(id))
+    extra = tuple(id for id in (COORDINATOR, STORAGE_SERVICE, *PRODUCT_WRITE_SERVICES) if profile(id))
     return (INBOX_SERVICE, *MAIL_SERVICES, *extra)
 
 
 def profile(service: str) -> dict | None:
+    if service == STORAGE_SERVICE:
+        return _storage_profile()
     if service in SERVICES:
         return SERVICES[service]
     row = _catalog().get(service, {})
@@ -211,7 +254,7 @@ def profile(service: str) -> dict | None:
 
 
 def account_allowed(service: str, account: str) -> bool:
-    if service not in (*CURRICULUM_SERVICES, MUSIC_IMPORT_SERVICE):
+    if service not in (*CURRICULUM_SERVICES, MUSIC_IMPORT_SERVICE, STORAGE_SERVICE):
         return True
     row = profile(service)
     return row is not None and account in row["allowed_accounts"]
@@ -223,6 +266,8 @@ def curriculum_totp_allowed(service: str, account: str) -> bool:
 
 
 def role(service: str) -> str:
+    if service == STORAGE_SERVICE:
+        return STORAGE_ROLE
     if service == INBOX_SERVICE:
         return INBOX_ROLE
     if service == COORDINATOR:
@@ -274,10 +319,12 @@ def list_mcp_services() -> dict:
                 },
             },
         }
+    if storage := profile(STORAGE_SERVICE):
+        entries[STORAGE_SERVICE] = storage
     if inbox_cutover():
         entries[INBOX_SERVICE]["authentication"] = "passkey-approval"
     return {"ok": True, "services": [
-        {"id": key, **{field: value for field, value in entry.items() if field != "allowed_accounts"}}
+        {"id": key, **{field: value for field, value in entry.items() if field not in {"allowed_accounts", "storage_accounts"}}}
         for key, entry in entries.items()
     ]}
 
