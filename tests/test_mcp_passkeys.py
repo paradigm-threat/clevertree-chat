@@ -245,6 +245,44 @@ class PasskeyApprovalTests(unittest.TestCase):
         self.assertFalse(self.rpc(names[1], {**scope, "ticket": pending})["ok"])
         self.assertFalse(self.rpc(names[0], scope, second)["ok"])
 
+    def test_fleet_grant_only_resyncs_explicit_allowed_nodes(self):
+        from clevertree_chat import mcp_curation, service_registry
+
+        policy = Path(os.environ["CLEVERTREE_LIVE_ROOT"]).parent / "fleet-permissions.json"
+        policy.write_text(json.dumps({"users": {
+            "relay-admin": {"mcp_role": "admin", "grants": ["fleet.manage"]},
+        }}))
+        target = "fixture.example.net"
+        env = {"RELAY_PERMISSIONS_PATH": str(policy), "RELAY_FLEET_RESYNC_NODES": target}
+        with mock.patch.dict(os.environ, env), mock.patch.object(mcp_curation, "irc_resync", return_value={"ok": True}) as sync:
+            original = self.enroll()
+            pending = self.rpc("mcp_auth_begin", {
+                "service_id": service_registry.FLEET_SERVICE, "approval_method": "passkey",
+            })
+            request = {"challenge_id": pending["challenge_id"]}
+            options = mcp_passkeys.handle("approve-options", request)["options"]
+            mcp_passkeys.handle("approve-complete", {**request, "credential": original.approve(options)})
+            grant = self.rpc("mcp_auth_redeem", {**request, "request_proof": pending["request_proof"]})
+            token = grant["access_token"]
+            self.assertEqual(grant["fleet_targets"], [target])
+            tool = service_registry.FLEET_RESYNC
+            self.assertFalse(self.rpc(tool, {"node": target})["ok"])
+            for invalid in ({}, {"node": "*"}, {"node": "other.example.net"}, {"node": target, "force": True}):
+                self.assertFalse(self.rpc(tool, invalid, token)["ok"])
+            self.assertFalse(self.rpc("irc_resync", {"node": target}, token)["ok"])
+            result = self.rpc(tool, {"node": target}, token)
+            self.assertTrue(result["ok"])
+            audit = mcp_auth._read_json(mcp_auth.auth_root() / "fleet-resync" / (result["receipt"] + ".json"))
+            self.assertEqual(audit["status"], "accepted")
+            self.assertEqual(audit["account"], "relay-admin")
+            sync.assert_called_once_with(node=target)
+            session = mcp_auth.resolve_session_token(token)
+            with mcp_auth._lock():
+                path = mcp_auth._session_path(session["session_id"])
+                mcp_auth._write_json(path, {**mcp_auth._read_json(path), "revoked": True})
+            self.assertFalse(self.rpc(tool, {"node": target}, token)["ok"])
+            sync.assert_called_once_with(node=target)
+
     def test_unreadable_webauthn_namespace_is_not_available(self):
         import sys
         from types import ModuleType

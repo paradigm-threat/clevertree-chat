@@ -416,6 +416,7 @@ def handle(action: str, data: dict) -> dict:
                 service_registry.COORDINATOR_ROLE: "Start and track Inbox sign-in requests",
                 service_registry.STORAGE_ROLE: "Read and replicate approved private Storage collections",
                 service_registry.PLAYBACK_ROLE: "Seek or skip tracks on stations owned by this account",
+                service_registry.FLEET_ROLE: "Request resync for one approved Relay node at a time",
                 service_registry.GATEWAY_ROLE: (
                     f'Import audio into {profile["audience"]} ({profile["branch"]})'
                     if service == service_registry.MUSIC_IMPORT_SERVICE

@@ -1274,6 +1274,81 @@ def _public_snapshot(data: Any) -> Any:
     return out
 
 
+def fleet_actions() -> dict[str, Any]:
+    """Read-only compatibility summary for signed-out Fleet clients."""
+    result = fleet_snapshot()
+    snapshot = result.get("snapshot")
+    summary: dict[str, Any] = {
+        "ok": True, "available": False, "fleet_status": "unavailable",
+        "nodes": [], "services": [], "actions": [], "drifting": False,
+        "plan": [], "pending": None,
+    }
+    if not result.get("ok") or not isinstance(snapshot, dict):
+        return summary
+
+    summary["available"] = True
+    status = snapshot.get("fleet_status")
+    summary["fleet_status"] = (
+        "stale" if snapshot.get("last_error")
+        else status if status in ("ok", "error") else "unknown"
+    )
+    nodes = snapshot.get("nodes")
+    for item in nodes if isinstance(nodes, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("fqdn"), str) or not item["fqdn"]:
+            continue
+        node = {"fqdn": item["fqdn"]}
+        if isinstance(item.get("healthy"), bool):
+            node["healthy"] = item["healthy"]
+        if isinstance(item.get("role"), str):
+            node["role"] = item["role"]
+        summary["nodes"].append(node)
+        if item.get("drift") or item.get("missing_repos") or item.get("sync_anomalies"):
+            summary["drifting"] = True
+            summary["actions"].append({
+                "node": node["fqdn"], "state": "attention",
+                "why": "Review this node’s repository sync status.",
+            })
+    services = snapshot.get("services")
+    for item in services if isinstance(services, list) else []:
+        if isinstance(item, dict) and isinstance(item.get("name"), str):
+            summary["services"].append({"name": item["name"], "ok": item.get("ok") is True})
+    return summary
+
+
+def _scoped_fleet_resync(arguments, principal):
+    from clevertree_chat import mcp_auth
+
+    profile = service_registry.profile(service_registry.FLEET_SERVICE)
+    account = principal.get("gateway_account")
+    if (
+        not profile
+        or principal.get("authenticated") is not True
+        or principal.get("role") != service_registry.FLEET_ROLE
+        or principal.get("service_id") != service_registry.FLEET_SERVICE
+        or principal.get("auth_via") != "fleet_service"
+        or account not in profile["allowed_accounts"]
+        or principal.get("subject") != f'{profile["subject"]}:{account}'
+        or principal.get("gateway_policy") != mcp_auth._gateway_revision(profile)
+    ):
+        return {"ok": False, "error": "fleet_resync_scope_required"}
+
+    node = arguments.get("node")
+    if arguments.keys() != {"node"} or not isinstance(node, str) or node not in profile["fleet_targets"]:
+        return {"ok": False, "error": "fleet_resync_target_not_allowed"}
+
+    from uuid import uuid4
+
+    receipt = uuid4().hex
+    audit_path = mcp_auth.auth_root() / "fleet-resync" / f"{receipt}.json"
+    audit = {"account": account, "node": node, "receipt": receipt, "requested_at": mcp_auth._utc_iso()}
+    mcp_auth._write_json(audit_path, {**audit, "status": "requested"})
+    result = irc_resync(node=node)
+    mcp_auth._write_json(audit_path, {**audit, "status": "accepted" if result.get("ok") is True else "unavailable"})
+    if result.get("ok") is not True:
+        return {"ok": False, "error": "fleet_resync_unavailable", "receipt": receipt}
+    return {"ok": True, "node": node, "receipt": receipt}
+
+
 def fleet_services() -> dict[str, Any]:
     """Public service health (Ergo IRC, chat API, MCP, gateways, MX) from relay-ops."""
     snap = fleet_snapshot()
@@ -1710,6 +1785,7 @@ TOOL_DISPATCH: dict[str, Any] = {
     "submit_claim": submit_claim,
     "drain_ready": drain_ready,
     "fleet_snapshot": lambda **a: fleet_snapshot(),
+    "fleet_actions": lambda **a: fleet_actions(),
     "fleet_drift": lambda **a: fleet_drift(),
     "ops_drift": lambda **a: fleet_drift(),
     "mesh_log": mesh_log,
@@ -1822,6 +1898,7 @@ def tool_schemas() -> list[dict[str, Any]]:
         "decide_approval": "[admin] Approve/deny → host commit.",
         "submit_claim": "[write] Enqueue a claim.",
         "drain_ready": "[admin] Drain accepted claims on host.",
+        "fleet_actions": "Public Fleet health and read-only sync recommendations.",
         "fleet_snapshot": "Sanitized relay-ops snapshot (public; may be unreachable).",
         "fleet_services": "Service health: Ergo IRC, chat API, MCP, gateways, MX (public).",
         "fleet_drift": "Tip drift / heads (prefer before irc_resync).",
@@ -2168,10 +2245,22 @@ def tool_schemas() -> list[dict[str, Any]]:
         tools.extend(playback_access.schemas())
     if any(service_registry.profile(service) for service in service_registry.CURRICULUM_SERVICES):
         tools.extend(curriculum_curation.schemas())
+    if service_registry.profile(service_registry.FLEET_SERVICE):
+        tools.append({
+            "name": service_registry.FLEET_RESYNC,
+            "description": "Request mesh resync for one approved Relay node.",
+            "inputSchema": {
+                "type": "object", "properties": {"node": {"type": "string"}},
+                "required": ["node"], "additionalProperties": False,
+            },
+            "annotations": {"readOnlyHint": False, "destructiveHint": False, "scope": "fleet.resync"},
+        })
     return tools
 
 
 def known_tool(name: str) -> bool:
+    if name == service_registry.FLEET_RESYNC:
+        return service_registry.profile(service_registry.FLEET_SERVICE) is not None
     if name in service_registry.PLAYBACK_TOOLS:
         return service_registry.profile(service_registry.PLAYBACK_SERVICE) is not None
     if name in service_registry.STORAGE_TOOLS:
@@ -2191,6 +2280,8 @@ def call_tool(
 ) -> dict[str, Any]:
     args = dict(arguments or {})
     name = (name or "").strip()
+    if name == service_registry.FLEET_RESYNC and known_tool(name):
+        return _scoped_fleet_resync(args, mcp_acl.resolve_principal(authorization, None))
     if name in service_registry.PLAYBACK_TOOLS and known_tool(name):
         from clevertree_chat import playback_access
 

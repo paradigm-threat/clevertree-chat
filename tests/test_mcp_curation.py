@@ -68,6 +68,31 @@ class AclTests(unittest.TestCase):
         self.assertIn("irc_resync", fleet["admin_write_mesh"])
         self.assertIn("ops_sync", fleet["admin_write_ssh_advanced"])
 
+    def test_fleet_actions_reads_one_snapshot_and_omits_operator_data(self):
+        snapshot = {"fleet_status": "error", "nodes": [
+            {"fqdn": "fixture.example.net", "healthy": True, "role": "replica",
+             "drift": [{"repo": "private"}], "ssh_ok": False, "deploy_target": "internal"},
+        ], "services": [{"name": "MCP", "ok": True, "target": "internal"}],
+            "pending": {"token": "secret"}}
+        with mock.patch.object(mcp_curation, "fleet_snapshot", return_value={"ok": True, "snapshot": snapshot}) as get:
+            result = mcp_curation.call_tool("fleet_actions")
+        get.assert_called_once_with()
+        self.assertEqual(result["nodes"], [{"fqdn": "fixture.example.net", "healthy": True, "role": "replica"}])
+        self.assertEqual(result["services"], [{"name": "MCP", "ok": True}])
+        self.assertTrue(result["drifting"])
+        self.assertEqual(result["actions"][0]["node"], "fixture.example.net")
+        self.assertIsNone(result["pending"])
+        tool = next(tool for tool in mcp_curation.tool_schemas() if tool["name"] == "fleet_actions")
+        self.assertEqual(tool["annotations"], {"readOnlyHint": True, "destructiveHint": False, "scope": "public"})
+
+    def test_fleet_actions_is_stable_when_upstream_fails(self):
+        with mock.patch.object(mcp_curation, "fleet_snapshot", return_value={"ok": False, "detail": "internal"}):
+            result = mcp_curation.call_tool("fleet_actions")
+        self.assertEqual(result, {
+            "ok": True, "available": False, "fleet_status": "unavailable",
+            "nodes": [], "services": [], "actions": [], "drifting": False, "plan": [], "pending": None,
+        })
+
     def test_subject_spoof_without_token_is_anonymous(self):
         with mock.patch.dict(
             os.environ,
