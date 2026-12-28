@@ -2161,9 +2161,11 @@ def tool_schemas() -> list[dict[str, Any]]:
                 "annotations": annotations,
             }
         )
-    from clevertree_chat import curriculum_curation, playback_access, storage_access
+    from clevertree_chat import curriculum_curation, playback_access, remote_connections, storage_access
     if service_registry.profile(service_registry.STORAGE_SERVICE):
         tools.extend(storage_access.schemas())
+        if remote_connections.approved_catalog():
+            tools.append(remote_connections.schema())
     if service_registry.profile(service_registry.PLAYBACK_SERVICE):
         tools.extend(playback_access.schemas())
     if any(service_registry.profile(service) for service in service_registry.CURRICULUM_SERVICES):
@@ -2172,6 +2174,10 @@ def tool_schemas() -> list[dict[str, Any]]:
 
 
 def known_tool(name: str) -> bool:
+    from clevertree_chat import remote_connections
+
+    if name == remote_connections.LIST_TOOL:
+        return bool(remote_connections.approved_catalog() and service_registry.profile(service_registry.STORAGE_SERVICE))
     if name in service_registry.PLAYBACK_TOOLS:
         return service_registry.profile(service_registry.PLAYBACK_SERVICE) is not None
     if name in service_registry.STORAGE_TOOLS:
@@ -2191,6 +2197,10 @@ def call_tool(
 ) -> dict[str, Any]:
     args = dict(arguments or {})
     name = (name or "").strip()
+    from clevertree_chat import remote_connections
+
+    if name == remote_connections.LIST_TOOL and known_tool(name):
+        return remote_connections.list_providers(args, mcp_acl.resolve_principal(authorization, None))
     if name in service_registry.PLAYBACK_TOOLS and known_tool(name):
         from clevertree_chat import playback_access
 
