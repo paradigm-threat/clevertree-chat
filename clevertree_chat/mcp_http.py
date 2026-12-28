@@ -43,6 +43,9 @@ for the Inbox app. Show only the approval URL and request ID. The Inbox app can 
 with mcp_auth_approve_totp using the private request_proof and an enrolled authenticator
 code. Passkey approval stays on the Relay approval page. After approval, send the private
 request_proof to mcp_auth_redeem. Use the scoped tools from list_mcp_services.
+QuizGate curriculum-curator pairing uses the same begin and redeem flow. If Relay
+offers an authenticator code, enter it on the Relay approval page. The client
+handles only the private request proof and scoped bearer.
 
 CURATION WRITE AUTH (use case 2) — IRC-gated
 1) mcp_auth_begin {agent_label, requested_role?} → challenge_id (status awaiting_irc)
@@ -270,7 +273,7 @@ def handle_jsonrpc(payload: dict[str, Any], *, authorization: str = "") -> tuple
         if not name:
             return 200, _rpc_error(mid, -32602, "tools/call requires params.name")
         # Unknown tool → JSON-RPC -32601 (not auth)
-        if name not in mcp_curation.TOOL_DISPATCH:
+        if not mcp_curation.known_tool(name):
             return 200, _rpc_error(mid, -32601, f"Unknown tool: {name}", {"error": "unknown_tool"})
         auth = authorization
         meta = params.get("_meta") or {}
@@ -305,7 +308,7 @@ def handle_convenience(
         return 400, {"ok": False, "error": "tool_required"}
     if not isinstance(arguments, dict):
         arguments = {}
-    if name not in mcp_curation.TOOL_DISPATCH:
+    if not mcp_curation.known_tool(name):
         return 404, {"ok": False, "error": "unknown_tool", "tool": name}
     subject = payload.get("subject")
     auth = authorization or payload.get("authorization")

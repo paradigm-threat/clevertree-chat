@@ -226,6 +226,12 @@ async function start() {
   } else {
     document.getElementById('request').textContent = initial.challenge_id;
     document.getElementById('service').textContent = initial.service;
+    const agentLabel = document.getElementById('agent-label');
+    if (agentLabel && initial.agent_label) {
+      agentLabel.textContent = initial.agent_label;
+      agentLabel.hidden = false;
+      document.getElementById('agent-label-term').hidden = false;
+    }
     document.getElementById('scope').textContent = initial.scope;
     document.getElementById('expires').textContent = initial.expires_at ? new Date(initial.expires_at).toLocaleString() : 'See request in your app';
     document.getElementById('review').hidden = false;
@@ -261,10 +267,18 @@ async function start() {
       }
     });
   } else if (!enrollment) {
-    instructions.textContent = 'This browser cannot use a passkey. Approve with an authenticator code, or open the page in Safari or Chrome on the device that holds the Relay passkey.';
+    instructions.textContent = initial.totp_available
+      ? 'This browser cannot use a passkey. Enter your authenticator code below.'
+      : 'Open the page in Safari or Chrome on the device that holds the Relay passkey.';
   }
-  if (!enrollment) {
+  if (!enrollment && initial.totp_available) {
     const totpForm = document.getElementById('totp-form');
+    const codeField = document.getElementById('totp-code');
+    if (initial.totp_rotating_only) {
+      document.getElementById('totp-code-label').textContent = 'Six-digit authenticator code';
+      codeField.pattern = '[0-9]{6}';
+      codeField.maxLength = 6;
+    }
     totpForm.hidden = false;
     totpForm.addEventListener('submit', async event => {
       event.preventDefault();
@@ -274,7 +288,7 @@ async function start() {
         await api('approve-totp', {
           challenge_id: request,
           account: document.getElementById('totp-account').value.trim(),
-          code: document.getElementById('totp-code').value.trim(),
+          code: codeField.value.trim(),
         });
         status.textContent = 'Approved. Return to your app to complete the pairing.';
         status.focus();

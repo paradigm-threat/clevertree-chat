@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -488,6 +489,307 @@ class PasskeyApprovalTests(unittest.TestCase):
             self.assertIsNone(mcp_auth.resolve_session_token(renewed["access_token"]))
             self.assertEqual(self.rpc("mcp_auth_resume_inbox", args)["error"], "remembered_mac_unavailable")
             self.assertTrue(self.rpc("mcp_auth_forget_inbox", args)["ok"])
+
+    def test_disputed_curriculum_question_needs_two_distinct_educators(self):
+        from clevertree_chat.curriculum_curation import review_state
+
+        approved = {"mode": "unlock", "educator": True, "question_digest": "digest",
+                    "pack_version": 1, "decision": "approved", "actor": "teacher-a"}
+        dispute = {**approved, "decision": "needs_revision", "actor": "teacher-b"}
+        self.assertEqual(review_state([approved, approved, dispute], "digest", 1),
+                         {"unlock": "pending_second_review"})
+        confirmed = {**approved, "actor": "teacher-b"}
+        self.assertEqual(review_state([confirmed, approved, dispute], "digest", 1),
+                         {"unlock": "approved"})
+        self.assertEqual(review_state([approved], "digest", 1, double_review=True),
+                         {"unlock": "pending_second_review"})
+
+    def test_curriculum_scoped_review_and_edit_with_relay_passkeys(self):
+        from http.server import ThreadingHTTPServer
+        from threading import Thread
+        from urllib.error import HTTPError
+        from urllib.request import Request, urlopen
+
+        from clevertree_chat import curriculum_curation as curation, mcp_totp, service_registry
+        from scripts.chat_host import ChatHandler
+
+        class FixtureHandler(ChatHandler):
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 5)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        def post(path, body, *, bearer=None, origin=None):
+            headers = {"Content-Type": "application/json"}
+            if origin:
+                headers["Origin"] = origin
+            if bearer:
+                headers["Authorization"] = f"Bearer {bearer}"
+            req = Request(f"http://127.0.0.1:{server.server_port}{path}",
+                          headers=headers, data=json.dumps(body).encode())
+            try:
+                response = urlopen(req, timeout=10)
+            except HTTPError as err:
+                response = err
+            with response:
+                return response.status, json.load(response)
+
+        def rpc(name, args=None, token=""):
+            status, envelope = post("/mcp", {
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": name, "arguments": args or {}},
+            }, bearer=token)
+            self.assertEqual(status, 200)
+            return json.loads(envelope["result"]["content"][0]["text"])
+
+        root = Path(os.environ["CLEVERTREE_LIVE_ROOT"]).parent / "quizgate-fixture"
+        root.mkdir()
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
+
+        git("init", "-b", "curation/mcp")
+        git("config", "user.name", "Fixture reviewer")
+        git("config", "user.email", "fixture@example.invalid")
+        pack = root / "curricula" / "first-access"
+        pack.mkdir(parents=True)
+        question = {
+            "id": "fixture.1", "type": "math", "spoken": "What is one plus one?",
+            "choices": ["2", "3", "4"], "correct": "2",
+        }
+        source = json.dumps({"items": [question]}).encode()
+        (pack / "curriculum.json").write_bytes(source)
+        (pack / "manifest.json").write_text(json.dumps({"version": 4, "contentSha256": digest(source).hex()}))
+        (pack / "asks.json").write_text(json.dumps({
+            "content_sha256": digest(source).hex(), "asks": [{"question_id": "fixture.1", "config_id": "fixture-a"}],
+        }))
+        git("add", ".")
+        git("-c", "commit.gpgsign=false", "commit", "-m", "Synthetic curriculum")
+        catalog = {}
+        endpoint = mcp_passkeys.ORIGIN + "/mcp"
+        for service, scope in service_registry.CURRICULUM_SERVICES.items():
+            catalog[service] = {
+                "authority": "clevertree-chat", "issuer": endpoint, "endpoint": endpoint,
+                "authentication": "passkey-approval", "subject": "service:" + service,
+                "audience": "quizgate-curriculum", "repository": "quizgate", "branch": "curation/mcp",
+                "scope": scope, "tools": list(service_registry.CURRICULUM_TOOLS[:-1]
+                    if service == "curriculum-educator" else service_registry.CURRICULUM_TOOLS), "label": service,
+                "allowed_accounts": [service + "-test"], "packs": ["first-access"],
+            }
+        catalog["curriculum-curator"]["approval_factors"] = ["passkey", "totp"]
+        catalog["curriculum-curator"]["allowed_accounts"].append("relay-admin")
+        path = root.parent / "quizgate-services.json"
+        path.write_text(json.dumps({"schema": "relay.mcp-services.v1", "services": catalog}))
+        remote = root.parent / "gitlab-writer-fixture.git"
+        subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
+        git("remote", "add", "origin", str(remote))
+        git("push", "origin", "HEAD:refs/heads/curation/mcp")
+        signing_key = root.parent / "fixture-signing-key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(signing_key)],
+                       check=True, capture_output=True)
+        signers = root.parent / "allowed-signers"
+        signers.write_text("fixture@example.invalid " + signing_key.with_suffix(".pub").read_text())
+        git("config", "gpg.format", "ssh")
+        git("config", "user.signingkey", str(signing_key))
+        git("config", "gpg.ssh.allowedSignersFile", str(signers))
+
+        def pair(service):
+            account = service + "-test"
+            enrollment = mcp_passkeys.issue_enrollment(account, curriculum_service=service).split("#enroll=")[1]
+            authenticator = TestAuthenticator()
+            authenticator.id += account.encode()
+            options = mcp_passkeys.handle("enroll-options", {"enrollment": enrollment})["options"]
+            mcp_passkeys.handle("enroll-complete", {
+                "enrollment": enrollment, "credential": authenticator.register(options),
+            })
+            grant = rpc("mcp_auth_begin", {"service_id": service, "approval_method": "passkey"})
+            request = {"challenge_id": grant["challenge_id"]}
+            options = mcp_passkeys.handle("approve-options", request)["options"]
+            mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options)})
+            token = rpc("mcp_auth_redeem", {**request, "request_proof": grant["request_proof"]})["access_token"]
+            return token, authenticator
+
+        with mock.patch.dict(os.environ, {
+            "RELAY_CURRICULUM_GIT_DIR": str(root / ".git"),
+            "RELAY_CURRICULUM_REGISTRY_PATH": str(path),
+        }), mock.patch.object(curation, "REMOTE_URLS", {str(remote)}):
+            profiles = {row["id"]: row for row in rpc("list_mcp_services")["services"]}
+            discovery = profiles["curriculum-curator"]
+            self.assertEqual(discovery["transport"]["type"], "streamable-http")
+            self.assertEqual(discovery["pairing"]["begin"]["expires_in"], 600)
+            self.assertEqual(discovery["pairing"]["redeem"]["expires_in"], 14400)
+            self.assertNotIn("allowed_accounts", discovery)
+            status, response = post("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+            self.assertEqual(status, 200)
+            tools = {row["name"]: row for row in response["result"]["tools"]}
+            for name in ("mcp_auth_status", "mcp_auth_redeem"):
+                for state in mcp_auth.CHALLENGE_STATES:
+                    self.assertIn(state, tools[name]["description"])
+                self.assertIn("ready_to_redeem", tools[name]["description"])
+            self.assertIn("rotating authenticator code", tools["mcp_auth_begin"]["description"])
+            curriculum_requirements = {
+                "list_curriculum_questions": {"pack"},
+                "get_curriculum_question": {"pack", "question_id"},
+                "record_curriculum_decision": {
+                    "pack", "question_id", "revision", "request_id", "rationale", "decision", "mode",
+                },
+                "edit_curriculum_question": {"pack", "question_id", "revision", "request_id", "rationale", "changes"},
+            }
+            for name, fields in curriculum_requirements.items():
+                tool = tools[name]
+                self.assertEqual(set(tool["inputSchema"]["required"]), fields)
+                self.assertEqual(tool["annotations"]["readOnlyHint"], "revision" not in fields)
+                self.assertIn("curriculum_pack_out_of_scope", tool["description"])
+                if "revision" in fields:
+                    self.assertIn("stale_revision", tool["description"])
+            self.assertEqual(tools["list_curriculum_questions"]["inputSchema"]["properties"]["limit"]["maximum"], 100)
+            target = {"pack": "first-access", "question_id": "fixture.1"}
+            self.assertEqual(rpc("get_curriculum_question", target)["error"], "curriculum_scope_required")
+            curator, curator_passkey = pair("curriculum-curator")
+            educator, _ = pair("curriculum-educator")
+            self.assertFalse(mcp_auth.inbox_cutover())
+            self.assertEqual(rpc("get_curriculum_question", {**target, "pack": "basic-math"}, curator)["error"],
+                             "curriculum_pack_out_of_scope")
+            self.assertEqual(rpc("list_mcp_services", token=curator)["error"], "gateway_audience_required")
+            wrong = rpc("mcp_auth_begin", {"service_id": "curriculum-educator", "approval_method": "passkey"})
+            wrong_target = {"challenge_id": wrong["challenge_id"]}
+            options = mcp_passkeys.handle("approve-options", wrong_target)["options"]
+            with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_credential"):
+                mcp_passkeys.handle("approve-complete", {
+                    **wrong_target, "credential": curator_passkey.approve(options, count=2),
+                })
+            enrolled = self.enroll_totp()
+            label = "Grokbot QuizGate curator"
+            grant = rpc("mcp_auth_begin", {
+                "service_id": "curriculum-curator", "approval_method": "passkey",
+                "agent_label": "  Grokbot\r\nQuizGate\u202e curator  ",
+            })
+            self.assertEqual(grant["agent_label"], label)
+            self.assertNotIn("request_id", grant)
+            self.assertEqual(grant["approval_url"], mcp_passkeys.PAGE_URL + "/" + grant["challenge_id"])
+            req = {"challenge_id": grant["challenge_id"]}
+            redeem = {**req, "request_proof": grant["request_proof"]}
+            options = mcp_passkeys.handle("approve-options", req)
+            self.assertTrue(options["totp_available"])
+            self.assertTrue(options["totp_rotating_only"])
+            self.assertEqual(options["agent_label"], label)
+            pending_status = rpc("mcp_auth_status", req)
+            self.assertEqual(pending_status["agent_label"], label)
+            self.assertFalse(pending_status["ready_to_redeem"])
+            self.assertFalse(mcp_passkeys.handle("approve-options", wrong_target)["totp_available"])
+            self.assertEqual(rpc("mcp_auth_redeem", redeem)["status"], "awaiting_passkey")
+            future = time.time() + 30
+            code = mcp_totp.code_at(enrolled["secret"], int(future) // 30)
+            factor = {"account": "relay-admin", "code": code}
+            self.assertEqual(rpc("mcp_auth_approve_totp", {
+                **redeem, **factor,
+            })["error"], "approve_on_relay_page")
+            with mock.patch("clevertree_chat.mcp_totp.time.time", return_value=future):
+                with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "passkey_required"):
+                    mcp_passkeys.handle("approve-totp", {**wrong_target, **factor})
+                with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_totp"):
+                    mcp_passkeys.handle("approve-totp", {**req, **factor, "code": enrolled["recovery_codes"][0]})
+                status, approval = post("/mcp/passkey/approve-totp", {
+                    **req, **factor,
+                }, origin="https://example.invalid")
+                self.assertEqual((status, approval["error"]), (403, "invalid_origin"))
+                status, approval = post("/mcp/passkey/approve-totp", {
+                    **req, **factor,
+                }, origin=mcp_passkeys.ORIGIN)
+                self.assertEqual((status, approval["status"]), (200, "passkey_approved"))
+                replay = rpc("mcp_auth_begin", {"service_id": "curriculum-curator", "approval_method": "passkey"})
+                with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_totp"):
+                    mcp_passkeys.handle("approve-totp", {
+                        "challenge_id": replay["challenge_id"], **factor,
+                    })
+            denied = rpc("mcp_auth_redeem", {**req, "request_proof": "x" * 43})
+            self.assertEqual(denied["error"], "invalid_request_proof")
+            approved_status = rpc("mcp_auth_status", req)
+            self.assertEqual(approved_status["status"], "passkey_approved")
+            self.assertTrue(approved_status["ready_to_redeem"])
+            self.assertEqual(approved_status["expires_at"], grant["expires_at"])
+            self.assertNotIn("request_proof", approved_status)
+            session = rpc("mcp_auth_redeem", redeem)
+            self.assertEqual(session["status"], "completed")
+            self.assertEqual(session["role"], "relay_gateway_writer")
+            self.assertEqual(session["expires_in"], 14400)
+            self.assertFalse(rpc("mcp_auth_status", req)["ready_to_redeem"])
+            self.assertEqual(rpc("mcp_auth_redeem", redeem)["status"], "completed")
+            totp_curator = session["access_token"]
+
+            expired_req = {"challenge_id": replay["challenge_id"]}
+            expired_options = mcp_passkeys.handle("approve-options", expired_req)["options"]
+            mcp_passkeys.handle("approve-complete", {
+                **expired_req, "credential": curator_passkey.approve(expired_options, count=3),
+            })
+            deadline = mcp_auth.get_challenge(replay["challenge_id"])["expires_epoch"]
+            with mock.patch("clevertree_chat.mcp_auth.time.time", return_value=deadline + 1):
+                expired = rpc("mcp_auth_status", expired_req)
+                self.assertEqual(expired["status"], "expired")
+                self.assertFalse(expired["ready_to_redeem"])
+                rejected = rpc("mcp_auth_redeem", {**expired_req, "request_proof": replay["request_proof"]})
+                self.assertEqual((rejected["error"], rejected["status"]), ("invalid_status", "expired"))
+                self.assertNotIn("access_token", rejected)
+            self.assertEqual(rpc("list_mcp_services", token=totp_curator)["error"], "gateway_audience_required")
+            self.assertEqual(rpc("get_curriculum_question", {
+                **target, "pack": "basic-math",
+            }, totp_curator)["error"], "curriculum_pack_out_of_scope")
+            listing = rpc("list_curriculum_questions", {"pack": "first-access"}, totp_curator)
+            self.assertEqual(listing["questions"][0]["id"], "fixture.1")
+            base = listing["revision"]
+            question_result = rpc("get_curriculum_question", target, curator)
+            self.assertEqual(question_result["rendered_configurations"][0]["config_id"], "fixture-a")
+            approve = {**target, "revision": base, "request_id": "approval-1",
+                       "rationale": "Fixture question is correct.", "decision": "approved", "mode": "unlock"}
+            self.assertEqual(rpc("record_curriculum_decision", approve, totp_curator)["error"], "educator_scope_required")
+            receipt = rpc("record_curriculum_decision", approve, educator)
+            self.assertTrue(receipt["ok"], receipt)
+            self.assertEqual(git("diff", "--name-only", base, receipt["commit"]), "")
+            git("verify-commit", receipt["commit"])
+            self.assertEqual(rpc("record_curriculum_decision", approve, educator)["commit"], receipt["commit"])
+            self.assertEqual(rpc("get_curriculum_question", target, educator)["review"], {"unlock": "approved"})
+            patch = {**target, "revision": base, "request_id": "edit-1",
+                     "rationale": "Clarify the example.", "changes": {"spoken": "Add one and one."}}
+            self.assertEqual(rpc("edit_curriculum_question", patch, curator)["error"], "stale_revision")
+            patch["revision"] = receipt["commit"]
+            self.assertEqual(rpc("list_curriculum_questions", {
+                "pack": "first-access", "mode": "unlock", "review_status": "approved",
+            }, educator)["questions"][0]["id"], "fixture.1")
+            invalid = {**patch, "changes": {"correct": "5"}}
+            self.assertEqual(rpc("edit_curriculum_question", invalid, curator)["error"], "correct_answer_not_in_choices")
+            self.assertEqual(rpc("edit_curriculum_question", patch, educator)["error"], "curriculum_scope_required")
+            self.assertEqual(rpc("edit_curriculum_question", {
+                **patch, "changes": {"promptMedia": "missing_asset"},
+            }, curator)["error"], "prompt_media_not_found")
+            edit = rpc("edit_curriculum_question", patch, totp_curator)
+            self.assertTrue(edit["ok"], edit)
+            self.assertIn("relay-admin", git("show", "-s", "--format=%B", edit["commit"]))
+            git("verify-commit", edit["commit"])
+            self.assertEqual(git("ls-remote", "origin", "refs/heads/curation/mcp").split()[0], edit["commit"])
+            after = rpc("get_curriculum_question", target, educator)
+            self.assertEqual(after["review"], {})
+            self.assertTrue(after["renderings_need_regeneration"])
+            self.assertEqual(git("diff", "--name-only", base, edit["commit"]),
+                             "curricula/first-access/curriculum.json")
+            self.assertIn("curriculum-educator-test", git("show", "-s", "--format=%B", receipt["commit"]))
+            self.assertEqual(rpc("record_curriculum_decision", {
+                **approve, "revision": edit["commit"], "request_id": "approval-2",
+            }, educator)["error"], "regenerate_rendered_questions_before_approval")
+            reverted = rpc("edit_curriculum_question", {
+                **patch, "revision": edit["commit"], "request_id": "edit-2",
+                "changes": {"spoken": question["spoken"]},
+            }, curator)
+            self.assertTrue(reverted["ok"], reverted)
+            self.assertEqual(rpc("get_curriculum_question", target, educator)["review"], {})
+            mcp_totp.issue_enrollment("relay-admin", recovery=True)
+            self.assertEqual(rpc("get_curriculum_question", target, totp_curator)["error"], "curriculum_scope_required")
+            catalog["curriculum-curator"]["allowed_accounts"] = []
+            path.write_text(json.dumps({"schema": "relay.mcp-services.v1", "services": catalog}))
+            self.assertEqual(rpc("get_curriculum_question", target, curator)["error"], "curriculum_scope_required")
 
     def test_gateway_grant_has_one_repo_tool_actor_and_immutable_policy(self):
         profile = {
