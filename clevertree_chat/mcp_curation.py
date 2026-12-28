@@ -1553,6 +1553,8 @@ def mcp_auth_approve_totp(
         return {"ok": False, "error": "invalid_request_proof"}
     with mcp_auth._lock():
         challenge = mcp_auth.get_challenge(challenge_id) or {}
+        if challenge.get("service_id") in service_registry.CURRICULUM_SERVICES:
+            return {"ok": False, "error": "approve_on_relay_page"}
         expected = challenge.get("request_proof_hash")
         if not isinstance(expected, str) or not secrets.compare_digest(mcp_auth._hash(request_proof), expected):
             return {"ok": False, "error": "invalid_request_proof"}

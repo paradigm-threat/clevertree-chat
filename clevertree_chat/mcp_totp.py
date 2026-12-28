@@ -15,6 +15,7 @@ STEP_S = 30
 DIGITS = 6
 WINDOW = 1
 MAX_FAILURES = 5
+CURRICULUM_FAILURE_WINDOW_S = 60
 RECOVERY_COUNT = 8
 
 
@@ -31,11 +32,25 @@ def enrolled(account: str) -> bool:
     return mcp_passkeys._administrator(account) and record.get("account") == account and bool(record.get("secret"))
 
 
-def active(key: str | None) -> bool:
+def active(key: str | None, *, curriculum_service: str | None = None) -> bool:
     if not isinstance(key, str) or len(key) != 64:
         return False
     record = mcp_auth._read_json(mcp_passkeys._state() / f"totp-{key}.json") or {}
-    return record.get("account") and credential_key(record["account"]) == key and enrolled(record["account"])
+    account = record.get("account")
+    return bool(
+        isinstance(account, str) and credential_key(account) == key and enrolled(account)
+        and (curriculum_service is None or service_registry.curriculum_totp_allowed(curriculum_service, account))
+    )
+
+
+def available_for(service: str) -> bool:
+    if service in service_registry.CURRICULUM_SERVICES:
+        row = service_registry.profile(service) if service == service_registry.CURRICULUM_TOTP_SERVICE else None
+        return bool(row and any(
+            service_registry.curriculum_totp_allowed(service, account) and enrolled(account)
+            for account in row["allowed_accounts"]
+        ))
+    return any(not path.name.startswith("totp-enroll-") for path in mcp_passkeys._state().glob("totp-*.json"))
 
 
 def _b32decode(secret: str) -> bytes:
@@ -160,16 +175,33 @@ def _approve(data: dict) -> dict:
     failures = int(record.get("totp_failures") or 0)
     if failures >= MAX_FAILURES:
         raise mcp_passkeys.PasskeyError("rate_limited")
-    stored = mcp_auth._read_json(credential_path(account)) or {}
-    accepted = False
-    if record["service_id"] in service_registry.CURRICULUM_SERVICES:
+    service = record["service_id"]
+    curriculum = service in service_registry.CURRICULUM_SERVICES
+    if curriculum and not available_for(service):
         raise mcp_passkeys.PasskeyError("passkey_required")
-    if enrolled(account) and service_registry.account_allowed(record["service_id"], account):
+    path = credential_path(account)
+    stored = mcp_auth._read_json(path) or {}
+    accepted = False
+    permitted = enrolled(account) and (
+        service_registry.curriculum_totp_allowed(service, account) if curriculum
+        else service_registry.account_allowed(service, account)
+    )
+    if permitted:
+        now = time.time()
+        attempts = [ts for ts in stored.get("curriculum_failures", [])
+                    if now - ts < CURRICULUM_FAILURE_WINDOW_S] if curriculum else []
+        if curriculum and len(attempts) >= MAX_FAILURES:
+            raise mcp_passkeys.PasskeyError("rate_limited")
         counter = _matching_counter(stored.get("secret", ""), code, stored.get("last_counter"))
         if counter is not None:
             stored["last_counter"] = counter
-            mcp_auth._write_json(credential_path(account), stored)
+            if curriculum:
+                stored.pop("curriculum_failures", None)
+            mcp_auth._write_json(path, stored)
             accepted = True
+        elif curriculum:
+            stored["curriculum_failures"] = [*attempts, now]
+            mcp_auth._write_json(path, stored)
         else:
             recovery = _recovery_hash(code)
             hashes = list(stored.get("recovery_hashes") or [])

@@ -27,7 +27,7 @@
       <p>Or approve with an authenticator app.</p>
       <label for="totp-account">Administrator account</label>
       <input id="totp-account" name="account" autocomplete="username" required>
-      <label for="totp-code">Authenticator or recovery code</label>
+      <label id="totp-code-label" for="totp-code">Authenticator or recovery code</label>
       <input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" required>
       <button type="submit">Approve with authenticator</button>
     </form>

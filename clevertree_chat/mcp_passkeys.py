@@ -56,9 +56,13 @@ def active_credential(key: str | None, *, curriculum_service: str | None = None)
     enrolled = mcp_auth._read_json(_state() / f"credential-{key}.json") or {}
     bound_service = enrolled.get("curriculum_service")
     if curriculum_service is not None or bound_service is not None:
-        return bound_service == curriculum_service and _account_permitted(
-            enrolled.get("account", ""), curriculum_service,
-        )
+        if enrolled:
+            return bound_service == curriculum_service and _account_permitted(
+                enrolled.get("account", ""), curriculum_service,
+            )
+        from clevertree_chat import mcp_totp
+
+        return mcp_totp.active(key, curriculum_service=curriculum_service)
     if _administrator(enrolled.get("account", "")):
         return True
     from clevertree_chat import mcp_totp
@@ -420,14 +424,14 @@ def handle(action: str, data: dict) -> dict:
                 scope += "; mark individual messages as read"
                 if record.get("mail_mark_unread") is True:
                     scope += " or unread"
+            from clevertree_chat import mcp_totp
+
             return {
                 "ok": True, "challenge_id": cid, "service": profile.get("label", "Grokbot Inbox"),
                 "scope": scope,
                 "expires_at": record.get("expires_at"),
-                "totp_available": service not in service_registry.CURRICULUM_SERVICES and any(
-                    path.name.startswith("totp-") and not path.name.startswith("totp-enroll-")
-                    for path in _state().glob("totp-*.json")
-                ),
+                "totp_available": mcp_totp.available_for(service),
+                "totp_rotating_only": service == service_registry.CURRICULUM_TOTP_SERVICE,
                 "options": json.loads(webauthn.options_to_json(opts)),
             }
         service = record["service_id"]

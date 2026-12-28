@@ -64,6 +64,7 @@ MUSIC_IMPORT_TOOLS = ["music_import_sources", "music_import_prepare", "music_imp
 GATEWAY_SERVICES = ("music-ratings", "music-index", MUSIC_IMPORT_SERVICE)
 GATEWAY_ROLE = "relay_gateway_writer"
 MYPROBLEM_SERVICE = "myproblem-ticket-write"
+CURRICULUM_TOTP_SERVICE = "curriculum-curator"
 CURRICULUM_SERVICES = {
     "curriculum-curator": "curriculum.curator",
     "curriculum-educator": "curriculum.educator",
@@ -121,6 +122,7 @@ def profile(service: str) -> dict | None:
         accounts = row.get("allowed_accounts")
         packs = row.get("packs")
         double_review = row.get("double_review_packs", [])
+        factors = row.get("approval_factors", ["passkey"])
         endpoint = SERVICES[INBOX_SERVICE]["endpoint"]
         expected = {
             "authority": "clevertree-chat",
@@ -142,6 +144,7 @@ def profile(service: str) -> dict | None:
             and isinstance(packs, list) and packs
             and all(isinstance(pack, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", pack) for pack in packs)
             and isinstance(double_review, list) and all(isinstance(pack, str) and pack in packs for pack in double_review)
+            and (factors == ["passkey"] or (service == CURRICULUM_TOTP_SERVICE and factors == ["passkey", "totp"]))
             and isinstance(row.get("label"), str)
         ):
             return row
@@ -212,6 +215,11 @@ def account_allowed(service: str, account: str) -> bool:
         return True
     row = profile(service)
     return row is not None and account in row["allowed_accounts"]
+
+
+def curriculum_totp_allowed(service: str, account: str) -> bool:
+    row = profile(service) if service == CURRICULUM_TOTP_SERVICE else None
+    return bool(row and "totp" in row.get("approval_factors", ()) and account in row["allowed_accounts"])
 
 
 def role(service: str) -> str:

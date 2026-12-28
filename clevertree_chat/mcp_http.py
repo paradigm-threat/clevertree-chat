@@ -43,6 +43,9 @@ for the Inbox app. Show only the approval URL and request ID. The Inbox app can 
 with mcp_auth_approve_totp using the private request_proof and an enrolled authenticator
 code. Passkey approval stays on the Relay approval page. After approval, send the private
 request_proof to mcp_auth_redeem. Use the scoped tools from list_mcp_services.
+QuizGate curriculum-curator pairing uses the same begin and redeem flow. If Relay
+offers an authenticator code, enter it on the Relay approval page. The client
+handles only the private request proof and scoped bearer.
 
 CURATION WRITE AUTH (use case 2) — IRC-gated
 1) mcp_auth_begin {agent_label, requested_role?} → challenge_id (status awaiting_irc)
