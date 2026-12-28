@@ -44,10 +44,21 @@ def _principal(account: str) -> str:
     return data["principal_id"]
 
 
-def active_credential(key: str | None) -> bool:
+def _account_permitted(account: str, service: str | None) -> bool:
+    if service is None:
+        return _administrator(account)
+    return service in service_registry.CURRICULUM_SERVICES and service_registry.account_allowed(service, account)
+
+
+def active_credential(key: str | None, *, curriculum_service: str | None = None) -> bool:
     if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}", key):
         return False
     enrolled = mcp_auth._read_json(_state() / f"credential-{key}.json") or {}
+    bound_service = enrolled.get("curriculum_service")
+    if curriculum_service is not None or bound_service is not None:
+        return bound_service == curriculum_service and _account_permitted(
+            enrolled.get("account", ""), curriculum_service,
+        )
     if _administrator(enrolled.get("account", "")):
         return True
     from clevertree_chat import mcp_totp
@@ -58,7 +69,12 @@ def active_credential(key: str | None) -> bool:
 def initialize_cutover() -> None:
     with mcp_auth._lock():
         # Also recognizes passkeys created by the previous release.
-        if mcp_auth.inbox_cutover() or any(_state().glob("credential-*.json")):
+        administrator_passkey = any(
+            not record.get("curriculum_service")
+            for path in _state().glob("credential-*.json")
+            if (record := mcp_auth._read_json(path))
+        )
+        if mcp_auth.inbox_cutover() or administrator_passkey:
             mcp_auth.enforce_inbox_cutover()
 
 
@@ -116,12 +132,15 @@ def webauthn_bytes(value: str) -> bytes:
     return webauthn.base64url_to_bytes(value)
 
 
-def issue_enrollment(account: str, *, recovery: bool = False) -> str:
+def issue_enrollment(account: str, *, recovery: bool = False, curriculum_service: str | None = None) -> str:
     account = account.strip().lower()
-    if not enabled() or not _administrator(account):
+    if not enabled() or not _account_permitted(account, curriculum_service):
         raise PasskeyError("enrollment_unavailable")
     with mcp_auth._lock():
-        credentials = _account_credentials(account)
+        credentials = [
+            path for path in _account_credentials(account)
+            if (mcp_auth._read_json(path) or {}).get("curriculum_service") == curriculum_service
+        ]
         if recovery:
             # Remove the credentials first so that tokens bound to them fail closed.
             keys = {path.stem.removeprefix("credential-") for path in credentials}
@@ -129,18 +148,20 @@ def issue_enrollment(account: str, *, recovery: bool = False) -> str:
                 path.unlink()
             for path in (mcp_auth.auth_root() / "challenges").glob("*.json"):
                 ch = mcp_auth._expire_challenge(mcp_auth._read_json(path) or {})
-                if ch.get("status") == mcp_auth.STATUS_PASSKEY_APPROVED and ch.get("allowed_by") == account:
+                if ch.get("status") == mcp_auth.STATUS_PASSKEY_APPROVED and ch.get("approver_credential") in keys:
                     mcp_auth._cancel(path, ch)
             for path in (mcp_auth.auth_root() / "sessions").glob("*.json"):
                 row = mcp_auth._read_json(path) or {}
                 if not row.get("revoked") and row.get("approver_credential") in keys:
                     mcp_auth._revoke_session(path, row)
         for path in _state().glob("enroll-*.json"):
-            if (mcp_auth._read_json(path) or {}).get("account") == account:
+            pending = mcp_auth._read_json(path) or {}
+            if pending.get("account") == account and pending.get("curriculum_service") == curriculum_service:
                 path.unlink()
         token = secrets.token_urlsafe(32)
         mcp_auth._write_json(_enrollment(token), {
             "account": account,
+            "curriculum_service": curriculum_service,
             "principal_id": _principal(account),
             "user_handle": _user_handle(account),
             "challenge": secrets.token_urlsafe(32),
@@ -152,7 +173,9 @@ def issue_enrollment(account: str, *, recovery: bool = False) -> str:
 def _registration(token: str) -> tuple[Path, dict]:
     path = _enrollment(token)
     record = mcp_auth._read_json(path) or {}
-    if record.get("expires", 0) <= time.time() or not _administrator(record.get("account", "")):
+    if record.get("expires", 0) <= time.time() or not _account_permitted(
+        record.get("account", ""), record.get("curriculum_service"),
+    ):
         raise PasskeyError("invalid_enrollment")
     return path, record
 
@@ -178,7 +201,7 @@ def _pending(cid: str) -> dict:
     return record
 
 
-def _verify(credential, challenge: bytes) -> tuple[str, str, str]:
+def _verify(credential, challenge: bytes, *, curriculum_service: str | None = None) -> tuple[str, str, str]:
     import webauthn
 
     if not isinstance(credential, dict) or not isinstance(credential.get("id"), str):
@@ -189,7 +212,8 @@ def _verify(credential, challenge: bytes) -> tuple[str, str, str]:
     account = enrolled.get("account", "")
     response = credential.get("response")
     if (
-        not _administrator(account) or not isinstance(response, dict)
+        enrolled.get("curriculum_service") != curriculum_service
+        or not _account_permitted(account, curriculum_service) or not isinstance(response, dict)
         or response.get("userHandle") != enrolled.get("user_handle")
     ):
         raise PasskeyError("invalid_credential")
@@ -218,7 +242,9 @@ def _grant_summary() -> list[dict]:
         service = row.get("service_id") or subjects.get(row.get("subject"))
         expiry = max(row.get("expires_epoch", 0), row.get("remember_until_epoch", 0))
         if service in rows and not row.get("revoked") and expiry > time.time():
-            if active_credential(row.get("approver_credential")):
+            credential = row.get("approver_credential")
+            scope = service if service in service_registry.CURRICULUM_SERVICES else None
+            if active_credential(credential, curriculum_service=scope):
                 rows[service]["active"] += 1
                 receipt = row.get("challenge_id") or ""
                 if CHALLENGE_ID.fullmatch(receipt):
@@ -352,6 +378,7 @@ def handle(action: str, data: dict) -> dict:
                 transports = [item for item in raw_transports if isinstance(item, str)]
             mcp_auth._write_json(target, {
                 "account": record["account"],
+                "curriculum_service": record.get("curriculum_service"),
                 "principal_id": record.get("principal_id") or _principal(record["account"]),
                 "user_handle": record["user_handle"],
                 "credential_id": credential_id,
@@ -359,7 +386,8 @@ def handle(action: str, data: dict) -> dict:
                 "sign_count": verified.sign_count,
                 "transports": transports,
             })
-            mcp_auth.enforce_inbox_cutover()
+            if not record.get("curriculum_service"):
+                mcp_auth.enforce_inbox_cutover()
             path.unlink()
             return {"ok": True}
 
@@ -396,13 +424,17 @@ def handle(action: str, data: dict) -> dict:
                 "ok": True, "challenge_id": cid, "service": profile.get("label", "Grokbot Inbox"),
                 "scope": scope,
                 "expires_at": record.get("expires_at"),
-                "totp_available": any(
+                "totp_available": service not in service_registry.CURRICULUM_SERVICES and any(
                     path.name.startswith("totp-") and not path.name.startswith("totp-enroll-")
                     for path in _state().glob("totp-*.json")
                 ),
                 "options": json.loads(webauthn.options_to_json(opts)),
             }
-        account, principal_id, key = _verify(data.get("credential"), challenge)
+        service = record["service_id"]
+        curriculum_service = service if service in service_registry.CURRICULUM_SERVICES else None
+        account, principal_id, key = _verify(
+            data.get("credential"), challenge, curriculum_service=curriculum_service,
+        )
         record = _pending(cid)  # Recheck expiry after signature verification.
         if not service_registry.account_allowed(record["service_id"], account):
             raise PasskeyError("account_not_allowed")
@@ -422,11 +454,14 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Create a private, single-use Relay administrator enrollment link.")
-    parser.add_argument("administrator")
+    parser.add_argument("administrator", metavar="relay-account")
+    parser.add_argument("--curriculum-service", choices=tuple(service_registry.CURRICULUM_SERVICES))
     parser.add_argument("--recover", action="store_true", help="Revoke this administrator’s lost credentials and grants.")
     parser.add_argument("--totp", action="store_true", help="Create a private authenticator-app enrollment link.")
     parser.add_argument("--recover-totp", action="store_true", help="Remove this administrator’s authenticator and grants it approved.")
     args = parser.parse_args()
+    if args.curriculum_service and (args.totp or args.recover_totp):
+        parser.error("curriculum enrollment requires a passkey")
     if os.geteuid() != 0:
         parser.exit(2, "Run this on the Relay host as the service administrator.\n")
     try:
@@ -435,7 +470,7 @@ def main() -> None:
 
             print(mcp_totp.issue_enrollment(args.administrator, recovery=args.recover_totp))
         else:
-            print(issue_enrollment(args.administrator, recovery=args.recover))
+            print(issue_enrollment(args.administrator, recovery=args.recover, curriculum_service=args.curriculum_service))
     except PasskeyError as exc:
         parser.exit(2, f"{exc}\n")
 

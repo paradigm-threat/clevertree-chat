@@ -2124,7 +2124,17 @@ def tool_schemas() -> list[dict[str, Any]]:
                 "annotations": annotations,
             }
         )
+    from clevertree_chat import curriculum_curation
+    if any(service_registry.profile(service) for service in service_registry.CURRICULUM_SERVICES):
+        tools.extend(curriculum_curation.schemas())
     return tools
+
+
+def known_tool(name: str) -> bool:
+    return name in TOOL_DISPATCH or (
+        name in service_registry.CURRICULUM_TOOLS
+        and any(service_registry.profile(service) for service in service_registry.CURRICULUM_SERVICES)
+    )
 
 
 def call_tool(
@@ -2136,6 +2146,13 @@ def call_tool(
 ) -> dict[str, Any]:
     args = dict(arguments or {})
     name = (name or "").strip()
+    if name in service_registry.CURRICULUM_TOOLS and known_tool(name):
+        from clevertree_chat import curriculum_curation
+
+        principal = mcp_acl.resolve_principal(authorization, subject)
+        if not mcp_acl.authorize_tool(name, principal)["ok"]:
+            return {"ok": False, "error": "curriculum_scope_required"}
+        return curriculum_curation.call(name, args, principal)
     if name not in TOOL_DISPATCH:
         return {"ok": False, "error": "unknown_tool", "tool": name}
     if name == si_rulebook.TOOL and (args.keys() - {"product"} or ("product" in args and args["product"] is None)):

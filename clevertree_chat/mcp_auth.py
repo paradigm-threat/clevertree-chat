@@ -842,9 +842,13 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str, *, remember_
             _hash(request_proof), ch.get("request_proof_hash") or ""
         ):
             return {"ok": False, "error": "invalid_request_proof"}
-        if not mcp_passkeys._administrator(ch.get("allowed_by", "")) or not mcp_passkeys.active_credential(ch.get("approver_credential")):
-            return {"ok": False, "error": "approval_revoked"}
         service_id = ch["service_id"]
+        if service_id in service_registry.CURRICULUM_SERVICES:
+            active = mcp_passkeys.active_credential(ch.get("approver_credential"), curriculum_service=service_id)
+        else:
+            active = mcp_passkeys._administrator(ch.get("allowed_by", "")) and mcp_passkeys.active_credential(ch.get("approver_credential"))
+        if not active:
+            return {"ok": False, "error": "approval_revoked"}
         if not isinstance(remember_mac, bool) or (remember_mac and service_id != "clevertree-inbox"):
             return {"ok": False, "error": "invalid_remember_request"}
         mailbox_revision = ch.get("mailbox_revision")
@@ -1151,7 +1155,12 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
             ):
                 from clevertree_chat.mcp_passkeys import active_credential
 
-                if not active_credential(s.get("approver_credential")):
+                service_id = s.get("service_id")
+                if service_id in service_registry.CURRICULUM_SERVICES:
+                    active = active_credential(s.get("approver_credential"), curriculum_service=service_id)
+                else:
+                    active = active_credential(s.get("approver_credential"))
+                if not active:
                     return None
             return {
                 "subject": s.get("subject") or "",

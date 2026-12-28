@@ -270,7 +270,7 @@ def handle_jsonrpc(payload: dict[str, Any], *, authorization: str = "") -> tuple
         if not name:
             return 200, _rpc_error(mid, -32602, "tools/call requires params.name")
         # Unknown tool → JSON-RPC -32601 (not auth)
-        if name not in mcp_curation.TOOL_DISPATCH:
+        if not mcp_curation.known_tool(name):
             return 200, _rpc_error(mid, -32601, f"Unknown tool: {name}", {"error": "unknown_tool"})
         auth = authorization
         meta = params.get("_meta") or {}
@@ -305,7 +305,7 @@ def handle_convenience(
         return 400, {"ok": False, "error": "tool_required"}
     if not isinstance(arguments, dict):
         arguments = {}
-    if name not in mcp_curation.TOOL_DISPATCH:
+    if not mcp_curation.known_tool(name):
         return 404, {"ok": False, "error": "unknown_tool", "tool": name}
     subject = payload.get("subject")
     auth = authorization or payload.get("authorization")

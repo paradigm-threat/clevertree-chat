@@ -387,6 +387,24 @@ def authorize_tool(
     known = (
         PUBLIC_READ_TOOLS | WRITE_TOOLS | ADMIN_ONLY_TOOLS | ASSESSMENT_WRITE_TOOLS
     )
+    if name in service_registry.CURRICULUM_TOOLS:
+        from clevertree_chat import mcp_auth
+
+        service = principal.get("service_id", "")
+        account = principal.get("gateway_account")
+        profile = service_registry.profile(service) if service in service_registry.CURRICULUM_SERVICES else None
+        allowed = (
+            profile is not None
+            and name in profile["tools"]
+            and role == service_registry.GATEWAY_ROLE
+            and principal.get("authenticated") is True
+            and principal.get("auth_via") == "gateway_service"
+            and isinstance(account, str)
+            and account in profile["allowed_accounts"]
+            and principal.get("subject") == f'{profile["subject"]}:{account}'
+            and principal.get("gateway_policy") == mcp_auth._gateway_revision(profile)
+        )
+        return {"ok": allowed, "error": "" if allowed else "curriculum_scope_required"}
     if role == service_registry.GATEWAY_ROLE:
         return {"ok": False, "error": "gateway_audience_required"}
     if name in service_registry.COORDINATOR_TOOLS or role == service_registry.COORDINATOR_ROLE:

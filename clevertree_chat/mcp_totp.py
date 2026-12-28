@@ -162,6 +162,8 @@ def _approve(data: dict) -> dict:
         raise mcp_passkeys.PasskeyError("rate_limited")
     stored = mcp_auth._read_json(credential_path(account)) or {}
     accepted = False
+    if record["service_id"] in service_registry.CURRICULUM_SERVICES:
+        raise mcp_passkeys.PasskeyError("passkey_required")
     if enrolled(account) and service_registry.account_allowed(record["service_id"], account):
         counter = _matching_counter(stored.get("secret", ""), code, stored.get("last_counter"))
         if counter is not None:

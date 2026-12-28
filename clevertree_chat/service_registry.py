@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -63,15 +64,38 @@ MUSIC_IMPORT_TOOLS = ["music_import_sources", "music_import_prepare", "music_imp
 GATEWAY_SERVICES = ("music-ratings", "music-index", MUSIC_IMPORT_SERVICE)
 GATEWAY_ROLE = "relay_gateway_writer"
 MYPROBLEM_SERVICE = "myproblem-ticket-write"
-PRODUCT_WRITE_SERVICES = (*GATEWAY_SERVICES, MYPROBLEM_SERVICE)
+CURRICULUM_SERVICES = {
+    "curriculum-curator": "curriculum.curator",
+    "curriculum-educator": "curriculum.educator",
+}
+CURRICULUM_TOOLS = (
+    "list_curriculum_questions", "get_curriculum_question",
+    "record_curriculum_decision", "edit_curriculum_question",
+)
+PRODUCT_WRITE_SERVICES = (*GATEWAY_SERVICES, MYPROBLEM_SERVICE, *CURRICULUM_SERVICES)
 
 
 def write_key_env(service: str) -> str:
+    if service in CURRICULUM_SERVICES:
+        return "RELAY_CURRICULUM_GIT_DIR"
     return "RELAY_MYPROBLEM_GRANT_KEY" if service == MYPROBLEM_SERVICE else "RELAY_GATEWAY_GRANT_KEY"
 
 
 def _catalog() -> dict:
     path = Path(os.environ.get("RELAY_MCP_REGISTRY_PATH", "/opt/relay/src/relay-master/catalog/mcp-services.json"))
+    services = _read_registry(path)
+    curriculum_path = Path(os.environ.get(
+        "RELAY_CURRICULUM_REGISTRY_PATH",
+        "/opt/relay/src/relay-master/catalog/quizgate-mcp-services.json",
+    ))
+    curriculum = _read_registry(curriculum_path)
+    return {
+        **{key: row for key, row in services.items() if key not in CURRICULUM_SERVICES},
+        **{key: row for key, row in curriculum.items() if key in CURRICULUM_SERVICES},
+    }
+
+
+def _read_registry(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -93,7 +117,35 @@ def profile(service: str) -> dict | None:
     if service in SERVICES:
         return SERVICES[service]
     row = _catalog().get(service, {})
-    if service == COORDINATOR:
+    if service in CURRICULUM_SERVICES:
+        accounts = row.get("allowed_accounts")
+        packs = row.get("packs")
+        double_review = row.get("double_review_packs", [])
+        endpoint = SERVICES[INBOX_SERVICE]["endpoint"]
+        expected = {
+            "authority": "clevertree-chat",
+            "issuer": endpoint,
+            "endpoint": endpoint,
+            "authentication": "passkey-approval",
+            "subject": "service:" + service,
+            "audience": "quizgate-curriculum",
+            "repository": "quizgate",
+            "branch": "curation/mcp",
+            "scope": CURRICULUM_SERVICES[service],
+            "tools": list(CURRICULUM_TOOLS[:-1] if service == "curriculum-educator" else CURRICULUM_TOOLS),
+        }
+        if (
+            os.environ.get("RELAY_CURRICULUM_GIT_DIR")
+            and all(row.get(key) == value for key, value in expected.items())
+            and isinstance(accounts, list) and accounts
+            and all(isinstance(account, str) and re.fullmatch(r"[a-z0-9_-]{1,64}", account) for account in accounts)
+            and isinstance(packs, list) and packs
+            and all(isinstance(pack, str) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", pack) for pack in packs)
+            and isinstance(double_review, list) and all(isinstance(pack, str) and pack in packs for pack in double_review)
+            and isinstance(row.get("label"), str)
+        ):
+            return row
+    elif service == COORDINATOR:
         if (
             row.get("authority") == "clevertree-chat" and row.get("scope") == "login.request"
             and row.get("endpoint") == SERVICES[INBOX_SERVICE]["endpoint"]
@@ -156,7 +208,7 @@ def profile(service: str) -> dict | None:
 
 
 def account_allowed(service: str, account: str) -> bool:
-    if service != MUSIC_IMPORT_SERVICE:
+    if service not in (*CURRICULUM_SERVICES, MUSIC_IMPORT_SERVICE):
         return True
     row = profile(service)
     return row is not None and account in row["allowed_accounts"]
