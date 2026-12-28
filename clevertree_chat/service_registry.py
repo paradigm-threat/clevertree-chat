@@ -79,6 +79,13 @@ STORAGE_ROLE = "relay_storage_device"
 STORAGE_PREPARE = "prepare_storage_transfer"
 STORAGE_REDEEM = "redeem_storage_transfer"
 STORAGE_TOOLS = frozenset({STORAGE_PREPARE, STORAGE_REDEEM})
+PLAYBACK_SERVICE = "music-playback"
+PLAYBACK_ROLE = "relay_playback_controller"
+PLAYBACK_PREPARE = "prepare_playback_command"
+PLAYBACK_REDEEM = "redeem_playback_command"
+PLAYBACK_TOOLS = frozenset({PLAYBACK_PREPARE, PLAYBACK_REDEEM})
+TICKET_SERVICES = (STORAGE_SERVICE, PLAYBACK_SERVICE)
+TICKET_ROLES = (STORAGE_ROLE, PLAYBACK_ROLE)
 _STORAGE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 PRODUCT_WRITE_SERVICES = (*GATEWAY_SERVICES, MYPROBLEM_SERVICE, *CURRICULUM_SERVICES)
@@ -150,14 +157,45 @@ def _storage_profile() -> dict | None:
     }
 
 
+def _playback_profile() -> dict | None:
+    path = Path(os.environ.get("RELAY_PLAYBACK_CATALOG_PATH", "/opt/relay/src/relay-master/catalog/playback-access.json"))
+    try:
+        row = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(row, dict) or row.keys() != {"schema", "stations"} or row["schema"] != "relay.playback-access.v1":
+        return None
+    stations = row["stations"]
+    if not isinstance(stations, dict) or not stations or any(
+        not _STORAGE_ID.fullmatch(station)
+        or not isinstance(owner, str)
+        or not _STORAGE_ID.fullmatch(owner)
+        for station, owner in stations.items()
+    ):
+        return None
+    return {
+        "authority": "clevertree-chat",
+        "endpoint": SERVICES[INBOX_SERVICE]["endpoint"],
+        "authentication": "passkey-approval",
+        "subject": f"service:{PLAYBACK_SERVICE}",
+        "label": "Clevertree Music playback control",
+        "scope": "music.playback.control",
+        "tools": sorted(PLAYBACK_TOOLS),
+        "allowed_accounts": sorted(set(stations.values())),
+        "playback_stations": stations,
+    }
+
+
 def scoped_services() -> tuple[str, ...]:
-    extra = tuple(id for id in (COORDINATOR, STORAGE_SERVICE, *PRODUCT_WRITE_SERVICES) if profile(id))
+    extra = tuple(id for id in (COORDINATOR, *TICKET_SERVICES, *PRODUCT_WRITE_SERVICES) if profile(id))
     return (INBOX_SERVICE, *MAIL_SERVICES, *extra)
 
 
 def profile(service: str) -> dict | None:
     if service == STORAGE_SERVICE:
         return _storage_profile()
+    if service == PLAYBACK_SERVICE:
+        return _playback_profile()
     if service in SERVICES:
         return SERVICES[service]
     row = _catalog().get(service, {})
@@ -254,7 +292,7 @@ def profile(service: str) -> dict | None:
 
 
 def account_allowed(service: str, account: str) -> bool:
-    if service not in (*CURRICULUM_SERVICES, MUSIC_IMPORT_SERVICE, STORAGE_SERVICE):
+    if service not in (*CURRICULUM_SERVICES, MUSIC_IMPORT_SERVICE, *TICKET_SERVICES):
         return True
     row = profile(service)
     return row is not None and account in row["allowed_accounts"]
@@ -268,6 +306,8 @@ def curriculum_totp_allowed(service: str, account: str) -> bool:
 def role(service: str) -> str:
     if service == STORAGE_SERVICE:
         return STORAGE_ROLE
+    if service == PLAYBACK_SERVICE:
+        return PLAYBACK_ROLE
     if service == INBOX_SERVICE:
         return INBOX_ROLE
     if service == COORDINATOR:
@@ -319,12 +359,13 @@ def list_mcp_services() -> dict:
                 },
             },
         }
-    if storage := profile(STORAGE_SERVICE):
-        entries[STORAGE_SERVICE] = storage
+    for service in TICKET_SERVICES:
+        if entry := profile(service):
+            entries[service] = entry
     if inbox_cutover():
         entries[INBOX_SERVICE]["authentication"] = "passkey-approval"
     return {"ok": True, "services": [
-        {"id": key, **{field: value for field, value in entry.items() if field not in {"allowed_accounts", "storage_accounts"}}}
+        {"id": key, **{field: value for field, value in entry.items() if field not in {"allowed_accounts", "storage_accounts", "playback_stations"}}}
         for key, entry in entries.items()
     ]}
 

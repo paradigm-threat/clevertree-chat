@@ -122,6 +122,62 @@ class PasskeyApprovalTests(unittest.TestCase):
         self.assertRegex(grant["challenge_id"], r"^[a-f0-9]{6}$")
         return grant
 
+    def test_playback_is_bound_to_the_approved_account_and_exact_command(self):
+        from clevertree_chat import service_registry
+
+        policy = Path(os.environ["CLEVERTREE_LIVE_ROOT"]).parent / "playback-policy.json"
+        policy.write_text(json.dumps({
+            "schema": "relay.playback-access.v1",
+            "stations": {"nobiserv-lancast": "relay-admin", "other-station": "other-admin"},
+        }))
+        prepare = service_registry.PLAYBACK_PREPARE
+        redeem = service_registry.PLAYBACK_REDEEM
+        scope = {
+            "station": "nobiserv-lancast", "generation": 12, "index": 4,
+            "action": "seek", "position_ms": 5_000,
+        }
+        self.admins.add("other-admin")
+        with mock.patch.dict(os.environ, {"RELAY_PLAYBACK_CATALOG_PATH": str(policy)}):
+            def connect(account):
+                authenticator = self.enroll(account)
+                start = self.rpc("mcp_auth_begin", {
+                    "service_id": service_registry.PLAYBACK_SERVICE, "approval_method": "passkey",
+                })
+                request = {"challenge_id": start["challenge_id"]}
+                options = mcp_passkeys.handle("approve-options", request)["options"]
+                mcp_passkeys.handle("approve-complete", {**request, "credential": authenticator.approve(options)})
+                grant = self.rpc("mcp_auth_redeem", {**request, "request_proof": start["request_proof"]})
+                self.assertEqual(grant["role"], service_registry.PLAYBACK_ROLE)
+                self.assertEqual(grant["subject"], f"service:music-playback:{account}")
+                return grant["access_token"]
+
+            token = connect("relay-admin")
+            other = connect("other-admin")
+            self.assertFalse(self.rpc(prepare, scope)["ok"])
+            self.assertFalse(self.rpc(prepare, scope, other)["ok"])
+            self.assertFalse(self.rpc(prepare, {**scope, "action": "replace_queue"}, token)["ok"])
+            self.assertFalse(self.rpc(prepare, {**scope, "account": "relay-admin"}, token)["ok"])
+            ticket = self.rpc(prepare, scope, token)["ticket"]
+            for field, changed in (("station", "other-station"), ("generation", 13), ("index", 5), ("position_ms", 6_000)):
+                self.assertFalse(self.rpc(redeem, {**scope, field: changed, "ticket": ticket})["ok"])
+            self.assertEqual(self.rpc(redeem, {**scope, "ticket": ticket}), {
+                "ok": True, "active": True, "account": "relay-admin", **scope,
+            })
+            self.assertFalse(self.rpc(redeem, {**scope, "ticket": ticket})["ok"])
+
+            stale = self.rpc(prepare, scope, token)["ticket"]
+            with mock.patch("clevertree_chat.scoped_tickets.time.time", return_value=time.time() + 20):
+                self.assertFalse(self.rpc(redeem, {**scope, "ticket": stale})["ok"])
+
+            revoked = self.rpc(prepare, scope, token)["ticket"]
+            principal = mcp_auth.resolve_session_token(token)
+            with mcp_auth._lock():
+                path = mcp_auth._session_path(principal["session_id"])
+                data = mcp_auth._read_json(path)
+                data["revoked"] = True
+                mcp_auth._write_json(path, data)
+            self.assertFalse(self.rpc(redeem, {**scope, "ticket": revoked})["ok"])
+
     def test_storage_uses_the_existing_account_and_issues_single_use_scoped_tickets(self):
         from clevertree_chat import service_registry
 
