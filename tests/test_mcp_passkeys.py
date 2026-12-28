@@ -122,6 +122,73 @@ class PasskeyApprovalTests(unittest.TestCase):
         self.assertRegex(grant["challenge_id"], r"^[a-f0-9]{6}$")
         return grant
 
+    def test_storage_uses_the_existing_account_and_issues_single_use_scoped_tickets(self):
+        from clevertree_chat import service_registry
+
+        policy = Path(os.environ["CLEVERTREE_LIVE_ROOT"]).parent / "storage-policy.json"
+        policy.write_text(json.dumps({
+            "schema": "relay.storage-access.v1",
+            "accounts": {"relay-admin": {"replica": {"archive": ["read", "replicate"]}}},
+        }))
+        policy_env = mock.patch.dict(os.environ, {"RELAY_STORAGE_CATALOG_PATH": str(policy)})
+        policy_env.start()
+        self.addCleanup(policy_env.stop)
+        self.assertTrue(mcp_passkeys.enabled())
+        original = self.enroll()
+        scope = {"replica": "replica", "collection": "archive", "action": "replicate"}
+        names = service_registry.STORAGE_PREPARE, service_registry.STORAGE_REDEEM
+        listing = self.rpc("list_mcp_services")
+        service = next(item for item in listing["services"] if item["id"] == service_registry.STORAGE_SERVICE)
+        self.assertNotIn("storage_accounts", service)
+        self.assertNotIn("allowed_accounts", service)
+        self.assertFalse(self.rpc(names[0], scope)["ok"])
+
+        def pair(count):
+            pending = self.rpc("mcp_auth_begin", {
+                "service_id": service_registry.STORAGE_SERVICE, "approval_method": "passkey",
+            })
+            req = {"challenge_id": pending["challenge_id"]}
+            options = mcp_passkeys.handle("approve-options", req)["options"]
+            mcp_passkeys.handle("approve-complete", {**req, "credential": original.approve(options, count=count)})
+            grant = self.rpc("mcp_auth_redeem", {**req, "request_proof": pending["request_proof"]})
+            self.assertEqual(grant["expires_in"], mcp_auth.STORAGE_SESSION_TTL_S)
+            return grant["access_token"]
+
+        token = pair(1)
+        second = pair(2)
+        self.assertNotEqual(token, second)
+
+        from clevertree_chat import mcp_totp
+        enrolled = self.enroll_totp()
+        pending_totp = self.rpc("mcp_auth_begin", {
+            "service_id": service_registry.STORAGE_SERVICE, "approval_method": "passkey",
+        })
+        req = {"challenge_id": pending_totp["challenge_id"]}
+        self.assertTrue(mcp_passkeys.handle("approve-options", req)["totp_available"])
+        later = time.time() + 30
+        with mock.patch("clevertree_chat.mcp_totp.time.time", return_value=later):
+            code = mcp_totp.code_at(enrolled["secret"], int(later) // 30)
+            mcp_passkeys.handle("approve-totp", {**req, "account": "relay-admin", "code": code})
+            via_totp = self.rpc("mcp_auth_redeem", {**req, "request_proof": pending_totp["request_proof"]})
+        self.assertEqual(via_totp["role"], service_registry.STORAGE_ROLE)
+        self.assertTrue(self.rpc(names[0], {**scope, "action": "read"}, via_totp["access_token"])["ok"])
+        ticket = self.rpc(names[0], scope, token)["ticket"]
+        self.assertTrue(ticket.startswith("ctst_"))
+        self.assertFalse(self.rpc(names[1], {**scope, "replica": "wrong", "ticket": ticket})["ok"])
+        self.assertFalse(self.rpc(names[1], {**scope, "action": "read", "ticket": ticket})["ok"])
+        self.assertEqual(self.rpc(names[1], {**scope, "ticket": ticket})["account"], "relay-admin")
+        self.assertFalse(self.rpc(names[1], {**scope, "ticket": ticket})["ok"])
+        self.assertFalse(self.rpc(names[0], {**scope, "collection": "different"}, second)["ok"])
+        self.assertFalse(self.rpc("inbox_triage_list", token=token)["ok"])
+
+        pending = self.rpc(names[0], scope, second)["ticket"]
+        policy.write_text(json.dumps({
+            "schema": "relay.storage-access.v1",
+            "accounts": {"relay-admin": {"replica": {"archive": ["read"]}}},
+        }))
+        self.assertFalse(self.rpc(names[1], {**scope, "ticket": pending})["ok"])
+        self.assertFalse(self.rpc(names[0], scope, second)["ok"])
+
     def test_unreadable_webauthn_namespace_is_not_available(self):
         import sys
         from types import ModuleType

@@ -2161,13 +2161,17 @@ def tool_schemas() -> list[dict[str, Any]]:
                 "annotations": annotations,
             }
         )
-    from clevertree_chat import curriculum_curation
+    from clevertree_chat import curriculum_curation, storage_access
+    if service_registry.profile(service_registry.STORAGE_SERVICE):
+        tools.extend(storage_access.schemas())
     if any(service_registry.profile(service) for service in service_registry.CURRICULUM_SERVICES):
         tools.extend(curriculum_curation.schemas())
     return tools
 
 
 def known_tool(name: str) -> bool:
+    if name in service_registry.STORAGE_TOOLS:
+        return service_registry.profile(service_registry.STORAGE_SERVICE) is not None
     return name in TOOL_DISPATCH or (
         name in service_registry.CURRICULUM_TOOLS
         and any(service_registry.profile(service) for service in service_registry.CURRICULUM_SERVICES)
@@ -2183,6 +2187,12 @@ def call_tool(
 ) -> dict[str, Any]:
     args = dict(arguments or {})
     name = (name or "").strip()
+    if name in service_registry.STORAGE_TOOLS and known_tool(name):
+        from clevertree_chat import storage_access
+
+        if name == service_registry.STORAGE_PREPARE:
+            return storage_access.prepare(args, mcp_acl.resolve_principal(authorization, None))
+        return storage_access.redeem(args)
     if name in service_registry.CURRICULUM_TOOLS and known_tool(name):
         from clevertree_chat import curriculum_curation
 

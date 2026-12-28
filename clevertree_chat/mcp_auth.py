@@ -45,6 +45,7 @@ def _lock():
 CHALLENGE_PENDING_TTL_S = 10 * 60
 CODE_ISSUED_TTL_S = 5 * 60
 SESSION_TTL_S = 4 * 60 * 60
+STORAGE_SESSION_TTL_S = 30 * 24 * 60 * 60
 # IRC-paired durable auditor Bearer for connectors (Grokbot). Re-pair to rotate.
 AUDITOR_DURABLE_TTL_S = 30 * 24 * 60 * 60
 BEGIN_RATE_WINDOW_S = 60
@@ -424,7 +425,7 @@ def _mint_durable_auditor_locked(
 
 
 def _agent_label(value: object, service_id: str) -> str:
-    if service_id and service_id not in service_registry.CURRICULUM_SERVICES:
+    if service_id and service_id not in (*service_registry.CURRICULUM_SERVICES, service_registry.STORAGE_SERVICE):
         return service_id
     if not isinstance(value, str):
         return service_id or "agent"
@@ -462,7 +463,7 @@ def begin_challenge(
         return {"ok": False, "error": "service_id_required"}
     if service_id and service_id not in service_registry.scoped_services():
         return {"ok": False, "error": "unsupported_auth_service"}
-    if service_id in (service_registry.COORDINATOR, *service_registry.PRODUCT_WRITE_SERVICES):
+    if service_id in (service_registry.COORDINATOR, service_registry.STORAGE_SERVICE, *service_registry.PRODUCT_WRITE_SERVICES):
         if approval_method != "passkey" or durable:
             return {"ok": False, "error": "passkey_required"}
         if service_id in service_registry.PRODUCT_WRITE_SERVICES and not os.environ.get(service_registry.write_key_env(service_id)):
@@ -507,7 +508,7 @@ def begin_challenge(
         "mail_mark_read": allow_mark_read,
         "mail_mark_unread": allow_mark_unread,
         "mailbox_revision": mailbox_revision,
-        "gateway_policy": _gateway_revision(service_registry.profile(service_id)) if service_id in service_registry.PRODUCT_WRITE_SERVICES else None,
+        "gateway_policy": _gateway_revision(service_registry.profile(service_id)) if service_id in (*service_registry.PRODUCT_WRITE_SERVICES, service_registry.STORAGE_SERVICE) else None,
         "passkey_challenge": secrets.token_urlsafe(32) if approval_method == "passkey" else None,
         "agent_label": _agent_label(agent_label, service_id),
         "requested_role": role,
@@ -689,7 +690,9 @@ def _mint_session_locked(
 ) -> dict[str, Any]:
     """Create a live Bearer session. Caller holds ``_lock``."""
     acct = (account or "").strip().lower()
-    _revoke_account_sessions_locked(acct)
+    if service_id != service_registry.STORAGE_SERVICE:
+        _revoke_account_sessions_locked(acct)
+    ttl = STORAGE_SESSION_TTL_S if service_id == service_registry.STORAGE_SERVICE else SESSION_TTL_S
     token = "ctmcp_" + secrets.token_urlsafe(32)
     sid = uuid.uuid4().hex
     now = time.time()
@@ -707,8 +710,8 @@ def _mint_session_locked(
         "mail_mark_read": mail_mark_read,
         "mail_mark_unread": mail_mark_unread,
         "created_at": _utc_iso(now),
-        "expires_at": _utc_iso(now + SESSION_TTL_S),
-        "expires_epoch": now + SESSION_TTL_S,
+        "expires_at": _utc_iso(now + ttl),
+        "expires_epoch": now + ttl,
         "revoked": False,
         "approver_credential": approver_credential,
         "service_id": service_id,
@@ -726,7 +729,7 @@ def _mint_session_locked(
         "ok": True,
         "access_token": token,
         "token_type": "Bearer",
-        "expires_in": SESSION_TTL_S,
+        "expires_in": ttl,
         "expires_at": session["expires_at"],
         "role": role,
         "subject": acct,
@@ -887,7 +890,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str, *, remember_
         if not profile or not service_registry.account_allowed(service_id, ch.get("allowed_by", "")):
             return {"ok": False, "error": "scoped_grant_unavailable"}
         role = service_registry.role(service_id)
-        gateway = role == service_registry.GATEWAY_ROLE
+        gateway = role in (service_registry.GATEWAY_ROLE, service_registry.STORAGE_ROLE)
         account = ch["allowed_by"] if gateway else None
         if gateway and ch.get("gateway_policy") != _gateway_revision(profile):
             return {"ok": False, "error": "gateway_policy_changed"}
@@ -897,6 +900,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str, *, remember_
             service_registry.MAIL_ROLE: "mailbox_service",
             service_registry.COORDINATOR_ROLE: "coordinator_service",
             service_registry.GATEWAY_ROLE: "gateway_service",
+            service_registry.STORAGE_ROLE: "storage_service",
         }[role]
         from clevertree_chat.mcp_acl import inbox_access
 
@@ -1096,7 +1100,7 @@ def revoke_inbox_service(service_id: str = service_registry.INBOX_SERVICE) -> di
         return {"ok": False, "error": "unsupported_auth_service"}
     with _lock():
         revoked = _revoke_account_sessions_locked(entry["subject"])
-        if service_id in service_registry.PRODUCT_WRITE_SERVICES:
+        if service_id in (*service_registry.PRODUCT_WRITE_SERVICES, service_registry.STORAGE_SERVICE):
             for path in (auth_root() / "sessions").glob("*.json"):
                 row = _read_json(path) or {}
                 if row.get("service_id") == service_id and not row.get("revoked"):
@@ -1162,7 +1166,6 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
     if not raw.startswith("ctmcp_"):
         return None
     th = _hash(raw)
-    now = time.time()
     with _lock():
         for path in (auth_root() / "sessions").glob("*.json"):
             s = _read_json(path)
@@ -1170,37 +1173,41 @@ def resolve_session_token(token: str) -> dict[str, Any] | None:
                 continue
             if s.get("token_hash") != th:
                 continue
-            if float(s.get("expires_epoch") or 0) < now:
-                return None
-            if s.get("role") in (service_registry.COORDINATOR_ROLE, service_registry.GATEWAY_ROLE) or (
-                s.get("role") in (service_registry.INBOX_ROLE, service_registry.MAIL_ROLE) and inbox_cutover()
-            ):
-                from clevertree_chat.mcp_passkeys import active_credential
-
-                service_id = s.get("service_id")
-                if service_id in service_registry.CURRICULUM_SERVICES:
-                    active = active_credential(s.get("approver_credential"), curriculum_service=service_id)
-                else:
-                    active = active_credential(s.get("approver_credential"))
-                if not active:
-                    return None
-            return {
-                "subject": s.get("subject") or "",
-                "role": s.get("role") or "admin",
-                "repos": list(s.get("repos") or ["*"]),
-                "authenticated": True,
-                "auth_via": s.get("auth_via") or "irc_session",
-                "mailbox_revision": s.get("mailbox_revision"),
-                "mailbox_account": s.get("mailbox_account"),
-                **({"mail_mark_read": True} if s.get("mail_mark_read") is True else {}),
-                **({"mail_mark_unread": True} if s.get("mail_mark_unread") is True else {}),
-                "session_id": s.get("session_id"),
-                "service_id": s.get("service_id"),
-                "gateway_account": s.get("gateway_account"),
-                "gateway_policy": s.get("gateway_policy"),
-                "agent_label": s.get("agent_label") or "",
-            }
+            return _session_principal(s)
     return None
+
+
+def _session_principal(s: dict[str, Any]) -> dict[str, Any] | None:
+    if s.get("revoked") or float(s.get("expires_epoch") or 0) < time.time():
+        return None
+    if s.get("role") in (service_registry.COORDINATOR_ROLE, service_registry.GATEWAY_ROLE, service_registry.STORAGE_ROLE) or (
+        s.get("role") in (service_registry.INBOX_ROLE, service_registry.MAIL_ROLE) and inbox_cutover()
+    ):
+        from clevertree_chat.mcp_passkeys import active_credential
+
+        service_id = s.get("service_id")
+        if service_id in service_registry.CURRICULUM_SERVICES:
+            active = active_credential(s.get("approver_credential"), curriculum_service=service_id)
+        else:
+            active = active_credential(s.get("approver_credential"))
+        if not active:
+            return None
+    return {
+        "subject": s.get("subject") or "",
+        "role": s.get("role") or "admin",
+        "repos": list(s.get("repos") or ["*"]),
+        "authenticated": True,
+        "auth_via": s.get("auth_via") or "irc_session",
+        "mailbox_revision": s.get("mailbox_revision"),
+        "mailbox_account": s.get("mailbox_account"),
+        **({"mail_mark_read": True} if s.get("mail_mark_read") is True else {}),
+        **({"mail_mark_unread": True} if s.get("mail_mark_unread") is True else {}),
+        "session_id": s.get("session_id"),
+        "service_id": s.get("service_id"),
+        "gateway_account": s.get("gateway_account"),
+        "gateway_policy": s.get("gateway_policy"),
+        "agent_label": s.get("agent_label") or "",
+    }
 
 
 def fleet_snapshot() -> dict[str, Any]:
