@@ -1,12 +1,8 @@
 """Use live Relay sessions to authorize single-use private Storage transfers."""
 
-import re
-import secrets
-import time
-
 from clevertree_chat import mcp_auth, service_registry
+from clevertree_chat.scoped_tickets import ScopedTickets
 
-_TICKET = re.compile(r"ctst_[a-zA-Z0-9_-]{43}")
 _TTL = 60
 _SCOPE = {
     "replica": {"type": "string"},
@@ -60,51 +56,12 @@ def _allowed(scope, principal):
     return scope["action"] in actions
 
 
-def _directory():
-    return mcp_auth.auth_root() / "storage-tickets"
-
-
 def prepare(scope, principal):
-    if not _valid_scope(scope) or not _allowed(scope, principal):
-        return _DENIED
-    with mcp_auth._lock():
-        session_id = principal["session_id"]
-        session = mcp_auth._session_principal(mcp_auth._read_json(mcp_auth._session_path(session_id)) or {})
-        if not session or not _allowed(scope, session):
-            return _DENIED
-        now = time.time()
-        pending = 0
-        total = 0
-        directory = _directory()
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for path in directory.glob("*.json"):
-            record = mcp_auth._read_json(path) or {}
-            if record.get("expires_epoch", 0) <= now:
-                path.unlink(missing_ok=True)
-            else:
-                total += 1
-                pending += record.get("session_id") == session_id
-        if pending >= 16 or total >= 256:
-            return {"ok": False, "error": "storage_transfer_busy"}
-        ticket = "ctst_" + secrets.token_urlsafe(32)
-        mcp_auth._write_json(directory / (mcp_auth._hash(ticket) + ".json"), {
-            "scope": scope, "session_id": session_id, "expires_epoch": now + _TTL,
-        })
-    return {"ok": True, "ticket": ticket, "expires_in": _TTL}
+    return _tickets.prepare(scope, principal)
 
 
 def redeem(arguments):
-    scope = dict(arguments)
-    ticket = scope.pop("ticket", None)
-    if not isinstance(ticket, str) or not _TICKET.fullmatch(ticket) or not _valid_scope(scope):
-        return _DENIED
-    path = _directory() / (mcp_auth._hash(ticket) + ".json")
-    with mcp_auth._lock():
-        record = mcp_auth._read_json(path) or {}
-        if record.get("expires_epoch", 0) <= time.time() or record.get("scope") != scope:
-            return _DENIED
-        session = mcp_auth._session_principal(mcp_auth._read_json(mcp_auth._session_path(record["session_id"])) or {})
-        if not session or not _allowed(scope, session):
-            return _DENIED
-        path.unlink()
-    return {"ok": True, "active": True, "account": session["gateway_account"], **scope}
+    return _tickets.redeem(arguments)
+
+
+_tickets = ScopedTickets("storage-tickets", "ctst_", _TTL, _valid_scope, _allowed, _DENIED, "storage_transfer_busy")

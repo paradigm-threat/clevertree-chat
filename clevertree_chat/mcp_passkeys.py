@@ -194,7 +194,7 @@ def _pending(cid: str) -> dict:
         or not record.get("request_proof_hash")
     ):
         raise PasskeyError("request_unavailable")
-    if record["service_id"] in (*service_registry.PRODUCT_WRITE_SERVICES, service_registry.STORAGE_SERVICE) and (
+    if record["service_id"] in (*service_registry.PRODUCT_WRITE_SERVICES, *service_registry.TICKET_SERVICES) and (
         record.get("gateway_policy") != mcp_auth._gateway_revision(service_registry.profile(record["service_id"]))
     ):
         raise PasskeyError("request_unavailable")
@@ -415,6 +415,7 @@ def handle(action: str, data: dict) -> dict:
                 service_registry.MAIL_ROLE: "List and preview the configured personal mailbox addresses",
                 service_registry.COORDINATOR_ROLE: "Start and track Inbox sign-in requests",
                 service_registry.STORAGE_ROLE: "Read and replicate approved private Storage collections",
+                service_registry.PLAYBACK_ROLE: "Seek or skip tracks on stations owned by this account",
                 service_registry.GATEWAY_ROLE: (
                     f'Import audio into {profile["audience"]} ({profile["branch"]})'
                     if service == service_registry.MUSIC_IMPORT_SERVICE
@@ -431,7 +432,7 @@ def handle(action: str, data: dict) -> dict:
                 "ok": True, "challenge_id": cid, "service": profile.get("label", "Grokbot Inbox"),
                 "scope": scope,
                 **({"agent_label": mcp_auth._agent_label(record.get("agent_label"), service)}
-                   if service in (*service_registry.CURRICULUM_SERVICES, service_registry.STORAGE_SERVICE) else {}),
+                   if service in (*service_registry.CURRICULUM_SERVICES, *service_registry.TICKET_SERVICES) else {}),
                 "expires_at": record.get("expires_at"),
                 "totp_available": mcp_totp.available_for(service),
                 "totp_rotating_only": service == service_registry.CURRICULUM_TOTP_SERVICE,

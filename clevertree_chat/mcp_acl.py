@@ -405,7 +405,7 @@ def authorize_tool(
             and principal.get("gateway_policy") == mcp_auth._gateway_revision(profile)
         )
         return {"ok": allowed, "error": "" if allowed else "curriculum_scope_required"}
-    if role in (service_registry.GATEWAY_ROLE, service_registry.STORAGE_ROLE):
+    if role in (service_registry.GATEWAY_ROLE, *service_registry.TICKET_ROLES):
         return {"ok": False, "error": "gateway_audience_required"}
     if name in service_registry.COORDINATOR_TOOLS or role == service_registry.COORDINATOR_ROLE:
         allowed = (
