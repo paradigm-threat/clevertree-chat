@@ -7,15 +7,18 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from clevertree_chat import storage_access
+from clevertree_chat import mcp_auth, storage_access
 
 LIST_TOOL = "list_remote_mcp_providers"
+REQUEST_TOOL = "request_remote_mcp_provider"
+TOOLS = frozenset({LIST_TOOL, REQUEST_TOOL})
 GITLAB_ENDPOINT = "https://gitlab.com/api/v4/mcp"
 _PROVIDER_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _DNS_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _PATH = re.compile(r"/[A-Za-z0-9_./~-]{0,511}")
 _MAX_CATALOG_SIZE = 128 * 1024
+_MAX_PENDING_PER_ACCOUNT = 16
 
 
 def _valid_endpoint(endpoint):
@@ -100,13 +103,26 @@ def approved_catalog():
     return providers if all(_valid_provider(key, row) for key, row in providers.items()) else {}
 
 
-def schema():
-    return {
-        "name": LIST_TOOL,
-        "description": "List remote MCP providers and tools approved for the signed-in Relay account.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-        "annotations": {"readOnlyHint": True, "scope": "relay.connections.read"},
-    }
+def schemas():
+    return [
+        {
+            "name": LIST_TOOL,
+            "description": "List remote MCP providers and tools approved for the signed-in Relay account.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "annotations": {"readOnlyHint": True, "scope": "relay.connections.read"},
+        },
+        {
+            "name": REQUEST_TOOL,
+            "description": "Submit a custom HTTPS MCP endpoint for administrator review.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"endpoint": {"type": "string", "maxLength": 800}},
+                "required": ["endpoint"],
+                "additionalProperties": False,
+            },
+            "annotations": {"readOnlyHint": False, "scope": "relay.connections.request"},
+        },
+    ]
 
 
 def list_providers(arguments, principal):
@@ -121,3 +137,31 @@ def list_providers(arguments, principal):
         if account in row["accounts"]
     ]
     return {"ok": True, "providers": providers}
+
+
+def request_provider(arguments, principal):
+    account = storage_access.authenticated_account(principal)
+    if account is None:
+        return {"ok": False, "error": "storage_scope_required"}
+    endpoint = arguments.get("endpoint")
+    if arguments.keys() != {"endpoint"} or not _valid_endpoint(endpoint) or endpoint == GITLAB_ENDPOINT:
+        return {"ok": False, "error": "invalid_endpoint"}
+
+    request_id = mcp_auth._hash(f"{account}:{endpoint}")
+    with mcp_auth._lock():
+        for provider_id, row in approved_catalog().items():
+            if row["endpoint"] == endpoint and account in row["accounts"]:
+                return {"ok": True, "status": "approved", "provider_id": provider_id}
+
+        requests = mcp_auth.auth_root() / "remote-connection-requests" / account
+        path = requests / f"{request_id}.json"
+        if not path.exists():
+            if sum(1 for _ in requests.glob("*.json")) >= _MAX_PENDING_PER_ACCOUNT:
+                return {"ok": False, "error": "request_limit"}
+            mcp_auth._write_json(path, {
+                "request_id": request_id,
+                "account": account,
+                "endpoint": endpoint,
+                "requested_at": mcp_auth._utc_iso(),
+            })
+    return {"ok": True, "status": "pending_review", "request_id": request_id}

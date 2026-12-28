@@ -23,6 +23,7 @@ class RemoteConnectionsTests(unittest.TestCase):
         }))
         self.catalog = Path(directory.name) / "remote-mcp.json"
         environment = mock.patch.dict("os.environ", {
+            "CLEVERTREE_LIVE_ROOT": str(Path(directory.name) / "live"),
             "RELAY_STORAGE_CATALOG_PATH": str(storage),
             "RELAY_REMOTE_MCP_CATALOG_PATH": str(self.catalog),
         })
@@ -108,3 +109,38 @@ class RemoteConnectionsTests(unittest.TestCase):
         self.policy["providers"]["gitlab"]["endpoint"] = "https://tools.example.com/mcp"
         self.save()
         self.assertEqual(remote_connections.approved_catalog(), {})
+
+    def test_requests_are_idempotent_and_require_review(self):
+        account = self.principal("alex")
+        arguments = {"endpoint": "https://other.example.com/mcp"}
+        request = remote_connections.request_provider(arguments, account)
+        self.assertEqual(request["status"], "pending_review")
+        self.assertEqual(remote_connections.request_provider(arguments, account), request)
+        self.assertNotIn(arguments["endpoint"], [
+            row["endpoint"] for row in remote_connections.list_providers({}, account)["providers"]
+        ])
+        sibling = remote_connections.request_provider(arguments, self.principal("morgan"))
+        self.assertNotEqual(sibling["request_id"], request["request_id"])
+        self.policy["providers"]["approved"] = {
+            "endpoint": arguments["endpoint"], "accounts": {"alex": ["lookup"]},
+        }
+        self.save()
+        self.assertEqual(remote_connections.request_provider(arguments, account), {
+            "ok": True, "status": "approved", "provider_id": "approved",
+        })
+        self.assertEqual(remote_connections.request_provider(arguments, self.principal("morgan")), sibling)
+
+    def test_request_limits_and_rejects_extra_arguments(self):
+        account = self.principal("alex")
+        arguments = {"endpoint": "https://other.example.com/mcp"}
+        self.assertEqual(remote_connections.request_provider({**arguments, "account": "morgan"}, account), {
+            "ok": False, "error": "invalid_endpoint",
+        })
+        self.assertEqual(remote_connections.request_provider(arguments, {}), {
+            "ok": False, "error": "storage_scope_required",
+        })
+        with mock.patch.object(remote_connections, "_MAX_PENDING_PER_ACCOUNT", 1):
+            self.assertTrue(remote_connections.request_provider(arguments, account)["ok"])
+            self.assertEqual(remote_connections.request_provider({"endpoint": "https://next.example.com/mcp"}, account), {
+                "ok": False, "error": "request_limit",
+            })

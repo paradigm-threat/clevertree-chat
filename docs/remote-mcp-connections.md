@@ -23,3 +23,9 @@ Set `RELAY_REMOTE_MCP_CATALOG_PATH` on the issuer to an operator-managed JSON fi
 Catalog entries contain policy only. The `gitlab` ID is reserved for the official GitLab.com MCP endpoint. Other IDs require a reviewed HTTPS endpoint and an explicit per-account tool list. Removing an approval takes effect on the next request.
 
 Provider discovery is the first step. OAuth authorization, server-side credential storage, outbound policy enforcement, and tool execution still need integration. Provider discovery makes no outbound requests.
+
+## Request a custom endpoint
+
+Call `request_remote_mcp_provider` with the same scoped Relay session and the endpoint URL. This writes a private review request under the issuer’s MCP auth state in `remote-connection-requests/<account>/`. Requests do not connect to their destinations and repeated requests for the same account and endpoint return the same receipt.
+
+An operator can review the request and grant that account access by adding a provider and explicit tools to the catalog. The policy takes effect on the next discovery or request call. Remove the processed request from the private review directory after recording a decision so the account can submit further requests.
