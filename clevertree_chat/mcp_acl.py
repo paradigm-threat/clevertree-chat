@@ -54,6 +54,7 @@ PUBLIC_READ_TOOLS = frozenset(
         "mcp_auth_forget_inbox",
         # Fleet observe (sanitized for anonymous callers).
         "fleet_snapshot",
+        "fleet_actions",
         "fleet_drift",
         "ops_drift",
         "mesh_log",

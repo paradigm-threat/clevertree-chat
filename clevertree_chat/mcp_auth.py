@@ -902,6 +902,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str, *, remember_
             service_registry.GATEWAY_ROLE: "gateway_service",
             service_registry.STORAGE_ROLE: "storage_service",
             service_registry.PLAYBACK_ROLE: "playback_service",
+            service_registry.FLEET_ROLE: "fleet_service",
         }[role]
         from clevertree_chat.mcp_acl import inbox_access
 
@@ -918,6 +919,8 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str, *, remember_
             mail_mark_unread=can_write and service_id == "clevertree-inbox" and ch.get("mail_mark_unread") is True,
         )
         minted["inbox_access"] = access if is_mailbox else ""
+        if service_id == service_registry.FLEET_SERVICE:
+            minted["fleet_targets"] = profile["fleet_targets"]
         if can_write and service_id == "clevertree-inbox" and ch.get("mail_mark_read") is True:
             minted["mail_mark_read"] = True
         if can_write and service_id == "clevertree-inbox" and ch.get("mail_mark_unread") is True:

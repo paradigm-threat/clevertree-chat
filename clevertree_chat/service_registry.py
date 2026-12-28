@@ -84,8 +84,11 @@ PLAYBACK_ROLE = "relay_playback_controller"
 PLAYBACK_PREPARE = "prepare_playback_command"
 PLAYBACK_REDEEM = "redeem_playback_command"
 PLAYBACK_TOOLS = frozenset({PLAYBACK_PREPARE, PLAYBACK_REDEEM})
-TICKET_SERVICES = (STORAGE_SERVICE, PLAYBACK_SERVICE)
-TICKET_ROLES = (STORAGE_ROLE, PLAYBACK_ROLE)
+FLEET_SERVICE = "clevertree-fleet"
+FLEET_ROLE = "fleet_manager"
+FLEET_RESYNC = "fleet_resync_node"
+TICKET_SERVICES = (STORAGE_SERVICE, PLAYBACK_SERVICE, FLEET_SERVICE)
+TICKET_ROLES = (STORAGE_ROLE, PLAYBACK_ROLE, FLEET_ROLE)
 _STORAGE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
 PRODUCT_WRITE_SERVICES = (*GATEWAY_SERVICES, MYPROBLEM_SERVICE, *CURRICULUM_SERVICES)
@@ -186,12 +189,43 @@ def _playback_profile() -> dict | None:
     }
 
 
+def _fleet_profile() -> dict | None:
+    from clevertree_chat import mcp_acl
+
+    nodes = sorted(set(os.environ.get("RELAY_FLEET_RESYNC_NODES", "").split()))
+    hostname = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?")
+    if not nodes or any(len(node) > 253 or not hostname.fullmatch(node) for node in nodes):
+        return None
+
+    accounts = sorted(
+        account for account, row in mcp_acl.load_permissions()["users"].items()
+        if _STORAGE_ID.fullmatch(account)
+        and isinstance(row.get("grants"), list)
+        and mcp_acl.GRANT_FLEET_MANAGE in row["grants"]
+    )
+    if not accounts:
+        return None
+    return {
+        "authority": "clevertree-chat",
+        "endpoint": SERVICES[INBOX_SERVICE]["endpoint"],
+        "authentication": "passkey-approval",
+        "subject": f"service:{FLEET_SERVICE}",
+        "label": "Clevertree Fleet",
+        "scope": "fleet.resync",
+        "tools": [FLEET_RESYNC],
+        "allowed_accounts": accounts,
+        "fleet_targets": nodes,
+    }
+
+
 def scoped_services() -> tuple[str, ...]:
     extra = tuple(id for id in (COORDINATOR, *TICKET_SERVICES, *PRODUCT_WRITE_SERVICES) if profile(id))
     return (INBOX_SERVICE, *MAIL_SERVICES, *extra)
 
 
 def profile(service: str) -> dict | None:
+    if service == FLEET_SERVICE:
+        return _fleet_profile()
     if service == STORAGE_SERVICE:
         return _storage_profile()
     if service == PLAYBACK_SERVICE:
@@ -304,6 +338,8 @@ def curriculum_totp_allowed(service: str, account: str) -> bool:
 
 
 def role(service: str) -> str:
+    if service == FLEET_SERVICE:
+        return FLEET_ROLE
     if service == STORAGE_SERVICE:
         return STORAGE_ROLE
     if service == PLAYBACK_SERVICE:
@@ -365,7 +401,7 @@ def list_mcp_services() -> dict:
     if inbox_cutover():
         entries[INBOX_SERVICE]["authentication"] = "passkey-approval"
     return {"ok": True, "services": [
-        {"id": key, **{field: value for field, value in entry.items() if field not in {"allowed_accounts", "storage_accounts", "playback_stations"}}}
+        {"id": key, **{field: value for field, value in entry.items() if field not in {"allowed_accounts", "storage_accounts", "playback_stations", "fleet_targets"}}}
         for key, entry in entries.items()
     ]}
 
