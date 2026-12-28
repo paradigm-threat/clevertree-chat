@@ -226,6 +226,12 @@ async function start() {
   } else {
     document.getElementById('request').textContent = initial.challenge_id;
     document.getElementById('service').textContent = initial.service;
+    const agentLabel = document.getElementById('agent-label');
+    if (agentLabel && initial.agent_label) {
+      agentLabel.textContent = initial.agent_label;
+      agentLabel.hidden = false;
+      document.getElementById('agent-label-term').hidden = false;
+    }
     document.getElementById('scope').textContent = initial.scope;
     document.getElementById('expires').textContent = initial.expires_at ? new Date(initial.expires_at).toLocaleString() : 'See request in your app';
     document.getElementById('review').hidden = false;

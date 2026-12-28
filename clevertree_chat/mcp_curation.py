@@ -1484,7 +1484,7 @@ def mcp_auth_begin(
     from clevertree_chat import mcp_auth
 
     return mcp_auth.begin_challenge(
-        agent_label=agent_label or "agent",
+        agent_label=agent_label,
         requested_role=requested_role or "admin",
         durable=bool(durable),
         service_id=service_id,
@@ -1785,6 +1785,13 @@ TOOL_DISPATCH["get_assessment"] = _get_assessment
 
 
 def tool_schemas() -> list[dict[str, Any]]:
+    from clevertree_chat import mcp_auth
+
+    states = ", ".join(mcp_auth.CHALLENGE_STATES)
+    challenge_id_schema = {
+        "type": "string",
+        "description": "The challenge_id returned by mcp_auth_begin and used in /approve/<challenge_id>.",
+    }
     """MCP tools/list style schemas (abbreviated inputSchema)."""
     write = mcp_acl.WRITE_TOOLS
     admin = mcp_acl.ADMIN_ONLY_TOOLS
@@ -1830,7 +1837,10 @@ def tool_schemas() -> list[dict[str, Any]]:
         "ops_fix_repo_ownership": "[fleet.manage][ssh-dev-only] chown relay repos — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "ops_known_hosts_reset": "[fleet.manage][ssh-dev-only] Reset known_hosts — needs CLEVERTREE_MCP_ALLOW_SSH=1.",
         "irc_resync": "[fleet.manage] IRC mesh RESYNC on #relay (default tip catch-up; no SSH).",
-        "list_mcp_services": "List registered service endpoints and authentication methods.",
+        "list_mcp_services": (
+            "Discover registered endpoints and scopes before adding a bearer. The curriculum-curator "
+            "entry describes its Streamable HTTP transport, approval sequence, packs, GitLab branch, and tools."
+        ),
         "list_mcp_service_tools": (
             "List live tools/list commands for one registered MCP service. Public. "
             "Does not invoke tools or forward credentials. Unknown ids are rejected. "
@@ -1858,18 +1868,36 @@ def tool_schemas() -> list[dict[str, Any]]:
         ),
         "list_pending_translations": "Sample pending translate rows for a tip (public).",
         "mcp_auth_begin": (
-            "Start IRC-gated write auth. Returns challenge_id (awaiting_irc). Public."
+            "Start public authentication. For curriculum-curator, send service_id=curriculum-curator, "
+            "approval_method=passkey, agent_label and public=true. The Relay page supports either a passkey "
+            "or a rotating authenticator code, when enrolled. Both lead to passkey_approved. "
+            "The only pairing identifier is challenge_id. Use it in /approve/<challenge_id>, "
+            "mcp_auth_status and mcp_auth_redeem. Show the user only approval_url, challenge_id and "
+            "expires_at (about 10 minutes). Keep request_proof private and out of chat and logs."
         ),
         "mcp_auth_status": (
-            "Poll auth challenge status (never returns the one-time code). Public."
+            f"Poll every few seconds using challenge_id. Status values: {states}. "
+            "When ready_to_redeem is true (passkey_approved), immediately call mcp_auth_redeem "
+            "before expires_at. Both Relay page approval factors have the same status. "
+            "For legacy IRC only, code_issued requires mcp_auth_complete instead. Unknown challenges "
+            "return not_found. The response contains no code or requester proof."
         ),
         "mcp_login_request": "Start an approved client login with a digest supplied by the receiving device.",
         "mcp_login_status": "Check an Inbox request started by this coordinator session.",
         "mcp_auth_approve_totp": (
             "Approve a pending Inbox request with an enrolled authenticator or recovery code "
-            "and the private requester proof."
+            "and the private requester proof. For curriculum-curator, enter the rotating code "
+            "only on the Relay approval page."
         ),
-        "mcp_auth_redeem": "Redeem a verified passkey approval using the private requester proof.",
+        "mcp_auth_redeem": (
+            "Redeem immediately on ready_to_redeem=true (passkey_approved), before expires_at, using "
+            "challenge_id and the private request_proof from mcp_auth_begin. "
+            f"Challenge states: {states}. Only passkey_approved is redeemable here. "
+            "Other states return invalid_status with the current state when known. "
+            "Success returns completed and an access_token. Curriculum-curator receives a scoped "
+            f"relay_gateway_writer bearer (expires_in={mcp_auth.SESSION_TTL_S} seconds). Send it in "
+            "Authorization: Bearer <token> on curriculum tools. Keep credentials out of chat and logs."
+        ),
         "mcp_auth_resume_inbox": "Renew personal Inbox access using a remembered Mac credential.",
         "mcp_auth_forget_inbox": "Revoke a remembered Mac and its Inbox session.",
         "mcp_auth_complete": (
@@ -1987,12 +2015,19 @@ def tool_schemas() -> list[dict[str, Any]]:
             "limit": {"type": "integer"},
         },
         "mcp_auth_begin": {
-            "approval_method": {"type": "string", "enum": ["irc", "passkey"]},
+            "approval_method": {
+                "type": "string", "enum": ["irc", "passkey"],
+                "description": "passkey selects Relay page approval, including the enrolled authenticator option.",
+            },
             "allow_mark_unread": {"type": "boolean", "description": "Allow marking individual messages unread in an Inbox passkey grant."},
             "allow_mark_read": {"type": "boolean", "description": "Request permission to mark one assigned Inbox message at a time as read."},
             "service_id": {"type": "string", "enum": list(service_registry.scoped_services())},
             "public": {"type": "boolean", "description": "Publish lifecycle metadata to #staff."},
-            "agent_label": {"type": "string", "description": "Label shown to admin (e.g. grok-soak)"},
+            "agent_label": {
+                "type": "string",
+                "description": "Display label for curriculum pairing, shown on the approval page. "
+                "Keep it public-safe. Relay normalizes whitespace and truncates to 64 characters.",
+            },
             "requested_role": {
                 "type": "string",
                 "enum": ["admin", "repo_reviewer", "all_repos_reviewer", "auditor"],
@@ -2006,7 +2041,7 @@ def tool_schemas() -> list[dict[str, Any]]:
             },
         },
         "mcp_auth_status": {
-            "challenge_id": {"type": "string"},
+            "challenge_id": challenge_id_schema,
         },
         "mcp_login_request": {
             "service_id": {"type": "string", "enum": list(service_registry.COORDINATED_SERVICES)},
@@ -2020,8 +2055,8 @@ def tool_schemas() -> list[dict[str, Any]]:
             "code": {"type": "string", "description": "Current authenticator code or a one-time recovery code."},
         },
         "mcp_auth_redeem": {
-            "challenge_id": {"type": "string"},
-            "request_proof": {"type": "string"},
+            "challenge_id": challenge_id_schema,
+            "request_proof": {"type": "string", "description": "Private proof from mcp_auth_begin. Never display or log it."},
             "remember_mac": {"type": "boolean", "description": "Issue a remembered credential for Clevertree Inbox."},
         },
         "mcp_auth_resume_inbox": {"remember_credential": {"type": "string"}},

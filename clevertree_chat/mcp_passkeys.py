@@ -429,6 +429,8 @@ def handle(action: str, data: dict) -> dict:
             return {
                 "ok": True, "challenge_id": cid, "service": profile.get("label", "Grokbot Inbox"),
                 "scope": scope,
+                **({"agent_label": mcp_auth._agent_label(record.get("agent_label"), service)}
+                   if service in service_registry.CURRICULUM_SERVICES else {}),
                 "expires_at": record.get("expires_at"),
                 "totp_available": mcp_totp.available_for(service),
                 "totp_rotating_only": service == service_registry.CURRICULUM_TOTP_SERVICE,

@@ -617,6 +617,36 @@ class PasskeyApprovalTests(unittest.TestCase):
             "RELAY_CURRICULUM_GIT_DIR": str(root / ".git"),
             "RELAY_CURRICULUM_REGISTRY_PATH": str(path),
         }), mock.patch.object(curation, "REMOTE_URLS", {str(remote)}):
+            profiles = {row["id"]: row for row in rpc("list_mcp_services")["services"]}
+            discovery = profiles["curriculum-curator"]
+            self.assertEqual(discovery["transport"]["type"], "streamable-http")
+            self.assertEqual(discovery["pairing"]["begin"]["expires_in"], 600)
+            self.assertEqual(discovery["pairing"]["redeem"]["expires_in"], 14400)
+            self.assertNotIn("allowed_accounts", discovery)
+            status, response = post("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+            self.assertEqual(status, 200)
+            tools = {row["name"]: row for row in response["result"]["tools"]}
+            for name in ("mcp_auth_status", "mcp_auth_redeem"):
+                for state in mcp_auth.CHALLENGE_STATES:
+                    self.assertIn(state, tools[name]["description"])
+                self.assertIn("ready_to_redeem", tools[name]["description"])
+            self.assertIn("rotating authenticator code", tools["mcp_auth_begin"]["description"])
+            curriculum_requirements = {
+                "list_curriculum_questions": {"pack"},
+                "get_curriculum_question": {"pack", "question_id"},
+                "record_curriculum_decision": {
+                    "pack", "question_id", "revision", "request_id", "rationale", "decision", "mode",
+                },
+                "edit_curriculum_question": {"pack", "question_id", "revision", "request_id", "rationale", "changes"},
+            }
+            for name, fields in curriculum_requirements.items():
+                tool = tools[name]
+                self.assertEqual(set(tool["inputSchema"]["required"]), fields)
+                self.assertEqual(tool["annotations"]["readOnlyHint"], "revision" not in fields)
+                self.assertIn("curriculum_pack_out_of_scope", tool["description"])
+                if "revision" in fields:
+                    self.assertIn("stale_revision", tool["description"])
+            self.assertEqual(tools["list_curriculum_questions"]["inputSchema"]["properties"]["limit"]["maximum"], 100)
             target = {"pack": "first-access", "question_id": "fixture.1"}
             self.assertEqual(rpc("get_curriculum_question", target)["error"], "curriculum_scope_required")
             curator, curator_passkey = pair("curriculum-curator")
@@ -633,12 +663,23 @@ class PasskeyApprovalTests(unittest.TestCase):
                     **wrong_target, "credential": curator_passkey.approve(options, count=2),
                 })
             enrolled = self.enroll_totp()
-            grant = rpc("mcp_auth_begin", {"service_id": "curriculum-curator", "approval_method": "passkey"})
+            label = "Grokbot QuizGate curator"
+            grant = rpc("mcp_auth_begin", {
+                "service_id": "curriculum-curator", "approval_method": "passkey",
+                "agent_label": "  Grokbot\r\nQuizGate\u202e curator  ",
+            })
+            self.assertEqual(grant["agent_label"], label)
+            self.assertNotIn("request_id", grant)
+            self.assertEqual(grant["approval_url"], mcp_passkeys.PAGE_URL + "/" + grant["challenge_id"])
             req = {"challenge_id": grant["challenge_id"]}
             redeem = {**req, "request_proof": grant["request_proof"]}
             options = mcp_passkeys.handle("approve-options", req)
             self.assertTrue(options["totp_available"])
             self.assertTrue(options["totp_rotating_only"])
+            self.assertEqual(options["agent_label"], label)
+            pending_status = rpc("mcp_auth_status", req)
+            self.assertEqual(pending_status["agent_label"], label)
+            self.assertFalse(pending_status["ready_to_redeem"])
             self.assertFalse(mcp_passkeys.handle("approve-options", wrong_target)["totp_available"])
             self.assertEqual(rpc("mcp_auth_redeem", redeem)["status"], "awaiting_passkey")
             future = time.time() + 30
@@ -667,7 +708,32 @@ class PasskeyApprovalTests(unittest.TestCase):
                     })
             denied = rpc("mcp_auth_redeem", {**req, "request_proof": "x" * 43})
             self.assertEqual(denied["error"], "invalid_request_proof")
-            totp_curator = rpc("mcp_auth_redeem", redeem)["access_token"]
+            approved_status = rpc("mcp_auth_status", req)
+            self.assertEqual(approved_status["status"], "passkey_approved")
+            self.assertTrue(approved_status["ready_to_redeem"])
+            self.assertEqual(approved_status["expires_at"], grant["expires_at"])
+            self.assertNotIn("request_proof", approved_status)
+            session = rpc("mcp_auth_redeem", redeem)
+            self.assertEqual(session["status"], "completed")
+            self.assertEqual(session["role"], "relay_gateway_writer")
+            self.assertEqual(session["expires_in"], 14400)
+            self.assertFalse(rpc("mcp_auth_status", req)["ready_to_redeem"])
+            self.assertEqual(rpc("mcp_auth_redeem", redeem)["status"], "completed")
+            totp_curator = session["access_token"]
+
+            expired_req = {"challenge_id": replay["challenge_id"]}
+            expired_options = mcp_passkeys.handle("approve-options", expired_req)["options"]
+            mcp_passkeys.handle("approve-complete", {
+                **expired_req, "credential": curator_passkey.approve(expired_options, count=3),
+            })
+            deadline = mcp_auth.get_challenge(replay["challenge_id"])["expires_epoch"]
+            with mock.patch("clevertree_chat.mcp_auth.time.time", return_value=deadline + 1):
+                expired = rpc("mcp_auth_status", expired_req)
+                self.assertEqual(expired["status"], "expired")
+                self.assertFalse(expired["ready_to_redeem"])
+                rejected = rpc("mcp_auth_redeem", {**expired_req, "request_proof": replay["request_proof"]})
+                self.assertEqual((rejected["error"], rejected["status"]), ("invalid_status", "expired"))
+                self.assertNotIn("access_token", rejected)
             self.assertEqual(rpc("list_mcp_services", token=totp_curator)["error"], "gateway_audience_required")
             self.assertEqual(rpc("get_curriculum_question", {
                 **target, "pack": "basic-math",

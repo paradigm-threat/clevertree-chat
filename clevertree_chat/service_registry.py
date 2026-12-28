@@ -233,13 +233,47 @@ def role(service: str) -> str:
 
 
 def list_mcp_services() -> dict:
-    from clevertree_chat.mcp_auth import inbox_cutover
+    from clevertree_chat.mcp_auth import CHALLENGE_PENDING_TTL_S, SESSION_TTL_S, inbox_cutover
 
     catalog = _catalog()
     entries = {key: {**catalog.get(key, {}), **entry} for key, entry in SERVICES.items()}
     for key, row in catalog.items():
         if key not in (*PRODUCT_WRITE_SERVICES, COORDINATOR) or profile(key):
             entries.setdefault(key, row)
+    if CURRICULUM_TOTP_SERVICE in entries:
+        entry = entries[CURRICULUM_TOTP_SERVICE]
+        entries[CURRICULUM_TOTP_SERVICE] = {
+            **entry,
+            "transport": {
+                "type": "streamable-http",
+                "initialize": "Send initialize, then notifications/initialized. Use the returned Mcp-Session-Id "
+                "on subsequent requests and send MCP-Protocol-Version with the negotiated version.",
+                "accept": "application/json, text/event-stream",
+            },
+            "pairing": {
+                "begin": {
+                    "tool": "mcp_auth_begin",
+                    "arguments": {
+                        "service_id": CURRICULUM_TOTP_SERVICE, "approval_method": "passkey",
+                        "agent_label": "Grokbot QuizGate curator", "public": True,
+                    },
+                    "expires_in": CHALLENGE_PENDING_TTL_S,
+                    "instructions": "Show only approval_url, challenge_id and expires_at. Keep request_proof "
+                    "private. The user chooses an enabled approval factor on the Relay page.",
+                },
+                "poll": {
+                    "tool": "mcp_auth_status", "argument": "challenge_id",
+                    "instructions": "Poll every few seconds. Redeem immediately before expires_at "
+                    "when ready_to_redeem is true (passkey_approved for either factor).",
+                },
+                "redeem": {
+                    "tool": "mcp_auth_redeem", "arguments": ["challenge_id", "request_proof"],
+                    "role": GATEWAY_ROLE, "expires_in": SESSION_TTL_S,
+                    "instructions": "Store access_token privately. Send Authorization: Bearer <token> on "
+                    "curriculum calls. Keep the authenticator code, proof and bearer out of chat and logs.",
+                },
+            },
+        }
     if inbox_cutover():
         entries[INBOX_SERVICE]["authentication"] = "passkey-approval"
     return {"ok": True, "services": [

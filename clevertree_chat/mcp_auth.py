@@ -57,6 +57,11 @@ STATUS_CODE = "code_issued"
 STATUS_COMPLETED = "completed"
 STATUS_DENIED = "denied"
 STATUS_EXPIRED = "expired"
+CHALLENGE_STATES = (
+    STATUS_AWAITING, STATUS_PASSKEY_PENDING, STATUS_PASSKEY_APPROVED, STATUS_CODE,
+    STATUS_COMPLETED, STATUS_DENIED, STATUS_EXPIRED,
+)
+AGENT_LABEL_MAX = 64
 
 
 def _utc_iso(ts: float | None = None) -> str:
@@ -418,6 +423,15 @@ def _mint_durable_auditor_locked(
     }
 
 
+def _agent_label(value: object, service_id: str) -> str:
+    if service_id and service_id not in service_registry.CURRICULUM_SERVICES:
+        return service_id
+    if not isinstance(value, str):
+        return service_id or "agent"
+    printable = "".join(char if char.isprintable() else " " for char in value)
+    return " ".join(printable.split())[:AGENT_LABEL_MAX].rstrip() or service_id or "agent"
+
+
 def begin_challenge(
     *,
     agent_label: str = "",
@@ -495,7 +509,7 @@ def begin_challenge(
         "mailbox_revision": mailbox_revision,
         "gateway_policy": _gateway_revision(service_registry.profile(service_id)) if service_id in service_registry.PRODUCT_WRITE_SERVICES else None,
         "passkey_challenge": secrets.token_urlsafe(32) if approval_method == "passkey" else None,
-        "agent_label": service_id or (agent_label or "agent").strip()[:64] or "agent",
+        "agent_label": _agent_label(agent_label, service_id),
         "requested_role": role,
         "durable": want_durable,
         "created_at": _utc_iso(now),
@@ -524,6 +538,13 @@ def begin_challenge(
         how = (
             "Approve this request in Inbox with an enrolled authenticator code, or on the trusted "
             "Relay approval page with a passkey or authenticator code, then redeem with mcp_auth_redeem."
+        )
+    if service_id == service_registry.CURRICULUM_TOTP_SERVICE:
+        how = (
+            "Share only approval_url, challenge_id and expires_at. The user chooses an enrolled passkey "
+            "or enters a rotating authenticator code on the Relay page. Keep request_proof private. "
+            "Poll mcp_auth_status with challenge_id every few seconds. When ready_to_redeem is true "
+            "(passkey_approved), call mcp_auth_redeem immediately with challenge_id and request_proof."
         )
     if want_durable:
         how += (
@@ -583,6 +604,7 @@ def challenge_status(challenge_id: str) -> dict[str, Any]:
         "ok": True,
         "challenge_id": ch.get("challenge_id"),
         "status": ch.get("status"),
+        "ready_to_redeem": ch.get("status") == STATUS_PASSKEY_APPROVED,
         "agent_label": ch.get("agent_label"),
         "requested_role": ch.get("requested_role"),
         "expires_at": ch.get("expires_at"),
@@ -900,7 +922,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str, *, remember_
             request_proof_hash=None,
         )
         _store_challenge(_challenge_path(challenge_id), ch, "active")
-    return {**minted, "challenge_id": challenge_id}
+    return {**minted, "challenge_id": challenge_id, "status": STATUS_COMPLETED}
 
 
 def _remembered_inbox_session(remember_credential: str):

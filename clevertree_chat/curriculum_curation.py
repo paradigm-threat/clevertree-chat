@@ -27,26 +27,52 @@ FIELDS = ("spoken", "symbolic", "choices", "correct", "promptMedia")
 MEDIA_ID = re.compile(r"[a-z][a-z0-9_]{0,95}")
 LOGGER = logging.getLogger(__name__)
 STRING = {"type": "string"}
-QUESTION = {"pack": STRING, "question_id": STRING}
-WRITE = {**QUESTION, "revision": STRING, "request_id": STRING, "rationale": STRING}
+PACK = {"type": "string", "description": "Pack ID assigned to this service by list_mcp_services."}
+QUESTION = {
+    "pack": PACK,
+    "question_id": {"type": "string", "description": "Question ID from list_curriculum_questions."},
+}
+REVISION = {"type": "string", "description": "GitLab commit SHA returned as revision by a curriculum read."}
+WRITE = {
+    **QUESTION,
+    "revision": REVISION,
+    "request_id": {
+        "type": "string",
+        "description": "Client-generated ID for this write. Reuse it with identical arguments only when retrying.",
+    },
+    "rationale": {"type": "string", "description": "Explanation recorded in the Git review history."},
+}
+PACK_SCOPE = "Unassigned packs return curriculum_pack_out_of_scope."
+WRITE_CONCURRENCY = (
+    "Pass the current curation/mcp HEAD as revision using the SHA from a fresh read. "
+    "On stale_revision, reread and reassess the change before resubmitting. " + PACK_SCOPE
+)
 DEFINITIONS = {
     "list_curriculum_questions": (
-        "List questions in one assigned QuizGate curriculum pack.",
-        {"pack": STRING, "revision": STRING, "offset": {"type": "integer"},
-         "limit": {"type": "integer"}, "mode": {"enum": list(MODES)},
-         "review_status": {"enum": [*DECISIONS, "pending", "pending_second_review"]}}, ("pack",),
+        "List questions in an assigned QuizGate pack. Returns revision (GitLab SHA), pack_version, "
+        "question IDs, review (empty object for an untouched question), and next_offset. " + PACK_SCOPE,
+        {"pack": PACK, "revision": {**REVISION, "description": "Reuse the first page revision when paging."},
+         "offset": {"type": "integer", "minimum": 0},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25},
+         "mode": {"type": "string", "enum": list(MODES)},
+         "review_status": {"type": "string", "enum": [*DECISIONS, "pending", "pending_second_review"]}},
+        ("pack",),
     ),
     "get_curriculum_question": (
-        "Read a QuizGate source question and its matching rendered configurations and review history.",
+        "Read a question by pack and question_id. Returns the question payload, revision (GitLab SHA), "
+        "review, history, and rendered configurations. " + PACK_SCOPE,
         QUESTION, tuple(QUESTION),
     ),
     "record_curriculum_decision": (
-        "Record a disposition for a specific question revision in the review branch Git history.",
-        {**WRITE, "decision": {"enum": list(DECISIONS)}, "mode": {"enum": list(MODES)}},
+        "Record a review decision in the Git review branch. Curator access permits editorial decisions. "
+        "Practice and unlock decisions require educator scope. " + WRITE_CONCURRENCY,
+        {**WRITE, "decision": {"type": "string", "enum": list(DECISIONS)},
+         "mode": {"type": "string", "enum": list(MODES)}},
         (*WRITE, "decision", "mode"),
     ),
     "edit_curriculum_question": (
-        "Edit an assigned question. Edits invalidate approval for the previous revision.",
+        "Edit an assigned question. Edits invalidate approval for the previous question version. "
+        + WRITE_CONCURRENCY,
         {**WRITE, "changes": {"type": "object", "additionalProperties": False,
           "properties": {**dict.fromkeys(("spoken", "symbolic", "correct"), STRING),
                          "choices": {"type": "array", "items": STRING},
