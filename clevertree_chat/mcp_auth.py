@@ -1027,7 +1027,9 @@ def gateway_grant(token: str, audience: str, *, authority: str = "relay-gateway"
         return {"active": False}
     return {
         "active": True, "account": account, "repo": audience, "branch": profile.get("branch"),
-        **({"tools": profile["tools"]} if service_id == service_registry.MUSIC_IMPORT_SERVICE
+        **({"tools": profile["tools"]} if service_id in (
+            service_registry.MUSIC_IMPORT_SERVICE, service_registry.MUSIC_SONG_CONFIG_SERVICE,
+        )
            else {"tool": profile["tools"][0]}),
         "scope": profile["scope"],
     }
