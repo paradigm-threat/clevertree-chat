@@ -61,8 +61,10 @@ COORDINATOR_ROLE = "login_coordinator"
 COORDINATOR_TOOLS = frozenset({"mcp_login_request", "mcp_login_status"})
 COORDINATED_SERVICES = ("clevertree-inbox",)
 MUSIC_IMPORT_SERVICE = "music-import"
+MUSIC_SONG_CONFIG_SERVICE = "music-song-config"
+MUSIC_SONG_CONFIG_TOOLS = ["music_song_config_get", "music_song_config_update"]
 MUSIC_IMPORT_TOOLS = ["music_import_sources", "music_import_prepare", "music_import_batch", "music_import_status"]
-GATEWAY_SERVICES = ("music-ratings", "music-index", MUSIC_IMPORT_SERVICE)
+GATEWAY_SERVICES = ("music-ratings", "music-index", MUSIC_IMPORT_SERVICE, MUSIC_SONG_CONFIG_SERVICE)
 GATEWAY_ROLE = "relay_gateway_writer"
 MYPROBLEM_SERVICE = "myproblem-ticket-write"
 CURRICULUM_TOTP_SERVICE = "curriculum-curator"
@@ -285,6 +287,21 @@ def profile(service: str) -> dict | None:
             and isinstance(row.get("label"), str)
         ):
             return row
+    elif service == MUSIC_SONG_CONFIG_SERVICE:
+        expected = {
+            "authority": "relay-gateway",
+            "authentication": "passkey-approval",
+            "issuer": SERVICES[INBOX_SERVICE]["endpoint"],
+            "endpoint": "https://pub1.relaygateway.net/api/mcp/clevos-music",
+            "subject": "service:" + service,
+            "label": "Clevertree Music song configuration",
+            "audience": "clevos-music",
+            "branch": "main",
+            "scope": "music.song-config.write",
+            "tools": MUSIC_SONG_CONFIG_TOOLS,
+            "allowed_accounts": ["clevertree"],
+        }
+        return row if row == expected else None
     elif service == MUSIC_IMPORT_SERVICE:
         accounts = row.get("allowed_accounts")
         if (
@@ -326,7 +343,7 @@ def profile(service: str) -> dict | None:
 
 
 def account_allowed(service: str, account: str) -> bool:
-    if service not in (*CURRICULUM_SERVICES, MUSIC_IMPORT_SERVICE, *TICKET_SERVICES):
+    if service not in (*CURRICULUM_SERVICES, MUSIC_IMPORT_SERVICE, MUSIC_SONG_CONFIG_SERVICE, *TICKET_SERVICES):
         return True
     row = profile(service)
     return row is not None and account in row["allowed_accounts"]
