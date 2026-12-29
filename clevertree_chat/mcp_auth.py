@@ -680,6 +680,7 @@ def _mint_session_locked(
     auth_via: str = "irc_session",
     mailbox_revision: str | None = None,
     mailbox_account: str | None = None,
+    inbox_account: str | None = None,
     approver_credential: str | None = None,
     service_id: str | None = None,
     gateway_account: str | None = None,
@@ -690,8 +691,8 @@ def _mint_session_locked(
 ) -> dict[str, Any]:
     """Create a live Bearer session. Caller holds ``_lock``."""
     acct = (account or "").strip().lower()
-    if service_id not in service_registry.TICKET_SERVICES:
-        _revoke_account_sessions_locked(acct)
+    if service_id not in (*service_registry.TICKET_SERVICES, "clevertree-inbox"):
+        _revoke_account_sessions_locked(acct, include_inbox=False)
     ttl = STORAGE_SESSION_TTL_S if service_id == service_registry.STORAGE_SERVICE else SESSION_TTL_S
     token = "ctmcp_" + secrets.token_urlsafe(32)
     sid = uuid.uuid4().hex
@@ -707,6 +708,7 @@ def _mint_session_locked(
         "auth_via": auth_via,
         "mailbox_revision": mailbox_revision,
         "mailbox_account": mailbox_account,
+        "inbox_account": inbox_account,
         "mail_mark_read": mail_mark_read,
         "mail_mark_unread": mail_mark_unread,
         "created_at": _utc_iso(now),
@@ -914,6 +916,7 @@ def redeem_passkey_challenge(challenge_id: str, request_proof: str, *, remember_
             subject, role=role, repos=[], challenge_id=challenge_id, auth_via=source,
             mailbox_revision=mailbox_revision, mailbox_account=mailbox_account, approver_credential=ch["approver_credential"],
             service_id=service_id, gateway_account=account, gateway_policy=ch.get("gateway_policy"),
+            inbox_account=ch.get("allowed_by") if service_id == "clevertree-inbox" else None,
             remember_mac=remember_mac,
             mail_mark_read=can_write and service_id == "clevertree-inbox" and ch.get("mail_mark_read") is True,
             mail_mark_unread=can_write and service_id == "clevertree-inbox" and ch.get("mail_mark_unread") is True,
@@ -981,7 +984,8 @@ def resume_inbox(remember_credential: str) -> dict[str, Any]:
             return denied
         token = "ctmcp_" + secrets.token_urlsafe(32)
         lifetime = min(SESSION_TTL_S, row["remember_until_epoch"] - now)
-        row.update(token_hash=_hash(token), expires_epoch=now + lifetime, expires_at=_utc_iso(now + lifetime))
+        row.update(token_hash=_hash(token), expires_epoch=now + lifetime,
+                   expires_at=_utc_iso(now + lifetime), inbox_account=approver)
         _write_json(path, row)
         from clevertree_chat.mcp_acl import inbox_access
 
@@ -1075,7 +1079,7 @@ def _revoke_session(path: Path, row: dict[str, Any]) -> None:
     _write_json(path, row)
 
 
-def _revoke_account_sessions_locked(account: str) -> int:
+def _revoke_account_sessions_locked(account: str, *, include_inbox: bool = True) -> int:
     acct = (account or "").strip().lower()
     n = 0
     root = auth_root() / "sessions"
@@ -1083,7 +1087,10 @@ def _revoke_account_sessions_locked(account: str) -> int:
         data = _read_json(path)
         if not data:
             continue
-        if str(data.get("subject") or "").lower() != acct:
+        same_subject = str(data.get("subject") or "").lower() == acct
+        inbox_account = data.get("inbox_account") or data.get("mailbox_account")
+        same_inbox = include_inbox and bool(acct) and inbox_account == acct
+        if not (same_subject or same_inbox):
             continue
         if data.get("revoked"):
             continue
@@ -1204,6 +1211,7 @@ def _session_principal(s: dict[str, Any]) -> dict[str, Any] | None:
         "auth_via": s.get("auth_via") or "irc_session",
         "mailbox_revision": s.get("mailbox_revision"),
         "mailbox_account": s.get("mailbox_account"),
+        "inbox_account": s.get("inbox_account") or s.get("mailbox_account"),
         **({"mail_mark_read": True} if s.get("mail_mark_read") is True else {}),
         **({"mail_mark_unread": True} if s.get("mail_mark_unread") is True else {}),
         "session_id": s.get("session_id"),
