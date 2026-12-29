@@ -11,6 +11,8 @@ import json
 import os
 import secrets
 import sys
+import threading
+import time
 import traceback
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from clevertree_chat.chat_hub import HUB, activity_from_view  # noqa: E402
+from clevertree_chat import inbox_shares  # noqa: E402
 from clevertree_chat import live_runtime as live  # noqa: E402
 from clevertree_chat.media_allowlist import MAX_BYTES  # noqa: E402
 from clevertree_chat.weather_proxy import handle_weather_query  # noqa: E402
@@ -1136,6 +1139,15 @@ class ChatHandler(SimpleHTTPRequestHandler):
             HUB.unsubscribe(topic, send_raw)
 
 
+def _sweep_inbox_shares():
+    while True:
+        try:
+            inbox_shares.sweep()
+        except inbox_shares.StoreError:
+            sys.stderr.write("Inbox Shares cleanup could not access its store\n")
+        time.sleep(60)
+
+
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     live.open_service()
@@ -1166,6 +1178,7 @@ def main() -> None:
     print(f"clevertree realtime AI host http://127.0.0.1:{port}/chat", flush=True)
     print(f"websocket ws://127.0.0.1:{port}/api/chat/ws", flush=True)
     print(f"comments SoT {live.comments_path()}", flush=True)
+    threading.Thread(target=_sweep_inbox_shares, daemon=True).start()
     server.serve_forever()
 
 

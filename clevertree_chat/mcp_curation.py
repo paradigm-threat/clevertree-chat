@@ -2238,7 +2238,8 @@ def tool_schemas() -> list[dict[str, Any]]:
                 "annotations": annotations,
             }
         )
-    from clevertree_chat import curriculum_curation, playback_access, storage_access
+    from clevertree_chat import curriculum_curation, inbox_shares, playback_access, storage_access
+    tools.append(inbox_shares.schema())
     if service_registry.profile(service_registry.STORAGE_SERVICE):
         tools.extend(storage_access.schemas())
     if service_registry.profile(service_registry.PLAYBACK_SERVICE):
@@ -2259,6 +2260,10 @@ def tool_schemas() -> list[dict[str, Any]]:
 
 
 def known_tool(name: str) -> bool:
+    from clevertree_chat import inbox_shares
+
+    if name == inbox_shares.TOOL:
+        return True
     if name == service_registry.FLEET_RESYNC:
         return service_registry.profile(service_registry.FLEET_SERVICE) is not None
     if name in service_registry.PLAYBACK_TOOLS:
@@ -2280,6 +2285,10 @@ def call_tool(
 ) -> dict[str, Any]:
     args = dict(arguments or {})
     name = (name or "").strip()
+    from clevertree_chat import inbox_shares
+
+    if name == inbox_shares.TOOL:
+        return inbox_shares.call(args, mcp_acl.resolve_principal(authorization, None))
     if name == service_registry.FLEET_RESYNC and known_tool(name):
         return _scoped_fleet_resync(args, mcp_acl.resolve_principal(authorization, None))
     if name in service_registry.PLAYBACK_TOOLS and known_tool(name):
