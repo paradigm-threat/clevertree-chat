@@ -35,24 +35,39 @@ def _valid_scope(scope):
     )
 
 
-def _allowed(scope, principal):
+def _authenticated_profile(principal):
     if (
         principal.get("service_id") != service_registry.STORAGE_SERVICE
         or principal.get("role") != service_registry.STORAGE_ROLE
         or principal.get("auth_via") != "storage_service"
         or principal.get("authenticated") is not True
     ):
-        return False
+        return None
     account = principal.get("gateway_account")
     profile = service_registry.profile(service_registry.STORAGE_SERVICE)
     if (
         not isinstance(account, str)
         or not profile
+        or account not in profile["storage_accounts"]
         or principal.get("subject") != f'{profile["subject"]}:{account}'
         or principal.get("gateway_policy") != mcp_auth._gateway_revision(profile)
     ):
+        return None
+    return account, profile
+
+
+def authenticated_account(principal):
+    verified = _authenticated_profile(principal)
+    return verified[0] if verified else None
+
+
+def _allowed(scope, principal):
+    verified = _authenticated_profile(principal)
+    if verified is None:
         return False
-    actions = profile["storage_accounts"].get(account, {}).get(scope["replica"], {}).get(scope["collection"], [])
+    account, profile = verified
+    replicas = profile["storage_accounts"][account]
+    actions = replicas.get(scope["replica"], {}).get(scope["collection"], [])
     return scope["action"] in actions
 
 

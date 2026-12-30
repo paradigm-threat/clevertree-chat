@@ -2238,10 +2238,12 @@ def tool_schemas() -> list[dict[str, Any]]:
                 "annotations": annotations,
             }
         )
-    from clevertree_chat import curriculum_curation, inbox_shares, playback_access, storage_access
+    from clevertree_chat import curriculum_curation, inbox_shares, playback_access, remote_connections, storage_access
     tools.append(inbox_shares.schema())
     if service_registry.profile(service_registry.STORAGE_SERVICE):
         tools.extend(storage_access.schemas())
+        if remote_connections.approved_catalog():
+            tools.extend(remote_connections.schemas())
     if service_registry.profile(service_registry.PLAYBACK_SERVICE):
         tools.extend(playback_access.schemas())
     if any(service_registry.profile(service) for service in service_registry.CURRICULUM_SERVICES):
@@ -2260,12 +2262,14 @@ def tool_schemas() -> list[dict[str, Any]]:
 
 
 def known_tool(name: str) -> bool:
-    from clevertree_chat import inbox_shares
+    from clevertree_chat import inbox_shares, remote_connections
 
     if name == inbox_shares.TOOL:
         return True
     if name == service_registry.FLEET_RESYNC:
         return service_registry.profile(service_registry.FLEET_SERVICE) is not None
+    if name in remote_connections.TOOLS:
+        return bool(remote_connections.approved_catalog() and service_registry.profile(service_registry.STORAGE_SERVICE))
     if name in service_registry.PLAYBACK_TOOLS:
         return service_registry.profile(service_registry.PLAYBACK_SERVICE) is not None
     if name in service_registry.STORAGE_TOOLS:
@@ -2285,12 +2289,17 @@ def call_tool(
 ) -> dict[str, Any]:
     args = dict(arguments or {})
     name = (name or "").strip()
-    from clevertree_chat import inbox_shares
+    from clevertree_chat import inbox_shares, remote_connections
 
     if name == inbox_shares.TOOL:
         return inbox_shares.call(args, mcp_acl.resolve_principal(authorization, None))
     if name == service_registry.FLEET_RESYNC and known_tool(name):
         return _scoped_fleet_resync(args, mcp_acl.resolve_principal(authorization, None))
+    if name in remote_connections.TOOLS and known_tool(name):
+        principal = mcp_acl.resolve_principal(authorization, None)
+        if name == remote_connections.LIST_TOOL:
+            return remote_connections.list_providers(args, principal)
+        return remote_connections.request_provider(args, principal)
     if name in service_registry.PLAYBACK_TOOLS and known_tool(name):
         from clevertree_chat import playback_access
 
