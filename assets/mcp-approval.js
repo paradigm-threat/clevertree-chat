@@ -3,12 +3,19 @@
 const pathMatch = location.pathname.match(/^\/(?:mcp\/)?approve\/([a-f0-9]{6}|[a-f0-9]{12})\/?$/);
 const params = new URLSearchParams(location.hash.slice(1));
 const query = new URLSearchParams(location.search);
-if (!params.has('manage')) history.replaceState(null, '', location.pathname + location.search);
-window.addEventListener('hashchange', () => location.reload());
 const enrollment = params.get('enroll');
 const totpEnrollment = params.get('totp');
-const request = pathMatch?.[1] || params.get('request') || query.get('request') || '';
 const management = params.has('manage');
+const incomingRequest = pathMatch?.[1] || params.get('request') || query.get('request') || '';
+const request = incomingRequest || history.state?.relayRequest || '';
+if (!management) {
+  // Keep only the public receipt when reloading or retrying an approval.
+  const state = !enrollment && !totpEnrollment && /^(?:[a-f0-9]{6}|[a-f0-9]{12})$/.test(request || '')
+    ? { relayRequest: request }
+    : null;
+  history.replaceState(state, '', location.pathname + location.search);
+}
+window.addEventListener('hashchange', () => location.reload());
 const instructions = document.getElementById('instructions');
 const button = document.getElementById('confirm');
 const status = document.getElementById('status');
@@ -235,6 +242,7 @@ async function start() {
     document.getElementById('scope').textContent = initial.scope;
     document.getElementById('expires').textContent = initial.expires_at ? new Date(initial.expires_at).toLocaleString() : 'See request in your app';
     document.getElementById('review').hidden = false;
+    document.getElementById('phone-help').hidden = false;
   }
   const canPasskey = Boolean(window.PublicKeyCredential && navigator.credentials);
   if (enrollment && !canPasskey) {

@@ -12,8 +12,8 @@ from pathlib import Path
 
 from clevertree_chat import inbox_mailbox, mcp_auth, service_registry, staff_roles
 
-ORIGIN = "https://api.clevertree.chat"
-RP_ID = "api.clevertree.chat"
+RP_ID = service_registry.MUSIC_STAGE_HOST if service_registry.MUSIC_STAGING else "api.clevertree.chat"
+ORIGIN = "https://" + RP_ID
 PAGE_URL = ORIGIN + "/approve"
 CEREMONY_TIMEOUT_MS = 180000
 ENROLLMENT_TTL = 600
