@@ -1,14 +1,18 @@
-"""Read-only access to explicitly assigned recipients of the local OpenSMTPD Maildir."""
+"""Scoped access to explicitly assigned recipients of the local OpenSMTPD Maildir."""
 
 from __future__ import annotations
 
 import base64
 import binascii
+import ctypes
+import errno
 import hashlib
 import json
 import os
 import re
 import stat
+import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesHeaderParser, BytesParser
@@ -20,6 +24,7 @@ MAX_ROWS = 100
 MAX_HEADERS = 65536
 MAX_MESSAGE = 1024 * 1024
 MAX_BODY = 16000
+MAX_HTML = 200_000
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})")
 
@@ -89,27 +94,48 @@ def _recipient(stream) -> str:
     return line[len(b"Delivered-To: "):].strip().decode("ascii", errors="replace").lower()
 
 
+@contextmanager
+def _maildir_fd(folder: Path):
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _valid_name(name: str) -> bool:
+    return isinstance(name, str) and MESSAGE_ID.fullmatch(name) is not None and name not in {".", ".."}
+
+
+def _recipient_info(stream, recipients):
+    info = os.fstat(stream.fileno())
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return None
+    recipient = _recipient(stream)
+    return (info, recipient) if recipient in recipients else None
+
+
+def _is_unread(folder: str, name: str) -> bool:
+    _, marker, flags = name.partition(":2,")
+    return folder == "new" or (bool(marker) and "S" not in flags)
+
+
 def _read(
     folder: Path, name: str, config: tuple[Path, frozenset[str]], *,
-    body: bool, expected_mtime: int | None = None,
+    body: bool, expected_mtime: int | None = None, include_html: bool = False,
 ) -> dict | None:
     # Never accept path separators or dot pseudo-entries. Pin the directory descriptor too.
-    if not isinstance(name, str) or not MESSAGE_ID.fullmatch(name) or name in {".", ".."}:
+    if not _valid_name(name):
         return None
     try:
-        dir_fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
+        with _maildir_fd(folder) as dir_fd:
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-        finally:
-            os.close(dir_fd)
         with os.fdopen(fd, "rb") as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            authorized = _recipient_info(stream, config[1])
+            if authorized is None:
                 return None
+            info, recipient = authorized
             if expected_mtime is not None and info.st_mtime_ns != expected_mtime:
-                return None
-            recipient = _recipient(stream)
-            if recipient not in config[1]:
                 return None
             stream.seek(0)
             raw = stream.read((MAX_MESSAGE + 1) if body else MAX_HEADERS)
@@ -119,7 +145,7 @@ def _read(
             "subject": str(message.get("Subject", ""))[:1024], "date": str(message.get("Date", ""))[:128],
             "received_at": datetime.fromtimestamp(info.st_mtime_ns // 1000000000, timezone.utc)
             .replace(microsecond=info.st_mtime_ns // 1000 % 1000000).isoformat().replace("+00:00", "Z"),
-            "unread": folder.name == "new",
+            "unread": _is_unread(folder.name, name),
         }
         if body:
             item["body"], item["body_truncated"] = "", len(raw) > MAX_MESSAGE
@@ -130,6 +156,14 @@ def _read(
                     text = part.get_content()
                     item["body"] = text[:MAX_BODY]
                     item["body_truncated"] = len(text) > MAX_BODY
+                if include_html:
+                    html_part = parsed.get_body(preferencelist=("html",))
+                    if html_part is not None and html_part.get_content_type() == "text/html":
+                        html = html_part.get_content()
+                        if len(html) <= MAX_HTML:
+                            item["html"] = html
+                        else:
+                            item["html_omitted"] = True
         return item
     except (OSError, ValueError, LookupError, TypeError):
         return None
@@ -235,12 +269,111 @@ def list_messages(
     return {"ok": True, "messages": rows, "next_cursor": next_cursor}
 
 
-def preview(*, id: str, principal: dict) -> dict:
+def preview(*, id: str, principal: dict, include_html: bool = False) -> dict:
     config = _authorized(principal)
     if config is None:
         return {"ok": False, "error": "mailbox_access_unavailable"}
     for folder in ("new", "cur"):
-        item = _read(config[0] / folder, id, config, body=True)
+        rich = include_html is True and principal.get('service_id') == 'clevertree-inbox'
+        item = _read(config[0] / folder, id, config, body=True, include_html=rich)
         if item:
             return {"ok": True, "message": item}
     return {"ok": False, "error": "not_found"}
+
+
+def preview_asset(*, id: str, url: str, kind: str, principal: dict) -> dict:
+    from clevertree_chat import inbox_asset
+
+    if principal.get("service_id") != "clevertree-inbox":
+        return {"ok": False, "error": "mailbox_scope_required"}
+    if kind not in ("image", "stylesheet") or not isinstance(url, str) or len(url) > 4096:
+        return {"ok": False, "error": "invalid_mail_asset"}
+    result = preview(id=id, principal=principal, include_html=True)
+    if not result["ok"]:
+        return result
+    if not inbox_asset.referenced(result["message"], url, kind):
+        return {"ok": False, "error": "mail_asset_not_referenced"}
+    return inbox_asset.fetch(url, kind)
+
+
+def _move_if_absent(source_fd: int, name: str, target_fd: int, target: str) -> None:
+    # Maildir changes the name when setting the Seen flag. Use an atomic move
+    # that cannot overwrite another message when a destination already exists.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "linux":
+        rename, flags = getattr(libc, "renameat2", None), 1  # RENAME_NOREPLACE
+    elif sys.platform == "darwin":
+        rename, flags = getattr(libc, "renameatx_np", None), 4  # RENAME_EXCL
+    else:
+        rename = None
+    if rename is None:
+        raise OSError(errno.ENOTSUP, "Maildir move unavailable")
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(source_fd, os.fsencode(name), target_fd, os.fsencode(target), flags) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
+def mark_read(*, id: str, principal: dict) -> dict:
+    return _set_read_status(id, principal, unread=False)
+
+
+def mark_unread(*, id: str, principal: dict) -> dict:
+    return _set_read_status(id, principal, unread=True)
+
+
+def _set_read_status(id: str, principal: dict, *, unread: bool) -> dict:
+    from clevertree_chat import mcp_auth
+
+    permission = "mail_mark_unread" if unread else "mail_mark_read"
+    if principal.get("service_id") != "clevertree-inbox" or principal.get(permission) is not True:
+        return {"ok": False, "error": "mail_mark_read_approval_required"}
+    if not _valid_name(id):
+        return {"ok": False, "error": "not_found"}
+    config = _authorized(principal)
+    if config is None:
+        return {"ok": False, "error": "mailbox_access_unavailable"}
+
+    root, recipients = config
+    unique, _, existing_flags = id.partition(":2,")
+    flags = set(existing_flags)
+    if unread:
+        flags.discard("S")
+    else:
+        flags.add("S")
+    target = unique + ":2," + "".join(sorted(flags))
+    if not _valid_name(target):
+        return {"ok": False, "error": "mail_mark_read_unavailable"}
+
+    with mcp_auth._lock():
+        try:
+            with _maildir_fd(root / "new") as new_fd, _maildir_fd(root / "cur") as cur_fd:
+                for folder, directory in (("new", new_fd), ("cur", cur_fd)):
+                    try:
+                        fd = os.open(id, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                    except FileNotFoundError:
+                        continue
+                    with os.fdopen(fd, "rb") as stream:
+                        authorized = _recipient_info(stream, recipients)
+                        if authorized is None:
+                            return {"ok": False, "error": "not_found"}
+                        if _is_unread(folder, id) == unread:
+                            return {"ok": True, "id": id, "unread": unread}
+                        original, _ = authorized
+                        current = os.stat(id, dir_fd=directory, follow_symlinks=False)
+                        if not os.path.samestat(original, current):
+                            return {"ok": False, "error": "mail_mark_read_unavailable"}
+                        _move_if_absent(directory, id, cur_fd, target)
+                        return {"ok": True, "id": target, "unread": unread}
+                # A retried request can still carry the preceding flag-bearing ID.
+                updated = _read(root / "cur", target, config, body=False)
+                if updated and updated["unread"] == unread:
+                    return {"ok": True, "id": target, "unread": unread}
+                return {"ok": False, "error": "not_found"}
+        except FileExistsError:
+            return {"ok": False, "error": "mail_mark_read_conflict"}
+        except OSError as error:
+            if error.errno in (errno.ENOENT, errno.ELOOP):
+                return {"ok": False, "error": "not_found"}
+            return {"ok": False, "error": "mail_mark_read_unavailable"}

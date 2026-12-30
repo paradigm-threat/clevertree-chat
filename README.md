@@ -1,6 +1,6 @@
 **New here?** Public brief: [clevertree.chat/dev](https://clevertree.chat/dev) · same content in [`AGENTS.md`](AGENTS.md) ([GitHub](https://github.com/paradigm-threat/clevertree-chat) · [GitLab](https://gitlab.com/clevertree/clevertree-chat)).
 
-**Mission:** Clevertree Chat is a public-channel surface of standing up a nonprofit for high-quality SI / AI as a **public utility** — free for the public forever; fees only for private use. It rides **Clever Tree OS** SI curation and the **Relay** WebSocket mesh so answers and investigations stay in public rooms (including on existing networks). Shared SoT: `~/dev/relay/clevertree-llc-plan/00-mission.md`.
+**Mission:** Clevertree Chat is a public-channel surface of the planned high-quality SI / AI **public utility** — free for the public forever; fees only for private use. Clevertree LLC operates the work today; the umbrella nonprofit is a goal, not a formed entity. It rides **Clever Tree OS** SI curation and the **Relay** WebSocket mesh so answers and investigations stay in public rooms (including on existing networks). Shared SoT: `~/dev/relay/clevertree-llc-plan/00-mission.md`.
 
 ## Channels (one-channel Simple Max)
 

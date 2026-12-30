@@ -11,6 +11,8 @@ import json
 import os
 import secrets
 import sys
+import threading
+import time
 import traceback
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -20,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from clevertree_chat.chat_hub import HUB, activity_from_view  # noqa: E402
+from clevertree_chat import inbox_shares  # noqa: E402
 from clevertree_chat import live_runtime as live  # noqa: E402
 from clevertree_chat.media_allowlist import MAX_BYTES  # noqa: E402
 from clevertree_chat.weather_proxy import handle_weather_query  # noqa: E402
@@ -151,7 +154,13 @@ class ChatHandler(SimpleHTTPRequestHandler):
         if path.startswith("/fixtures/") or path.startswith("/fronts/"):
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-        if path == "/mcp/approve" or path.startswith("/mcp/passkey/") or path.startswith("/assets/mcp-approval."):
+        if (
+            path in {"/mcp/approve", "/approve", "/approve/"}
+            or path.startswith("/mcp/approve/")
+            or path.startswith("/approve/")
+            or path.startswith("/mcp/passkey/")
+            or path.startswith("/assets/mcp-approval.")
+        ):
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -209,8 +218,14 @@ class ChatHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/mcp/ff-story":
+            return self._forgotten_future(parsed, method="GET")
         path = parsed.path or "/"
-        if path == "/mcp/approve":
+        if (
+            path in {"/mcp/approve", "/approve", "/approve/"}
+            or path.startswith("/mcp/approve/")
+            or path.startswith("/approve/")
+        ):
             return self._serve_approval_page()
         if parsed.path in ("/api/chat/ws", "/api/chat/ws/"):
             return self._websocket(parsed)
@@ -285,6 +300,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/mcp/ff-story":
+            return self._forgotten_future(parsed, method="POST")
         if parsed.path == "/mcp/internal/gateway-grant":
             return self._product_grant("relay-gateway", "RELAY_GATEWAY_GRANT_KEY")
         if parsed.path == "/mcp/internal/myproblem-grant":
@@ -745,6 +762,35 @@ class ChatHandler(SimpleHTTPRequestHandler):
             },
         )
 
+    def _forgotten_future(self, parsed, *, method):
+        from clevertree_chat.ff_public import rpc
+
+        origin = self.headers.get("Origin")
+        if origin and origin not in {"https://www.forgottenfuturebook.com", "https://forgottenfuturebook.com"}:
+            return self._json(403, {"error": "Origin is not allowed for Forgotten Future MCP."})
+
+        if method == "GET":
+            if parse_qs(parsed.query).get("health") != ["1"]:
+                return self._json(405, {"error": "Use POST for Forgotten Future MCP."})
+            code, body = rpc(None, health=True)
+        else:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if not 0 < length <= 16384:
+                    self.close_connection = True
+                    return self._json(400, {"error": "Expected a JSON request of up to 16 KiB."})
+                payload = json.loads(self.rfile.read(length))
+            except (ValueError, UnicodeError):
+                return self._json(400, {"jsonrpc": "2.0", "id": None,
+                                        "error": {"code": -32700, "message": "Parse error"}})
+            code, body = rpc(payload)
+        if code == 202:
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        return self._json(code, body)
+
     def _mcp_http(self, parsed, payload: dict, *, method: str = "GET"):
         """Public-read curation/fleet MCP over HTTP (Streamable HTTP + convenience)."""
         from clevertree_chat import mcp_http
@@ -1093,6 +1139,15 @@ class ChatHandler(SimpleHTTPRequestHandler):
             HUB.unsubscribe(topic, send_raw)
 
 
+def _sweep_inbox_shares():
+    while True:
+        try:
+            inbox_shares.sweep()
+        except inbox_shares.StoreError:
+            sys.stderr.write("Inbox Shares cleanup could not access its store\n")
+        time.sleep(60)
+
+
 def main() -> None:
     port = int(sys.argv[1]) if len(sys.argv) > 1 else PORT
     live.open_service()
@@ -1125,6 +1180,7 @@ def main() -> None:
     print(f"clevertree realtime AI host http://127.0.0.1:{port}/chat", flush=True)
     print(f"websocket ws://127.0.0.1:{port}/api/chat/ws", flush=True)
     print(f"comments SoT {live.comments_path()}", flush=True)
+    threading.Thread(target=_sweep_inbox_shares, daemon=True).start()
     server.serve_forever()
 
 

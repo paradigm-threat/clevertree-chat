@@ -1,5 +1,11 @@
 # Clevertree curation + fleet MCP
 
+## Relay SI rulebook
+
+Call public `get_si_rulebook` with no arguments to discover the revision and product IDs. Provide a `product` ID to read its profile and the common rules. Unknown product IDs return an error. Scope grants and write approvals continue to use the issuer's existing authentication.
+
+Install the reviewed Relay Master `catalog/si-rulebook.json` beside the service registry as `si-rulebook.json`, or configure its absolute path with `RELAY_SI_RULEBOOK_PATH`. Verify every published profile against the reviewed catalog after deploying.
+
 **Clients:** **Grok** (xAI) and **Cursor** speak to this MCP — they are the curators of record. Host governor SI is **retired**; `CLEVERTREE_LIVE_AI=0` pauses ASR/`!question`/claim auto-drain. On-demand translate uses host worker + tools `flag_translations` / `get_translation_status` (same SQLite cache as the room — MCP does **not** call Groq/Bedrock in-tool). Ignore host-governor ops in old docs. Other connectors (Gmail, GitHub, …) are **not** this MCP.
 **Auth model:** [mcp-acl.md](./mcp-acl.md) — public curation read; authenticated write; **fleet observe + mesh sync + inbox are admin-only**.
 **Rule store:** `get_rules` returns posted comments SoT `rules.md` (else bundled defaults).

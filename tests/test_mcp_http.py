@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import tempfile
+from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from clevertree_chat import mcp_acl, mcp_curation, mcp_http
 
@@ -55,6 +58,37 @@ class McpHttpTests(unittest.TestCase):
         self.assertIn("audit", parsed["modes"])
         self.assertFalse(body["result"]["isError"])
 
+    def test_public_si_rulebook_projects_only_documented_fields(self):
+        document = {
+            "schema": "relay.si-rulebook.v1", "revision": 3,
+            "common": ["Review drafts with the host."], "internal": "do not present",
+            "products": {
+                "quizgate": {"policy": "Evaluator", "rules": ["Check evidence"], "internal": "omit"},
+                "clevos": {"policy": "Ledger", "rules": ["Ask for review"]},
+            },
+        }
+        tool = next(row for row in mcp_curation.tool_schemas() if row["name"] == "get_si_rulebook")
+        self.assertTrue(tool["annotations"]["readOnlyHint"])
+        self.assertEqual(tool["annotations"]["scope"], "public")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "si-rulebook.json"
+            path.write_text(json.dumps(document))
+            with patch.dict("os.environ", {"RELAY_SI_RULEBOOK_PATH": str(path)}):
+                index = mcp_curation.call_tool("get_si_rulebook")
+                self.assertEqual(index["products"], ["clevos", "quizgate"])
+                self.assertNotIn("internal", index)
+                profile = mcp_curation.call_tool("get_si_rulebook", {"product": "quizgate"})
+                self.assertEqual(profile["profile"], {"policy": "Evaluator", "rules": ["Check evidence"]})
+                self.assertEqual(profile["revision"], 3)
+                self.assertEqual(mcp_curation.call_tool("get_si_rulebook", {"product": "unknown"})["error"],
+                                 "unknown_product")
+                self.assertEqual(mcp_curation.call_tool("get_si_rulebook", {"product": "../"})["error"],
+                                 "invalid_product")
+                with self.assertRaises(mcp_curation.ToolValidationError):
+                    mcp_curation.call_tool("get_si_rulebook", {"path": str(path)})
+                path.write_text('{"schema":"relay.si-rulebook.v1"}')
+                self.assertEqual(mcp_curation.call_tool("get_si_rulebook")["error"], "si_rulebook_unavailable")
+
     def test_unknown_tool_is_rpc_error_not_auth(self):
         code, body = mcp_http.handle_jsonrpc(
             {
@@ -91,6 +125,65 @@ class McpHttpTests(unittest.TestCase):
         gate = mcp_acl.authorize_tool("typo_tool", {"role": "anonymous", "authenticated": False})
         self.assertEqual(gate["error"], "unknown_tool")
 
+    def test_anonymous_public_reads_and_denied_writes(self):
+        anon = {"role": "anonymous", "authenticated": False}
+        for name in ("list_mcp_services", "list_mcp_service_tools", "fleet_snapshot", "get_rules", "mcp_auth_approve_totp"):
+            self.assertTrue(mcp_acl.authorize_tool(name, anon)["ok"], name)
+        self.assertEqual(
+            mcp_acl.authorize_tool("irc_resync", anon)["error"],
+            "authentication_required_for_write",
+        )
+        self.assertEqual(
+            mcp_acl.authorize_tool("inbox_mail_list", anon)["error"],
+            "mailbox_scope_required",
+        )
+        classified = (
+            mcp_acl.PUBLIC_READ_TOOLS
+            | mcp_acl.WRITE_TOOLS
+            | mcp_acl.ADMIN_ONLY_TOOLS
+            | mcp_acl.ASSESSMENT_WRITE_TOOLS
+        )
+        from clevertree_chat import service_registry
+
+        scoped = (
+            set(service_registry.MAIL_TOOLS)
+            | set(service_registry.INBOX_TOOLS)
+            | set(service_registry.COORDINATOR_TOOLS)
+            | {
+                service_registry.MAIL_ASSET_TOOL,
+                service_registry.MAIL_MARK_READ_TOOL,
+                service_registry.MAIL_MARK_UNREAD_TOOL,
+            }
+        )
+        missing = set(mcp_curation.TOOL_DISPATCH) - classified - scoped
+        self.assertEqual(missing, set())
+
+    def test_inbox_access_levels(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "permissions.json"
+            path.write_text(json.dumps({
+                "users": {
+                    "reader": {"inboxes": [{"catch_all": True, "access": "read"}]},
+                    "writer": {"inboxes": [{"catch_all": True, "access": "write"}]},
+                }
+            }))
+            with patch.dict("os.environ", {"RELAY_PERMISSIONS_PATH": str(path)}):
+                self.assertEqual(mcp_acl.inbox_access("reader"), "read")
+                self.assertEqual(mcp_acl.inbox_access("writer"), "write")
+                self.assertEqual(mcp_acl.inbox_access("nobody"), "")
+                reader = {
+                    "role": "inbox_mail_reader", "authenticated": True, "auth_via": "mailbox_service",
+                    "service_id": "clevertree-inbox", "subject": "service:clevertree-inbox",
+                    "mailbox_account": "reader", "mail_mark_read": True,
+                }
+                self.assertTrue(mcp_acl.authorize_tool("inbox_mail_list", reader)["ok"])
+                self.assertEqual(
+                    mcp_acl.authorize_tool("inbox_mail_mark_read", reader)["error"],
+                    "mail_mark_read_approval_required",
+                )
+                writer = {**reader, "mailbox_account": "writer"}
+                self.assertTrue(mcp_acl.authorize_tool("inbox_mail_mark_read", writer)["ok"])
+
     def test_check_updates_cursor_not_persisted_by_default(self):
         # Smoke: function accepts persist_cursor and returns cursor_meaning
         out = mcp_curation.check_updates(cursor="0", limit=1, include_queues=True, persist_cursor=False)
@@ -98,6 +191,29 @@ class McpHttpTests(unittest.TestCase):
         self.assertEqual(out.get("cursor_meaning"), "last_scanned_journal_seq")
         self.assertFalse(out.get("cursor_persisted"))
         self.assertIn("work_remaining", out)
+
+    def test_list_mcp_service_tools_chat_host_and_unknown(self):
+        listed = mcp_curation.call_tool("list_mcp_service_tools", {"service_id": "clevertree-curation"})
+        self.assertTrue(listed["ok"])
+        self.assertEqual(listed["source"], "live")
+        names = [row["name"] for row in listed["tools"]]
+        self.assertIn("list_mcp_services", names)
+        self.assertIn("list_mcp_service_tools", names)
+        self.assertGreaterEqual(listed["count"], 63)
+        unknown = mcp_curation.call_tool("list_mcp_service_tools", {"service_id": "not-a-service"})
+        self.assertFalse(unknown["ok"])
+        self.assertEqual(unknown["error"], "unknown_service")
+        schemas = {t["name"]: t for t in mcp_curation.tool_schemas()}
+        self.assertIn("service_id", schemas["list_mcp_service_tools"]["inputSchema"]["required"])
+        self.assertTrue(schemas["list_mcp_service_tools"]["annotations"]["readOnlyHint"])
+
+    def test_list_mcp_service_tools_falls_back_when_remote_fails(self):
+        with patch("clevertree_chat.service_registry._fetch_remote_tools", side_effect=OSError("down")):
+            listed = mcp_curation.call_tool("list_mcp_service_tools", {"service_id": "quizgate"})
+        self.assertTrue(listed["ok"])
+        self.assertEqual(listed["source"], "registry")
+        self.assertEqual(listed["remote_error"], "unreachable")
+        self.assertEqual(listed["service_id"], "quizgate")
 
     def test_tool_schema_required(self):
         schemas = {t["name"]: t for t in mcp_curation.tool_schemas()}

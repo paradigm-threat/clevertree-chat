@@ -46,7 +46,7 @@ cp "$ROOT/fronts/snippet/clevertree-board.js" "$ROOT/fronts/snippet/clevertree-b
   "$ROOT/fronts/snippet/clevertree-outbox.js" \
   "$ROOT/fronts/snippet/embed.html" "$STAGE/fronts/snippet/"
 cp "$ROOT/fronts/room/"*.js "$ROOT/fronts/room/"*.css \
-  "$ROOT/fronts/room/embed.html" "$ROOT/fronts/room/channel-policy.json" \
+  "$ROOT/fronts/room/embed.html" "$ROOT/fronts/room/live.html" "$ROOT/fronts/room/channel-policy.json" \
   "$STAGE/fronts/room/" 2>/dev/null || true
 mkdir -p "$STAGE/fronts/room/themes"
 cp -a "$ROOT/fronts/room/themes/." "$STAGE/fronts/room/themes/" 2>/dev/null || true

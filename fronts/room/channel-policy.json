@@ -43,6 +43,15 @@
       "consolidate_from_prefix": "#pt-",
       "si_markdown_path": "hooks/client/si/panel.md"
     },
+    "ff-story": {
+      "listed": false,
+      "hosts": ["forgottenfuturebook.com", "www.forgottenfuturebook.com"],
+      "site_origin": "https://www.forgottenfuturebook.com",
+      "default_channel": "#forgotten-future",
+      "channels": ["#forgotten-future"],
+      "seed_topic": "Forgotten Future",
+      "placeholder": "Ask a question or share an idea…"
+    },
     "myproblem": {
       "hosts": [
         "myproblem.app",

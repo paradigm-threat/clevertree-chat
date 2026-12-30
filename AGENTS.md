@@ -5,7 +5,7 @@
 
 **Brand spelling:** **Clevertree** — never **CleverTree**. Keep the internal `t` lowercase in copy, titles, docs, and agent text. **Clever Tree OS** / **ClevOS** is the OS product name.
 
-**Mission:** Public-channel SI for a nonprofit AI utility — free for the public forever; fees only for private use; Clever Tree OS + Relay; inference-backend competition is the cost barrier. SoT: `~/dev/relay/clevertree-llc-plan/00-mission.md`.
+**Mission:** Public-channel SI for a planned nonprofit AI utility — free for the public forever; fees only for private use; Clever Tree OS + Relay; inference-backend competition is the cost barrier. Clevertree LLC incubates the work today. SoT: `~/dev/relay/clevertree-llc-plan/00-mission.md`.
 
 **Channel vision (Simple Max):** Organize the web as a simple hierarchy of IRC channels — max connectivity, topics filtered *inside* a channel (thousands OK), SI orients the flow; `#web` finds the rest. SoT: [`docs/channels.md`](docs/channels.md).
 

@@ -24,6 +24,7 @@ ROLES = frozenset(
 PUBLIC_READ_TOOLS = frozenset(
     {
         "list_curation_tasks",
+        "get_si_rulebook",
         "list_fleet_tasks",
         "check_updates",
         "get_alert",
@@ -43,12 +44,17 @@ PUBLIC_READ_TOOLS = frozenset(
         "list_assessments",
         "get_assessment",
         "list_mcp_services",
+        "list_mcp_service_tools",
         "mcp_auth_begin",
         "mcp_auth_status",
         "mcp_auth_complete",
+        "mcp_auth_approve_totp",
         "mcp_auth_redeem",
+        "mcp_auth_resume_inbox",
+        "mcp_auth_forget_inbox",
         # Fleet observe (sanitized for anonymous callers).
         "fleet_snapshot",
+        "fleet_actions",
         "fleet_drift",
         "ops_drift",
         "mesh_log",
@@ -99,7 +105,7 @@ ADMIN_ONLY_TOOLS = frozenset(
 )
 
 _SECRET_RE = re.compile(
-    r"(?i)(api[_-]?key|request[_-]?proof|secret|token|password|authorization|bearer)\s*[:=]\s*\S+"
+    r"(?i)(api[_-]?key|request[_-]?proof|remember[_-]?credential|secret|token|password|authorization|bearer)\s*[:=]\s*\S+"
 )
 _BEARER_RE = re.compile(r"(?i)bearer\s+[a-z0-9._\-]{12,}")
 
@@ -120,7 +126,7 @@ def redact_obj(value: Any) -> Any:
         out: dict[str, Any] = {}
         for k, v in value.items():
             kl = str(k).lower()
-            if any(s in kl for s in ("token", "secret", "password", "authorization", "api_key", "request_proof")):
+            if any(s in kl for s in ("token", "secret", "password", "authorization", "api_key", "request_proof", "remember_credential")):
                 out[k] = "[REDACTED]"
             else:
                 out[k] = redact_obj(v)
@@ -190,6 +196,44 @@ def load_acl() -> dict[str, Any]:
         if role in ROLES and role != "anonymous":
             subjects[acct] = {"role": role, "repos": list(row.get("repos") or ["*"])}
     return {"version": 1, "subjects": subjects}
+
+
+def inbox_access(account: str | None) -> str:
+    """Return ``read``, ``write``, or ``""`` for one permissions.json inbox assignment.
+
+    ``access`` is the explicit level. A legacy ``readonly`` flag maps to ``read``.
+    An admin catch-all with no level stays ``write`` so the current administrator
+    mailbox keeps mark-read until the catalog is rewritten.
+    """
+    acct = str(account or "").strip().lower()
+    if not acct:
+        return ""
+    row = load_permissions()["users"].get(acct) or {}
+    best = ""
+    for spec in row.get("inboxes") or []:
+        if not isinstance(spec, dict):
+            continue
+        access = str(spec.get("access") or "").strip().lower()
+        if access not in {"read", "write"}:
+            if spec.get("readonly") is True:
+                access = "read"
+            elif str(row.get("mcp_role") or "").strip().lower() == "admin":
+                access = "write"
+            else:
+                access = "read"
+        if access == "write":
+            return "write"
+        if access == "read":
+            best = "read"
+    return best
+
+
+def mailbox_account_allowed(principal: dict[str, Any], *, write: bool = False) -> bool:
+    account = principal.get("mailbox_account")
+    if not account:
+        return True
+    access = inbox_access(str(account))
+    return access == "write" if write else access in {"read", "write"}
 
 
 def has_grant(principal: dict[str, Any], grant: str) -> bool:
@@ -344,7 +388,25 @@ def authorize_tool(
     known = (
         PUBLIC_READ_TOOLS | WRITE_TOOLS | ADMIN_ONLY_TOOLS | ASSESSMENT_WRITE_TOOLS
     )
-    if role == service_registry.GATEWAY_ROLE:
+    if name in service_registry.CURRICULUM_TOOLS:
+        from clevertree_chat import mcp_auth
+
+        service = principal.get("service_id", "")
+        account = principal.get("gateway_account")
+        profile = service_registry.profile(service) if service in service_registry.CURRICULUM_SERVICES else None
+        allowed = (
+            profile is not None
+            and name in profile["tools"]
+            and role == service_registry.GATEWAY_ROLE
+            and principal.get("authenticated") is True
+            and principal.get("auth_via") == "gateway_service"
+            and isinstance(account, str)
+            and account in profile["allowed_accounts"]
+            and principal.get("subject") == f'{profile["subject"]}:{account}'
+            and principal.get("gateway_policy") == mcp_auth._gateway_revision(profile)
+        )
+        return {"ok": allowed, "error": "" if allowed else "curriculum_scope_required"}
+    if role in (service_registry.GATEWAY_ROLE, *service_registry.TICKET_ROLES):
         return {"ok": False, "error": "gateway_audience_required"}
     if name in service_registry.COORDINATOR_TOOLS or role == service_registry.COORDINATOR_ROLE:
         allowed = (
@@ -356,6 +418,23 @@ def authorize_tool(
             and service_registry.profile(service_registry.COORDINATOR) is not None
         )
         return {"ok": allowed, "error": "" if allowed else "login_scope_required"}
+    if name in {service_registry.MAIL_ASSET_TOOL, service_registry.MAIL_MARK_READ_TOOL, service_registry.MAIL_MARK_UNREAD_TOOL}:
+        allowed = (
+            role == service_registry.MAIL_ROLE
+            and principal.get("authenticated") is True
+            and principal.get("auth_via") == "mailbox_service"
+            and principal.get("service_id") == "clevertree-inbox"
+            and principal.get("subject") == "service:clevertree-inbox"
+        )
+        permission = {
+            service_registry.MAIL_MARK_READ_TOOL: "mail_mark_read",
+            service_registry.MAIL_MARK_UNREAD_TOOL: "mail_mark_unread",
+        }.get(name)
+        if allowed and not mailbox_account_allowed(principal, write=bool(permission)):
+            return {"ok": False, "error": "mailbox_scope_required" if not permission else "mail_mark_read_approval_required"}
+        if allowed and permission and principal.get(permission) is not True:
+            return {"ok": False, "error": "mail_mark_read_approval_required"}
+        return {"ok": allowed, "error": "" if allowed else "mailbox_scope_required"}
     if name in service_registry.MAIL_TOOLS or role == service_registry.MAIL_ROLE:
         allowed = (
             name in service_registry.MAIL_TOOLS
@@ -363,6 +442,7 @@ def authorize_tool(
             and principal.get("authenticated") is True
             and principal.get("auth_via") == "mailbox_service"
             and principal.get("subject") in {f"service:{id}" for id in service_registry.MAIL_SERVICES}
+            and mailbox_account_allowed(principal)
         )
         return {"ok": allowed, "error": "" if allowed else "mailbox_scope_required"}
     if name in service_registry.INBOX_TOOLS or role == service_registry.INBOX_ROLE:

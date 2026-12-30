@@ -134,7 +134,7 @@ Tokens/secrets are stripped from tool payloads. Do not publish secrets into publ
 
 ## Service registry and Grokbot Inbox
 
-Call `list_mcp_services` on `https://api.clevertree.chat/mcp` to discover the registered service endpoints and auth methods. QuizGate continues to issue its own linked-family credentials at `https://api.quizgate.app/mcp`. The registry carries routing metadata and no credentials.
+Call `list_mcp_services` on `https://api.clevertree.chat/mcp` to discover the registered service endpoints and auth methods. Call `list_mcp_service_tools` with a registered `service_id` to list that endpoint's live `tools/list` commands. Unknown ids are rejected. The discovery fetch uses a short timeout and forwards no credentials. If the remote list fails, the response includes any registry `tools` fallback and `remote_error`. QuizGate continues to issue its own linked-family credentials at `https://api.quizgate.app/mcp`. The registry carries routing metadata and no credentials.
 
 Grokbot Inbox is a dedicated read-only connector grant. Provision a private directory readable by Chat Host and set `CLEVERTREE_GROKBOT_INBOX_DIR` to its absolute path. Use a separate export directory reserved for staff-approved messages. Publish one JSON file per message by atomically renaming it into that directory. Use an opaque ID as the filename stem and provide three string fields, `subject`, `received_at` (ISO 8601), and `body`. Only these approved excerpts should be copied into that directory. The shared Relay Maildir is outside this grant. An unset directory disables new triage pairing and mailbox access.
 
@@ -170,9 +170,32 @@ If the browser says no passkeys are available, open the approval link using the 
 
 The first verified enrollment activates the Inbox passkey cutoff. Startup also recognizes an existing enrolled credential. The cutoff cancels legacy Inbox requests, revokes IRC-issued triage sessions, and blocks IRC-derived sessions from the legacy admin mail tools. IRC curation approvals remain available. Requests, decisions, and revocations are stored with their pending audit receipts. The IRC bridge retries unsent receipts and clears them on its own server echo. A replay carries the same event ID.
 
-Manage pending requests and live sessions at [Relay grant management](https://api.clevertree.chat/mcp/approve#manage). Review and revoke each require fresh passkey verification. Revocation cancels pending grants and revokes active sessions for the selected connector.
+Manage pending requests and live sessions at [Relay grant management](https://api.clevertree.chat/approve#manage). Review and revoke each require fresh passkey verification. Revocation cancels pending grants and revokes active sessions for the selected connector.
 
-Each administrator can enroll one passkey. For recovery, connect to the Relay host using the previously pinned SSH host key. Run the enrollment command above with `--recover YOUR_ADMIN_NICK` in place of the account argument. This invalidates the account's old enrollment links, removes its lost credentials, cancels approvals they granted, and revokes the sessions bound to those credentials. The new enrollment link is private and single-use. The Inbox cutoff remains active during recovery. Persist and back up the private `mcp-auth` state, including its cutoff marker, with Relay's other authorization data.
+Each administrator can enroll more than one passkey. A new enrollment link adds a credential for another Mac, phone, or security key. Approval stays on `https://api.clevertree.chat/approve`. Enter the 6-character request ID there, or open `https://api.clevertree.chat/approve/<request-id>`. A request issued before this change can still use its 12-character ID until it expires. The same page can approve with a passkey or with an enrolled authenticator code.
+
+### Authenticator app
+
+An administrator can approve the same Inbox request with a six-digit authenticator code or a one-time recovery code. Enrollment is separate from the passkey and does not replace it.
+
+1. On the Relay host, run the enrollment command with `--totp`:
+
+   ```sh
+   cd /opt/clevertree-chat/app
+   sudo env CLEVERTREE_MCP_PASSKEY_APPROVAL=1 \
+     CLEVERTREE_LIVE_ROOT=/opt/clevertree-chat/var/clevertree-live \
+     /opt/clevertree-chat/venv/bin/python -m clevertree_chat.mcp_passkeys YOUR_ADMIN_NICK --totp
+   ```
+
+2. Open the printed link. It expires after 10 minutes and works once. Add the key to an authenticator app, store the recovery codes, and confirm with the current six-digit code.
+3. In Inbox, choose **Connect with a passkey or authenticator**.
+4. Enter the administrator account and the current authenticator code, or a recovery code, in Inbox. The app calls `mcp_auth_approve_totp` with the private request proof. Passkey approval, and authenticator approval from another device, stay on `https://api.clevertree.chat/approve`.
+
+A used authenticator code cannot approve a second request in the same time step. Five rejected codes cancel further authenticator attempts on that request. Grant review and revocation still require a passkey.
+
+To replace a lost authenticator, run the same command with `--recover-totp`. That removes the old authenticator, cancels approvals it granted, and revokes the sessions bound to it, then prints a fresh enrollment link. Passkey recovery remains `--recover` and does not remove the authenticator.
+
+For passkey recovery, connect to the Relay host using the previously pinned SSH host key. Run the enrollment command above with `--recover YOUR_ADMIN_NICK` in place of the account argument. This invalidates the account's old enrollment links, removes its lost credentials, cancels approvals they granted, and revokes the sessions bound to those credentials. The new enrollment link is private and single-use. The Inbox cutoff remains active during recovery. Persist and back up the private `mcp-auth` state, including its cutoff marker, with Relay's other authorization data.
 
 ### Personal mailboxes for the desktop app and Grokbot
 
@@ -180,7 +203,7 @@ Each administrator can enroll one passkey. For recovery, connect to the Relay ho
 
 Configure `CLEVERTREE_PERSONAL_MAILDIR` with the absolute path of a Maildir written directly by the local OpenSMTPD delivery agent. Set `CLEVERTREE_PERSONAL_MAIL_ADDRESSES` to a space-delimited list of approved, exact addresses. Omit these settings to disable personal mailbox grants. A change to the path or address list invalidates the existing approvals and sessions for that assignment. There is no domain wildcard. Verify the deployment MDA uses the leading envelope-derived `Delivered-To` field. The reader skips messages without that delivery prefix and ignores later headers bearing the same name. [OpenSMTPD delivery implementation](https://raw.githubusercontent.com/OpenSMTPD/OpenSMTPD/7.4.0p1/usr.sbin/smtpd/mda.c)
 
-Use the phone approval flow above with the desired service ID and `approval_method: "passkey"`. Store the requester proof and bearer privately. Only the receipt and service are published to `#staff`. Use [Relay grant management](https://api.clevertree.chat/mcp/approve#manage) to revoke either connector independently. Test with multiple synthetic recipients and preserve the current curation, Grokbot triage, and QuizGate credentials.
+Use the phone approval flow above with the desired service ID and `approval_method: "passkey"`. Store the requester proof and bearer privately. Only the receipt and service are published to `#staff`. Use [Relay grant management](https://api.clevertree.chat/approve#manage) to revoke either connector independently. Test with multiple synthetic recipients and preserve the current curation, Grokbot triage, and QuizGate credentials.
 
 ### Grokbot login coordinator
 

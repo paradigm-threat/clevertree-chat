@@ -12,7 +12,7 @@ const credentialId = '-_8';
 const challenge = 'AQID';
 const request = '0123456789ab';
 
-function page(hash, options, credential, savedState = null) {
+function page(hash, options, credential, savedState = null, pathname = '/mcp/approve') {
   const elements = new Map();
   const calls = [];
   const submissions = [];
@@ -34,7 +34,7 @@ function page(hash, options, credential, savedState = null) {
   function PublicKeyCredential() {}
   const history = { state: savedState, replaceState(state) { this.state = state; } };
   const context = {
-    location: { hash, pathname: '/mcp/approve' },
+    location: { hash, pathname, search: '' },
     history,
     window: { PublicKeyCredential, isSecureContext: true, addEventListener() {} },
     document: { getElementById },
@@ -116,7 +116,7 @@ test('explains a missing or canceled passkey and leaves the approval retryable',
   await fixture.ready;
   const confirm = fixture.getElementById('confirm');
   await confirm.click();
-  assert.match(fixture.getElementById('error').textContent, /browser and password manager/);
+  assert.match(fixture.getElementById('error').textContent, /api\.clevertree\.chat/);
   assert.equal(confirm.getAttribute('aria-disabled'), undefined);
   assert.equal(fixture.submissions.length, 1);
 });
