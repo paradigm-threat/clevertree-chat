@@ -16,7 +16,8 @@ TOOL = "inbox_share"
 MAX_FILE = 5 * 1024 * 1024
 MAX_TEXT = 64 * 1024
 MAX_ITEMS = 100
-ACCOUNT_BYTES = 50 * 1024 * 1024
+ACCOUNT_BYTES = 100 * 1024 * 1024
+KEPT_BYTES = 20 * 1024 * 1024
 HOUR = 3600
 TTL = 24 * HOUR
 ID = re.compile(r"[a-f0-9]{32}")
@@ -148,11 +149,28 @@ def call(args, principal):
         return _error("shares_unavailable")
 
 
+def _usage(db, account):
+    count, used, kept = db.execute(
+        """SELECT count(*), coalesce(sum(size), 0),
+                  coalesce(sum(CASE WHEN expires_at IS NULL THEN size ELSE 0 END), 0)
+           FROM shares WHERE account = ?""", (account,),
+    ).fetchone()
+    return {
+        "item_count": count,
+        "item_limit": MAX_ITEMS,
+        "used_bytes": used,
+        "limit_bytes": ACCOUNT_BYTES,
+        "kept_bytes": kept,
+        "kept_limit_bytes": KEPT_BYTES,
+        "ttl_seconds": TTL,
+    }
+
+
 def _operate(db, action, account, key, args, payload, now):
     where = (account, key)
     if action == "list":
         rows = db.execute(f"SELECT {COLUMNS} FROM shares WHERE account = ? ORDER BY created_at DESC, rowid DESC", (account,))
-        return {"ok": True, "items": [dict(row) for row in rows]}
+        return {"ok": True, "items": [dict(row) for row in rows], "usage": _usage(db, account)}
 
     row = db.execute(f"SELECT {COLUMNS} FROM shares WHERE account = ? AND id = ?", where).fetchone()
     if action == "create":
@@ -161,8 +179,8 @@ def _operate(db, action, account, key, args, payload, now):
         if db.execute("SELECT 1 FROM deleted_shares WHERE account = ? AND id = ?", where).fetchone():
             return _error("share_not_found")
         kind, name, data, preview = payload
-        count, used = db.execute("SELECT count(*), coalesce(sum(size), 0) FROM shares WHERE account = ?", (account,)).fetchone()
-        if count >= MAX_ITEMS or used + len(data) > ACCOUNT_BYTES:
+        usage = _usage(db, account)
+        if usage["item_count"] >= MAX_ITEMS or usage["used_bytes"] + len(data) > ACCOUNT_BYTES:
             return _error("shares_quota")
         db.execute("INSERT INTO shares VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                    (account, key, kind, name, len(data), now, now + TTL, preview, data))
@@ -179,6 +197,8 @@ def _operate(db, action, account, key, args, payload, now):
     if action == "keep":
         expires = row["expires_at"]
         if args["keep"]:
+            if expires is not None and _usage(db, account)["kept_bytes"] + row["size"] > KEPT_BYTES:
+                return _error("shares_kept_quota")
             expires = None
         elif expires is None:
             expires = now + TTL
