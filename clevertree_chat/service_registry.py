@@ -68,6 +68,7 @@ MUSIC_SONG_CONFIG_TOOLS = ["music_song_config_get", "music_song_config_update"]
 MUSIC_IMPORT_TOOLS = ["music_import_sources", "music_import_prepare", "music_import_batch", "music_import_status"]
 GATEWAY_SERVICES = ("music-ratings", "music-index", MUSIC_IMPORT_SERVICE, MUSIC_SONG_CONFIG_SERVICE)
 GATEWAY_ROLE = "relay_gateway_writer"
+RADIO_SERVICE = "radio-georgia-publish"
 MYPROBLEM_SERVICE = "myproblem-ticket-write"
 CURRICULUM_TOTP_SERVICE = "curriculum-curator"
 CURRICULUM_SERVICES = {
@@ -97,10 +98,12 @@ PASSKEY_ONLY_SERVICES = (STORAGE_SERVICE,)
 TICKET_ROLES = (STORAGE_ROLE, PLAYBACK_ROLE, FLEET_ROLE)
 _STORAGE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 
-PRODUCT_WRITE_SERVICES = (*GATEWAY_SERVICES, MYPROBLEM_SERVICE, *CURRICULUM_SERVICES)
+PRODUCT_WRITE_SERVICES = (*GATEWAY_SERVICES, MYPROBLEM_SERVICE, RADIO_SERVICE, *CURRICULUM_SERVICES)
 
 
 def write_key_env(service: str) -> str:
+    if service == RADIO_SERVICE:
+        return "RELAY_RADIO_GRANT_KEY"
     if service in CURRICULUM_SERVICES:
         return "RELAY_CURRICULUM_GIT_DIR"
     return "RELAY_MYPROBLEM_GRANT_KEY" if service == MYPROBLEM_SERVICE else "RELAY_GATEWAY_GRANT_KEY"
@@ -293,6 +296,26 @@ def profile(service: str) -> dict | None:
             and isinstance(row.get("label"), str)
         ):
             return row
+    elif service == RADIO_SERVICE:
+        expected = {
+            "authority": "relay-radio",
+            "authentication": "passkey-approval",
+            "approval_factors": ["passkey", "totp"],
+            "issuer": SERVICES[INBOX_SERVICE]["endpoint"],
+            "endpoint": "https://pub1.relaygateway.net/radio/source.mp3",
+            "subject": "service:" + service,
+            "audience": "georgia",
+            "station": "georgia",
+            "branch": "main",
+            "scope": "radio.station.publish",
+            "tools": ["publish_radio_source"],
+        }
+        owner = row.get("allowed_accounts")
+        if (all(row.get(k) == v for k, v in expected.items())
+                and isinstance(owner, list) and len(owner) == 1
+                and isinstance(owner[0], str) and _STORAGE_ID.fullmatch(owner[0])
+                and isinstance(row.get("label"), str)):
+            return row
     elif service == MUSIC_SONG_CONFIG_SERVICE:
         expected = {
             "authority": "relay-gateway",
@@ -355,7 +378,7 @@ def profile(service: str) -> dict | None:
 
 
 def account_allowed(service: str, account: str) -> bool:
-    if service not in (*CURRICULUM_SERVICES, MUSIC_IMPORT_SERVICE, MUSIC_SONG_CONFIG_SERVICE, *TICKET_SERVICES):
+    if service not in (*CURRICULUM_SERVICES, MUSIC_IMPORT_SERVICE, MUSIC_SONG_CONFIG_SERVICE, RADIO_SERVICE, *TICKET_SERVICES):
         return True
     row = profile(service)
     return row is not None and account in row["allowed_accounts"]

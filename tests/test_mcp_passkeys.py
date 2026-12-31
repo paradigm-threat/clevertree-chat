@@ -1005,6 +1005,51 @@ class PasskeyApprovalTests(unittest.TestCase):
             path.write_text(json.dumps(catalog))
             self.assertFalse(mcp_auth.gateway_grant(token, "clevos-music-taste")["active"])
 
+    def test_radio_code_issues_only_the_owner_georgia_grant_and_revokes(self):
+        from clevertree_chat import mcp_totp, service_registry
+
+        self.admins.add("clevertree")
+        service = service_registry.RADIO_SERVICE
+        profile = {
+            "authority": "relay-radio", "issuer": mcp_passkeys.ORIGIN + "/mcp",
+            "authentication": "passkey-approval", "approval_factors": ["passkey", "totp"],
+            "subject": "service:" + service, "endpoint": "https://pub1.relaygateway.net/radio/source.mp3",
+            "audience": "georgia", "station": "georgia", "branch": "main", "label": "Georgia Radio",
+            "scope": "radio.station.publish", "tools": ["publish_radio_source"],
+            "allowed_accounts": ["clevertree"],
+        }
+        path = Path(os.environ["CLEVERTREE_LIVE_ROOT"]) / "mcp-services.json"
+        path.parent.mkdir(parents=True)
+        registry = {"schema": "relay.mcp-services.v1", "services": {service: profile}}
+        path.write_text(json.dumps(registry))
+        with mock.patch.dict(os.environ, {"RELAY_MCP_REGISTRY_PATH": str(path), "RELAY_RADIO_GRANT_KEY": "fixture"}):
+            owner = self.enroll_totp("clevertree")
+            other = self.enroll_totp()
+            grant = self.rpc("mcp_auth_begin", {"service_id": service, "approval_method": "passkey"})
+            request = {"challenge_id": grant["challenge_id"]}
+            self.assertTrue(mcp_passkeys.handle("approve-options", request)["totp_available"])
+            later = time.time() + 30
+            with mock.patch("clevertree_chat.mcp_totp.time.time", return_value=later):
+                with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_totp"):
+                    mcp_passkeys.handle("approve-totp", {
+                        **request, "account": "relay-admin",
+                        "code": mcp_totp.code_at(other["secret"], int(later) // 30),
+                    })
+                mcp_passkeys.handle("approve-totp", {
+                    **request, "account": "clevertree",
+                    "code": mcp_totp.code_at(owner["secret"], int(later) // 30),
+                })
+            token = self.rpc("mcp_auth_redeem", {**request, "request_proof": grant["request_proof"]})["access_token"]
+            self.assertEqual(mcp_auth.gateway_grant(token, "georgia", authority="relay-radio"), {
+                "active": True, "account": "clevertree", "repo": "georgia", "branch": "main",
+                "tool": "publish_radio_source", "scope": "radio.station.publish",
+            })
+            self.assertFalse(mcp_auth.gateway_grant(token, "georgia")["active"])
+            self.assertFalse(mcp_auth.gateway_grant(token, "video-game", authority="relay-radio")["active"])
+            profile["allowed_accounts"] = ["relay-admin"]
+            path.write_text(json.dumps(registry))
+            self.assertFalse(mcp_auth.gateway_grant(token, "georgia", authority="relay-radio")["active"])
+
     def test_music_import_requires_the_catalog_admin_and_dies_when_policy_changes(self):
         profile = {
             "authority": "relay-gateway", "issuer": mcp_passkeys.ORIGIN + "/mcp",

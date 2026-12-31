@@ -304,6 +304,8 @@ class ChatHandler(SimpleHTTPRequestHandler):
             return self._forgotten_future(parsed, method="POST")
         if parsed.path == "/mcp/internal/gateway-grant":
             return self._product_grant("relay-gateway", "RELAY_GATEWAY_GRANT_KEY")
+        if parsed.path == "/mcp/internal/radio-grant":
+            return self._product_grant("relay-radio", "RELAY_RADIO_GRANT_KEY")
         if parsed.path == "/mcp/internal/myproblem-grant":
             return self._product_grant("myproblem-intake", "RELAY_MYPROBLEM_GRANT_KEY")
         if parsed.path.startswith("/mcp/passkey/"):

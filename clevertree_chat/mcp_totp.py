@@ -45,6 +45,9 @@ def active(key: str | None, *, curriculum_service: str | None = None) -> bool:
 
 
 def available_for(service: str) -> bool:
+    if service == service_registry.RADIO_SERVICE:
+        profile = service_registry.profile(service)
+        return bool(profile and any(enrolled(account) for account in profile["allowed_accounts"]))
     if service in service_registry.CURRICULUM_SERVICES:
         row = service_registry.profile(service) if service == service_registry.CURRICULUM_TOTP_SERVICE else None
         return bool(row and any(
