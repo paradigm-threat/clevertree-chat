@@ -15,7 +15,8 @@ STEP_S = 30
 DIGITS = 6
 WINDOW = 1
 MAX_FAILURES = 5
-CURRICULUM_FAILURE_WINDOW_S = 60
+# Wrong codes count against the account, so opening new requests doesn't reset the limit.
+ACCOUNT_LIMITS = ((15 * 60, 5), (24 * 60 * 60, 20))
 RECOVERY_COUNT = 8
 
 
@@ -50,6 +51,8 @@ def available_for(service: str) -> bool:
             service_registry.curriculum_totp_allowed(service, account) and enrolled(account)
             for account in row["allowed_accounts"]
         ))
+    if service in service_registry.PASSKEY_ONLY_SERVICES:
+        return False
     return any(not path.name.startswith("totp-enroll-") for path in mcp_passkeys._state().glob("totp-*.json"))
 
 
@@ -79,6 +82,15 @@ def _matching_counter(secret: str, code: str, last_counter: int | None) -> int |
         if hmac.compare_digest(code_at(secret, counter), code):
             return counter
     return None
+
+
+def _recent_failures(stored: dict, now: float) -> list[float]:
+    """Wrong codes from the last day. Raises when the account has had too many."""
+    failures = [ts for ts in stored.get("failures", []) if now - ts < ACCOUNT_LIMITS[-1][0]]
+    for window, limit in ACCOUNT_LIMITS:
+        if sum(now - ts < window for ts in failures) >= limit:
+            raise mcp_passkeys.PasskeyError("rate_limited")
+    return failures
 
 
 def _recovery_hash(code: str) -> str:
@@ -177,7 +189,7 @@ def _approve(data: dict) -> dict:
         raise mcp_passkeys.PasskeyError("rate_limited")
     service = record["service_id"]
     curriculum = service in service_registry.CURRICULUM_SERVICES
-    if curriculum and not available_for(service):
+    if service in service_registry.PASSKEY_ONLY_SERVICES or (curriculum and not available_for(service)):
         raise mcp_passkeys.PasskeyError("passkey_required")
     path = credential_path(account)
     stored = mcp_auth._read_json(path) or {}
@@ -188,28 +200,23 @@ def _approve(data: dict) -> dict:
     )
     if permitted:
         now = time.time()
-        attempts = [ts for ts in stored.get("curriculum_failures", [])
-                    if now - ts < CURRICULUM_FAILURE_WINDOW_S] if curriculum else []
-        if curriculum and len(attempts) >= MAX_FAILURES:
-            raise mcp_passkeys.PasskeyError("rate_limited")
+        recent = _recent_failures(stored, now)
         counter = _matching_counter(stored.get("secret", ""), code, stored.get("last_counter"))
+        hashes = list(stored.get("recovery_hashes") or [])
+        recovery = _recovery_hash(code)
         if counter is not None:
             stored["last_counter"] = counter
-            if curriculum:
-                stored.pop("curriculum_failures", None)
-            mcp_auth._write_json(path, stored)
             accepted = True
-        elif curriculum:
-            stored["curriculum_failures"] = [*attempts, now]
-            mcp_auth._write_json(path, stored)
+        elif not curriculum and recovery in hashes:
+            hashes.remove(recovery)
+            stored["recovery_hashes"] = hashes
+            accepted = True
+        if accepted:
+            stored.pop("failures", None)
         else:
-            recovery = _recovery_hash(code)
-            hashes = list(stored.get("recovery_hashes") or [])
-            if recovery in hashes:
-                hashes.remove(recovery)
-                stored["recovery_hashes"] = hashes
-                mcp_auth._write_json(credential_path(account), stored)
-                accepted = True
+            stored["failures"] = [*recent, now]
+        stored.pop("curriculum_failures", None)
+        mcp_auth._write_json(path, stored)
     if not accepted:
         record["totp_failures"] = failures + 1
         mcp_auth._write_json(mcp_auth._challenge_path(cid), record)

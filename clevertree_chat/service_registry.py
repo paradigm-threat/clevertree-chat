@@ -92,6 +92,8 @@ FLEET_SERVICE = "clevertree-fleet"
 FLEET_ROLE = "fleet_manager"
 FLEET_RESYNC = "fleet_resync_node"
 TICKET_SERVICES = (STORAGE_SERVICE, PLAYBACK_SERVICE, FLEET_SERVICE)
+# Pairing one of these adds a trusted device, which an authenticator code can't approve.
+PASSKEY_ONLY_SERVICES = (STORAGE_SERVICE,)
 TICKET_ROLES = (STORAGE_ROLE, PLAYBACK_ROLE, FLEET_ROLE)
 _STORAGE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 

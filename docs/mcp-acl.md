@@ -191,7 +191,7 @@ An administrator can approve the same Inbox request with a six-digit authenticat
 3. In Inbox, choose **Connect with a passkey or authenticator**.
 4. Enter the administrator account and the current authenticator code, or a recovery code, in Inbox. The app calls `mcp_auth_approve_totp` with the private request proof. Passkey approval, and authenticator approval from another device, stay on `https://api.clevertree.chat/approve`.
 
-A used authenticator code cannot approve a second request in the same time step. Five rejected codes cancel further authenticator attempts on that request. Grant review and revocation still require a passkey.
+A used authenticator code cannot approve a second request in the same time step. Five rejected codes cancel further authenticator attempts on that request. Rejected codes also count against the account: five in 15 minutes, or 20 in a day, pause its authenticator and recovery codes. Passkeys keep working. Pairing a Storage device always needs a passkey. Grant review and revocation still require a passkey.
 
 To replace a lost authenticator, run the same command with `--recover-totp`. That removes the old authenticator, cancels approvals it granted, and revokes the sessions bound to it, then prints a fresh enrollment link. Passkey recovery remains `--recover` and does not remove the authenticator.
 
