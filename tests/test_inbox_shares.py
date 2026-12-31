@@ -1,4 +1,5 @@
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import os
@@ -85,6 +86,46 @@ class InboxSharesTest(unittest.TestCase):
         self.assertTrue(self.rpc(self.second, "delete", id=self.key)["ok"])
         self.assertEqual(self.rpc(self.first, "create", **args)["error"], "share_not_found")
         self.assertEqual(self.rpc(self.first, "list")["items"], [])
+
+    def test_concurrent_upload_and_keep_share_account_limits(self):
+        a, b, c = ("a" * 32, "b" * 32, "c" * 32)
+        with patch.multiple(inbox_shares, ACCOUNT_BYTES=8, KEPT_BYTES=4), ThreadPoolExecutor(2) as pool:
+            def create(token, key):
+                return self.rpc(token, "create", id=key, kind="text", text="1234")
+
+            self.assertTrue(create(self.first, a)["ok"])
+            uploads = [pool.submit(create, token, key)
+                       for token, key in ((self.first, b), (self.second, c))]
+            results = [upload.result() for upload in uploads]
+            self.assertEqual(sum(bool(r["ok"]) for r in results), 1)
+            self.assertIn("shares_quota", [r.get("error") for r in results])
+            second = next(r["item"] for r in results if r["ok"])
+            keeps = [pool.submit(self.rpc, token, "keep", id=key, keep=True)
+                     for token, key in ((self.first, a), (self.second, second["id"]))]
+            results = [keep.result() for keep in keeps]
+            self.assertEqual(sum(bool(r["ok"]) for r in results), 1)
+            self.assertIn("shares_kept_quota", [r.get("error") for r in results])
+            listing = self.rpc(self.second, "list")
+            self.assertEqual(listing["usage"]["used_bytes"], 8)
+            self.assertEqual(listing["usage"]["kept_bytes"], 4)
+            temporary = next(item for item in listing["items"] if item["expires_at"] is not None)
+            self.assertIsNotNone(temporary["expires_at"])
+            self.assertEqual(self.rpc(self.other, "list")["usage"]["used_bytes"], 0)
+            with patch.object(inbox_shares, "time", SimpleNamespace(time=lambda: temporary["expires_at"])):
+                self.assertEqual(self.rpc(self.first, "list")["usage"]["used_bytes"], 4)
+
+    def test_existing_kept_shares_are_grandfathered(self):
+        self.rpc(self.first, "create", id=self.key, kind="text", text="old item")
+        self.assertTrue(self.rpc(self.first, "keep", id=self.key, keep=True)["ok"])
+        other = "b" * 32
+        before = self.rpc(self.second, "create", id=other, kind="text", text="new item")["item"]
+        with patch.object(inbox_shares, "KEPT_BYTES", 4):
+            self.assertTrue(self.rpc(self.first, "keep", id=self.key, keep=True)["ok"])
+            self.assertEqual(self.rpc(self.second, "keep", id=other, keep=True)["error"], "shares_kept_quota")
+            self.assertEqual(self.rpc(self.first, "read", id=other)["item"]["expires_at"], before["expires_at"])
+            self.assertEqual(self.rpc(self.first, "list")["usage"]["kept_bytes"], len("old item"))
+            self.assertTrue(self.rpc(self.second, "delete", id=self.key)["ok"])
+            self.assertEqual(self.rpc(self.first, "list")["usage"]["kept_bytes"], 0)
 
     def test_rejects_invalid_names_and_payload_sizes(self):
         for name in ("../readme", "folder\\file", "bad\nname"):
