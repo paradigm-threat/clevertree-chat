@@ -243,14 +243,14 @@ class PasskeyApprovalTests(unittest.TestCase):
             "service_id": service_registry.STORAGE_SERVICE, "approval_method": "passkey",
         })
         req = {"challenge_id": pending_totp["challenge_id"]}
-        self.assertTrue(mcp_passkeys.handle("approve-options", req)["totp_available"])
+        self.assertFalse(mcp_passkeys.handle("approve-options", req)["totp_available"])
         later = time.time() + 30
         with mock.patch("clevertree_chat.mcp_totp.time.time", return_value=later):
-            code = mcp_totp.code_at(enrolled["secret"], int(later) // 30)
-            mcp_passkeys.handle("approve-totp", {**req, "account": "relay-admin", "code": code})
-            via_totp = self.rpc("mcp_auth_redeem", {**req, "request_proof": pending_totp["request_proof"]})
-        self.assertEqual(via_totp["role"], service_registry.STORAGE_ROLE)
-        self.assertTrue(self.rpc(names[0], {**scope, "action": "read"}, via_totp["access_token"])["ok"])
+            for code in (mcp_totp.code_at(enrolled["secret"], int(later) // 30), enrolled["recovery_codes"][0]):
+                refused = self.rpc("mcp_auth_approve_totp", {
+                    **req, "request_proof": pending_totp["request_proof"], "account": "relay-admin", "code": code,
+                })
+                self.assertEqual(refused["error"], "passkey_required")
         ticket = self.rpc(names[0], scope, token)["ticket"]
         self.assertTrue(ticket.startswith("ctst_"))
         self.assertFalse(self.rpc(names[1], {**scope, "replica": "wrong", "ticket": ticket})["ok"])
@@ -1148,6 +1148,33 @@ class PasskeyApprovalTests(unittest.TestCase):
                 mcp_passkeys.handle("approve-totp", {
                     "challenge_id": again["challenge_id"], "account": "relay-admin", "code": code,
                 })
+
+    def test_wrong_codes_count_against_the_account_across_requests(self):
+        from clevertree_chat import mcp_totp
+
+        enrolled = self.enroll_totp()
+        base = time.time() + 30
+
+        def attempt(at, code=None):
+            with mock.patch("clevertree_chat.mcp_totp.time.time", return_value=at):
+                request = {"challenge_id": self.begin()["challenge_id"], "account": "relay-admin"}
+                code = code or mcp_totp.code_at(enrolled["secret"], int(at) // 30)
+                return mcp_passkeys.handle("approve-totp", {**request, "code": code})
+
+        with mock.patch.object(mcp_auth, "BEGIN_RATE_MAX", 1000):
+            for _ in range(5):
+                with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_totp"):
+                    attempt(base, "wrong")
+            for code in (None, enrolled["recovery_codes"][0]):
+                with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "rate_limited"):
+                    attempt(base, code)
+            for window in range(1, 4):
+                for _ in range(5):
+                    with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "invalid_totp"):
+                        attempt(base + window * 900, "wrong")
+            with self.assertRaisesRegex(mcp_passkeys.PasskeyError, "rate_limited"):
+                attempt(base + 4 * 900)
+            self.assertEqual(attempt(base + 86400 + 900)["status"], "passkey_approved")
 
     def test_recovery_code_approves_once_and_totp_recovery_revokes_the_session(self):
         from clevertree_chat import mcp_totp
