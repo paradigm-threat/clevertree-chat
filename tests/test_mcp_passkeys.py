@@ -179,14 +179,27 @@ class PasskeyApprovalTests(unittest.TestCase):
             self.assertFalse(self.rpc(redeem, {**scope, "ticket": revoked})["ok"])
 
     def test_storage_uses_the_existing_account_and_issues_single_use_scoped_tickets(self):
-        from clevertree_chat import service_registry
+        from clevertree_chat import remote_connections, service_registry
 
         policy = Path(os.environ["CLEVERTREE_LIVE_ROOT"]).parent / "storage-policy.json"
         policy.write_text(json.dumps({
             "schema": "relay.storage-access.v1",
             "accounts": {"relay-admin": {"replica": {"archive": ["read", "replicate"]}}},
         }))
-        policy_env = mock.patch.dict(os.environ, {"RELAY_STORAGE_CATALOG_PATH": str(policy)})
+        providers = policy.with_name("remote-mcp.json")
+        providers.write_text(json.dumps({
+            "schema": "relay.remote-mcp.v1",
+            "providers": {
+                "gitlab": {
+                    "endpoint": remote_connections.GITLAB_ENDPOINT,
+                    "accounts": {"relay-admin": ["get_project"]},
+                },
+            },
+        }))
+        policy_env = mock.patch.dict(os.environ, {
+            "RELAY_STORAGE_CATALOG_PATH": str(policy),
+            "RELAY_REMOTE_MCP_CATALOG_PATH": str(providers),
+        })
         policy_env.start()
         self.addCleanup(policy_env.stop)
         self.assertTrue(mcp_passkeys.enabled())
@@ -213,6 +226,16 @@ class PasskeyApprovalTests(unittest.TestCase):
         token = pair(1)
         second = pair(2)
         self.assertNotEqual(token, second)
+        discovery = remote_connections.LIST_TOOL
+        self.assertEqual(self.rpc(discovery)["error"], "storage_scope_required")
+        approved_provider = {
+            "id": "gitlab", "endpoint": remote_connections.GITLAB_ENDPOINT,
+            "tools": ["get_project"],
+        }
+        for paired_device in (token, second):
+            self.assertEqual(self.rpc(discovery, token=paired_device), {
+                "ok": True, "providers": [approved_provider],
+            })
 
         from clevertree_chat import mcp_totp
         enrolled = self.enroll_totp()
@@ -244,6 +267,7 @@ class PasskeyApprovalTests(unittest.TestCase):
         }))
         self.assertFalse(self.rpc(names[1], {**scope, "ticket": pending})["ok"])
         self.assertFalse(self.rpc(names[0], scope, second)["ok"])
+        self.assertEqual(self.rpc(discovery, token=second)["error"], "storage_scope_required")
 
     def test_fleet_grant_only_resyncs_explicit_allowed_nodes(self):
         from clevertree_chat import mcp_curation, service_registry
